@@ -25,6 +25,7 @@ import {
 } from '../utils/assignImportExport';
 import {
   CALENDAR_TIME_SLOTS,
+  DAY_ADJUSTMENT_TYPE_LABELS,
   LEAVE_TYPE_LABELS,
   ROLE_LABELS,
   canAccountManageAssignEvent,
@@ -32,6 +33,7 @@ import {
   canUserViewCalendarEvent,
   expandApprovedLeavesForRange,
   expandCalendarEventsForRange,
+  expandDayAdjustmentsForRange,
   expandPersonalRemindersForRange,
   fmtDateSlash,
   fmtDateWeekdayLong,
@@ -63,6 +65,7 @@ import {
   CalendarViewMode,
   PersonalReminderFormPayload,
   buildMonthGridDays,
+  formatAdjustmentTargetShort,
   formatMonthTitle,
   formatWeekTitle,
   getMondayOfWeek,
@@ -324,6 +327,48 @@ export function KalenderView({
       }
     }
 
+    if (showLeave) {
+      const expandedAdjustments = expandDayAdjustmentsForRange(
+        roleConfigs,
+        visibleRange.start,
+        visibleRange.end,
+        account
+      );
+      for (const occ of expandedAdjustments) {
+        if (canManageAssigns && adminPicFilter !== 'ALL') {
+          if (adminPicFilter.startsWith('DIV|')) {
+            const divRole = adminPicFilter.slice(4) as OperationalRoleId;
+            if (occ.adjustment.scope !== 'all' && !occ.roleIds.includes(divRole)) {
+              continue;
+            }
+          } else {
+            const [filterRole, filterPic] = adminPicFilter.split('|');
+            const matchesFilter =
+              occ.adjustment.scope === 'all' ||
+              (occ.adjustment.scope === 'role' &&
+                occ.roleIds.includes(filterRole as OperationalRoleId)) ||
+              (occ.adjustment.scope === 'person' &&
+                (occ.adjustment.pic || '').trim().toUpperCase() === filterPic);
+            if (!matchesFilter) continue;
+          }
+        }
+        const typeLabel = (
+          DAY_ADJUSTMENT_TYPE_LABELS[occ.adjustment.type] || 'ADJUSTMENT HARI KERJA'
+        ).toUpperCase();
+        const targetLabel = formatAdjustmentTargetShort(occ.adjustment, occ.roleIds);
+        pushItem({
+          kind: 'adjustment',
+          key: `adj_${occ.adjustment.id}_${occ.occurrenceDate}`,
+          occurrenceDate: occ.occurrenceDate,
+          startTime: '00:00',
+          title: targetLabel ? `${typeLabel} — ${targetLabel}` : typeLabel,
+          isRecurring: false,
+          adjustment: occ.adjustment,
+          roleIds: occ.roleIds,
+        });
+      }
+    }
+
     if (showAssigned) {
       const expandedAssigns = expandCalendarEventsForRange(
         visibleAssignEvents,
@@ -362,13 +407,17 @@ export function KalenderView({
       }
     }
 
+    const isAllDayKind = (kind: CalendarGridItem['kind']) =>
+      kind === 'adjustment' || kind === 'leave';
     const kindRank = (kind: CalendarGridItem['kind']) =>
-      kind === 'leave' ? 0 : kind === 'assign' ? 1 : 2;
+      kind === 'adjustment' ? 0 : kind === 'leave' ? 1 : kind === 'assign' ? 2 : 3;
 
     for (const [d, list] of map.entries()) {
       list.sort(
         (a, b) =>
-          (a.kind === 'leave' || b.kind === 'leave' ? kindRank(a.kind) - kindRank(b.kind) : 0) ||
+          (isAllDayKind(a.kind) || isAllDayKind(b.kind)
+            ? kindRank(a.kind) - kindRank(b.kind)
+            : 0) ||
           a.startTime.localeCompare(b.startTime) ||
           kindRank(a.kind) - kindRank(b.kind) ||
           a.title.localeCompare(b.title)
@@ -381,6 +430,10 @@ export function KalenderView({
     visibleAssignEvents,
     personalReminders,
     approvedLeaves,
+    roleConfigs,
+    account,
+    canManageAssigns,
+    adminPicFilter,
     visibleRange,
     showAssigned,
     showPersonal,
@@ -390,6 +443,31 @@ export function KalenderView({
   // Keep selectedItem live-synced with Firestore snapshot updates
   const liveSelectedItem = useMemo<CalendarGridItem | null>(() => {
     if (!selectedItem) return null;
+    if (selectedItem.kind === 'adjustment') {
+      const roleOrder: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+      let latestAdj = null;
+      const latestRoles: OperationalRoleId[] = [];
+      for (const rId of roleOrder) {
+        const match = (roleConfigs[rId]?.dayAdjustments || []).find(
+          (a) => a.id === selectedItem.adjustment.id && !a.id.startsWith('leave_')
+        );
+        if (match) {
+          if (!latestAdj) latestAdj = match;
+          latestRoles.push(rId);
+        }
+      }
+      if (!latestAdj) return null;
+      const typeLabel = (
+        DAY_ADJUSTMENT_TYPE_LABELS[latestAdj.type] || 'ADJUSTMENT HARI KERJA'
+      ).toUpperCase();
+      const targetLabel = formatAdjustmentTargetShort(latestAdj, latestRoles);
+      return {
+        ...selectedItem,
+        title: targetLabel ? `${typeLabel} — ${targetLabel}` : typeLabel,
+        adjustment: latestAdj,
+        roleIds: latestRoles,
+      };
+    }
     if (selectedItem.kind === 'leave') {
       const latestLeave = leaveRequests.find(
         (l) => l.id === selectedItem.leave.id && l.status === 'approved'
@@ -424,7 +502,7 @@ export function KalenderView({
       title: latestRem.title,
       reminder: latestRem,
     };
-  }, [selectedItem, events, personalReminders, leaveRequests]);
+  }, [selectedItem, events, personalReminders, leaveRequests, roleConfigs]);
 
   const handleStep = (direction: -1 | 1) => {
     if (viewMode === 'month') {
@@ -880,7 +958,13 @@ export function KalenderView({
   };
 
   const handleDeleteSingleOccurrence = async () => {
-    if (!liveSelectedItem || liveSelectedItem.kind === 'leave') return;
+    if (
+      !liveSelectedItem ||
+      liveSelectedItem.kind === 'leave' ||
+      liveSelectedItem.kind === 'adjustment'
+    ) {
+      return;
+    }
     setDeleteBusy(true);
     try {
       if (liveSelectedItem.kind === 'personal') {
@@ -949,7 +1033,13 @@ export function KalenderView({
   };
 
   const handleDeleteSeries = async () => {
-    if (!liveSelectedItem || liveSelectedItem.kind === 'leave') return;
+    if (
+      !liveSelectedItem ||
+      liveSelectedItem.kind === 'leave' ||
+      liveSelectedItem.kind === 'adjustment'
+    ) {
+      return;
+    }
     setDeleteBusy(true);
     try {
       if (liveSelectedItem.kind === 'assign') {
@@ -1131,7 +1221,7 @@ export function KalenderView({
                   onChange={(e) => setShowLeave(e.target.checked)}
                   className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-600 dark:border-slate-600"
                 />
-                <span>Cuti</span>
+                <span>Cuti / Libur</span>
               </label>
             </div>
 

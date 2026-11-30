@@ -36,6 +36,10 @@ interface KalenderGridViewsProps {
   onSelectDayView: (dayIso: string) => void;
 }
 
+function isAllDayGridItem(item: CalendarGridItem): boolean {
+  return item.kind === 'leave' || item.kind === 'adjustment';
+}
+
 function getItemStyles(
   item: CalendarGridItem,
   isAdmin: boolean,
@@ -45,6 +49,24 @@ function getItemStyles(
   timeClass: string;
   titleClass: string;
 } {
+  if (item.kind === 'adjustment') {
+    const isHoliday =
+      item.adjustment.type === 'cuti_bersama' || item.adjustment.type === 'libur_nasional';
+    if (isHoliday) {
+      return {
+        buttonClass:
+          'border-rose-300 bg-rose-50/95 text-rose-950 hover:border-rose-400 hover:bg-rose-100/90 dark:border-rose-800/80 dark:bg-rose-950/50 dark:text-rose-100 dark:hover:bg-rose-900/60',
+        timeClass: 'text-rose-800 dark:text-rose-300',
+        titleClass: 'font-semibold',
+      };
+    }
+    return {
+      buttonClass:
+        'border-amber-300 bg-amber-50/95 text-amber-950 hover:border-amber-400 hover:bg-amber-100/90 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-100 dark:hover:bg-amber-900/60',
+      timeClass: 'text-amber-800 dark:text-amber-300',
+      titleClass: 'font-semibold',
+    };
+  }
   if (item.kind === 'leave') {
     return {
       buttonClass:
@@ -108,6 +130,20 @@ export function KalenderGridViews({
   const monthWeekRowClass = monthGridDays.length > 35 ? 'grid-rows-6' : 'grid-rows-5';
 
   const renderTrailingIcon = (item: CalendarGridItem) => {
+    if (item.kind === 'adjustment') {
+      const isHoliday =
+        item.adjustment.type === 'cuti_bersama' || item.adjustment.type === 'libur_nasional';
+      return (
+        <CalendarOff
+          aria-label="Adjustment hari kerja"
+          className={`h-3 w-3 shrink-0 ${
+            isHoliday
+              ? 'text-rose-700 dark:text-rose-300'
+              : 'text-amber-700 dark:text-amber-300'
+          }`}
+        />
+      );
+    }
     if (item.kind === 'leave') {
       return (
         <CalendarOff
@@ -227,7 +263,7 @@ export function KalenderGridViews({
                         }}
                         className={`flex w-full items-center gap-1 rounded-md border px-1.5 py-[3px] text-left text-[11px] leading-tight transition-colors ${styles.buttonClass}`}
                       >
-                        {item.kind !== 'leave' && (
+                        {!isAllDayGridItem(item) && (
                           <span
                             className={`shrink-0 font-mono text-[10px] font-semibold tabular-nums ${styles.timeClass}`}
                           >
@@ -302,15 +338,13 @@ export function KalenderGridViews({
               })}
             </div>
 
-            {weekDays.some((d) => (itemsByDate.get(d) || []).some((i) => i.kind === 'leave')) && (
+            {weekDays.some((d) => (itemsByDate.get(d) || []).some(isAllDayGridItem)) && (
               <div className="grid grid-cols-[72px_repeat(7,minmax(0,1fr))] border-b border-amber-200/80 bg-amber-50/40 dark:border-amber-900/60 dark:bg-amber-950/20">
                 <div className="flex items-center justify-end px-2 py-1.5 text-right text-[10px] font-semibold text-amber-800 dark:text-amber-300">
                   CUTI/OFF
                 </div>
                 {weekDays.map((dayIso) => {
-                  const leaveItems = (itemsByDate.get(dayIso) || []).filter(
-                    (i) => i.kind === 'leave'
-                  );
+                  const leaveItems = (itemsByDate.get(dayIso) || []).filter(isAllDayGridItem);
                   return (
                     <div
                       key={`${dayIso}-leave-band`}
@@ -355,7 +389,7 @@ export function KalenderGridViews({
 
                     {weekDays.map((dayIso) => {
                       const slotItems = (itemsByDate.get(dayIso) || []).filter(
-                        (item) => item.kind !== 'leave' && item.startTime === slot
+                        (item) => !isAllDayGridItem(item) && item.startTime === slot
                       );
                       const isToday = dayIso === today;
                       return (
@@ -427,15 +461,13 @@ export function KalenderGridViews({
       </div>
 
       {(() => {
-        const dayLeaveItems = (itemsByDate.get(cursorDate) || []).filter(
-          (item) => item.kind === 'leave'
-        );
+        const dayLeaveItems = (itemsByDate.get(cursorDate) || []).filter(isAllDayGridItem);
         if (dayLeaveItems.length === 0) return null;
         return (
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-200/80 bg-amber-50/45 px-4 py-2.5 dark:border-amber-900/60 dark:bg-amber-950/20">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
               <CalendarOff className="h-3.5 w-3.5" />
-              <span>Cuti / Off Hari Ini:</span>
+              <span>Cuti / Off / Libur Hari Ini:</span>
             </span>
             {dayLeaveItems.map((item) => {
               const styles = getItemStyles(item, isAdmin, viewerPicUpper);
@@ -458,7 +490,7 @@ export function KalenderGridViews({
       <div className="flex-1 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
         {CALENDAR_TIME_SLOTS.map((slot) => {
           const slotItems = (itemsByDate.get(cursorDate) || []).filter(
-            (item) => item.kind !== 'leave' && item.startTime === slot
+            (item) => !isAllDayGridItem(item) && item.startTime === slot
           );
           const isHourMark = slot.endsWith(':00');
 

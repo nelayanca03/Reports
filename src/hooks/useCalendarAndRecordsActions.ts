@@ -338,6 +338,8 @@ export function useCalendarAndRecordsActions({
       };
       if (typeof input.notificationDismissed === 'boolean') {
         payload.notificationDismissed = input.notificationDismissed;
+      } else if (assignScope === 'pic') {
+        payload.notificationDismissed = Boolean(existingEvt?.notificationDismissed);
       }
       if (input.resetDismissedBy) {
         payload.dismissedBy = [];

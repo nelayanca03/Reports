@@ -3,12 +3,14 @@ import {
   CalendarAssignStatus,
   CalendarEvent,
   CalendarRecurrenceFreq,
+  DayAdjustmentType,
   LeaveRequest,
   LeaveRequestType,
   OperationalRoleId,
   PersonalReminder,
+  WorkingDayAdjustment,
 } from '../../types/outlet';
-import { parseUtcDate, shiftIsoDays } from '../../utils/outletLogic';
+import { ROLE_LABELS, parseUtcDate, shiftIsoDays } from '../../utils/outletLogic';
 
 export type CalendarViewMode = 'month' | 'week' | 'day';
 export type CalendarFormMode = 'assign' | 'personal';
@@ -48,6 +50,27 @@ export const LEAVE_SHORT_LABELS: Record<LeaveRequestType, string> = {
   sakit: 'SAKIT',
 };
 
+export const DAY_ADJUSTMENT_SHORT_LABELS: Record<DayAdjustmentType, string> = {
+  off_day: 'OFF',
+  cuti_izin: 'CUTI',
+  cuti_bersama: 'CUTI BERSAMA',
+  libur_nasional: 'LIBUR',
+};
+
+export function formatAdjustmentTargetShort(
+  adjustment: WorkingDayAdjustment,
+  roleIds: OperationalRoleId[]
+): string {
+  if (adjustment.scope === 'person') {
+    return (adjustment.pic || '').trim().toUpperCase();
+  }
+  if (adjustment.scope === 'all') {
+    return 'SEMUA DIVISI';
+  }
+  if (roleIds.length === 0) return 'DIVISI';
+  return roleIds.map((r) => (ROLE_LABELS[r] || r).toUpperCase()).join(', ');
+}
+
 export function formatTimeAmPm(timeHm: string): string {
   const trimmed = (timeHm || '').trim();
   const match = /^(\d{1,2}):(\d{2})$/.exec(trimmed);
@@ -66,13 +89,18 @@ export function formatGridItemTitle(item: CalendarGridItem): string {
     const pic = (item.leave.requesterPic || item.leave.requesterName || '').trim().toUpperCase();
     return pic ? `${tag} - ${pic}` : tag;
   }
+  if (item.kind === 'adjustment') {
+    const tag = DAY_ADJUSTMENT_SHORT_LABELS[item.adjustment.type] || 'ADJUSTMENT';
+    const target = formatAdjustmentTargetShort(item.adjustment, item.roleIds);
+    return target ? `${tag} - ${target}` : tag;
+  }
   if (item.kind === 'personal') return item.title;
   const outlet = (item.event.assignedOutlet || '').trim();
   return outlet ? `${outlet}-${item.title}` : item.title;
 }
 
 export function formatGridItemChipLabel(item: CalendarGridItem): string {
-  if (item.kind === 'leave') return formatGridItemTitle(item);
+  if (item.kind === 'leave' || item.kind === 'adjustment') return formatGridItemTitle(item);
   return `${formatTimeAmPm(item.startTime)} ${formatGridItemTitle(item)}`;
 }
 
@@ -115,6 +143,16 @@ export type CalendarGridItem =
       title: string;
       isRecurring: false;
       leave: LeaveRequest;
+    }
+  | {
+      kind: 'adjustment';
+      key: string;
+      occurrenceDate: string;
+      startTime: string;
+      title: string;
+      isRecurring: false;
+      adjustment: WorkingDayAdjustment;
+      roleIds: OperationalRoleId[];
     };
 
 export const WEEKDAY_SHORT = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];

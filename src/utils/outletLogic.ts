@@ -3221,3 +3221,84 @@ export function expandApprovedLeavesForRange(
       a.leave.id.localeCompare(b.leave.id)
   );
 }
+
+export interface ExpandedDayAdjustmentOccurrence {
+  adjustment: WorkingDayAdjustment;
+  roleIds: OperationalRoleId[];
+  occurrenceDate: string;
+}
+
+export function expandDayAdjustmentsForRange(
+  roleConfigs: Record<OperationalRoleId, RoleConfig>,
+  rangeStart: string,
+  rangeEnd: string,
+  viewerAccount?: Pick<AccountProfile, 'role' | 'picName' | 'name' | 'email'> | null
+): ExpandedDayAdjustmentOccurrence[] {
+  if (!rangeStart || !rangeEnd || rangeStart > rangeEnd) return [];
+  const roleOrder: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+  const groupedById = new Map<
+    string,
+    { adjustment: WorkingDayAdjustment; roleIds: OperationalRoleId[] }
+  >();
+
+  for (const rId of roleOrder) {
+    const cfg = roleConfigs[rId];
+    if (!cfg || !Array.isArray(cfg.dayAdjustments)) continue;
+    for (const adj of cfg.dayAdjustments) {
+      if (!adj || !adj.id || adj.id.startsWith('leave_')) continue;
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(adj.dateFrom) ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(adj.dateTo)
+      ) {
+        continue;
+      }
+      const existing = groupedById.get(adj.id);
+      if (existing) {
+        if (!existing.roleIds.includes(rId)) {
+          existing.roleIds.push(rId);
+        }
+      } else {
+        groupedById.set(adj.id, { adjustment: adj, roleIds: [rId] });
+      }
+    }
+  }
+
+  const viewerRole = viewerAccount?.role;
+  const canSeeAllRoles = !viewerRole || viewerRole === 'admin' || viewerRole === 'accounting';
+  const occurrences: ExpandedDayAdjustmentOccurrence[] = [];
+
+  for (const { adjustment, roleIds } of groupedById.values()) {
+    if (!canSeeAllRoles && viewerRole) {
+      const visibleToRole =
+        adjustment.scope === 'all' || roleIds.includes(viewerRole as OperationalRoleId);
+      if (!visibleToRole) continue;
+    }
+
+    const from = adjustment.dateFrom <= adjustment.dateTo ? adjustment.dateFrom : adjustment.dateTo;
+    const to = adjustment.dateFrom <= adjustment.dateTo ? adjustment.dateTo : adjustment.dateFrom;
+    const start = from < rangeStart ? rangeStart : from;
+    const end = to > rangeEnd ? rangeEnd : to;
+    if (start > end) continue;
+
+    let cursor = start;
+    let guard = 0;
+    while (cursor <= end && guard < 90) {
+      occurrences.push({
+        adjustment,
+        roleIds: [...roleIds],
+        occurrenceDate: cursor,
+      });
+      cursor = shiftIsoDays(cursor, 1);
+      guard += 1;
+    }
+  }
+
+  return occurrences.sort(
+    (a, b) =>
+      a.occurrenceDate.localeCompare(b.occurrenceDate) ||
+      a.adjustment.type.localeCompare(b.adjustment.type) ||
+      (a.adjustment.pic || '').localeCompare(b.adjustment.pic || '') ||
+      a.adjustment.id.localeCompare(b.adjustment.id)
+  );
+}
+

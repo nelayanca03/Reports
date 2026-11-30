@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { OutletStoreState, RoleConfig, WorkingDayAdjustment } from '../src/types/outlet';
+import {
+  LeaveRequest,
+  OutletStoreState,
+  RoleConfig,
+  WorkingDayAdjustment,
+} from '../src/types/outlet';
 import { buildExportReport } from '../src/utils/exportReports';
 import {
   DEFAULT_ROLE_CONFIGS,
@@ -9,7 +14,9 @@ import {
   calcVisitLeaderboard,
   countAdjustedWorkingDays,
   countWorkingDaysInRange,
+  expandDayAdjustmentsForRange,
   getAdjustmentForPersonDay,
+  mergeApprovedLeavesIntoDayAdjustments,
   parseDayAdjustments,
 } from '../src/utils/outletLogic';
 
@@ -272,5 +279,151 @@ describe('Working-day adjustments & KPI denominator averaging', () => {
     assert.equal(parsed[0].dateFrom, '2026-11-02');
     assert.equal(parsed[0].dateTo, '2026-11-05');
     assert.equal(parsed[0].note, 'Cuti');
+  });
+
+  it('links approved Cuti/Off requests into Total Adj and reduces Hari Efektif KPI alongside manual cuti bersama', () => {
+    const novDays = buildMonthWorkingDays('2026-11');
+    const manualAdjustments: WorkingDayAdjustment[] = [
+      {
+        id: 'adj_cb_1',
+        type: 'cuti_bersama',
+        scope: 'all',
+        dateFrom: '2026-11-10',
+        dateTo: '2026-11-11',
+        note: 'Cuti bersama perusahaan',
+      },
+    ];
+    const leaveRequests: LeaveRequest[] = [
+      {
+        id: 'req_charles_1',
+        requesterUid: 'u1',
+        requesterEmail: 'charles@example.com',
+        requesterName: 'CHARLES',
+        requesterPic: 'CHARLES',
+        requesterRole: 'stock_accounting',
+        leaveType: 'off_day',
+        dateFrom: '2026-11-12',
+        dateTo: '2026-11-13',
+        workingDaysCount: 2,
+        reason: 'Off 2 hari',
+        status: 'approved',
+        reviewedByUid: 'admin-1',
+        reviewedByEmail: 'admin@example.com',
+        reviewedByName: 'Admin',
+        reviewNote: '',
+        createdAtIso: '2026-11-01T00:00:00Z',
+        updatedAtIso: '2026-11-01T00:00:00Z',
+      },
+      {
+        id: 'req_pending',
+        requesterUid: 'u1',
+        requesterEmail: 'charles@example.com',
+        requesterName: 'CHARLES',
+        requesterPic: 'CHARLES',
+        requesterRole: 'stock_accounting',
+        leaveType: 'cuti',
+        dateFrom: '2026-11-16',
+        dateTo: '2026-11-16',
+        workingDaysCount: 1,
+        reason: 'Belum disetujui',
+        status: 'pending',
+        reviewedByUid: '',
+        reviewedByEmail: '',
+        reviewedByName: '',
+        reviewNote: '',
+        createdAtIso: '2026-11-01T00:00:00Z',
+        updatedAtIso: '2026-11-01T00:00:00Z',
+      },
+    ];
+
+    const merged = mergeApprovedLeavesIntoDayAdjustments(
+      'stock_accounting',
+      manualAdjustments,
+      leaveRequests,
+      DEFAULT_ROLE_CONFIGS.stock_accounting.outlets
+    );
+    const statsCharles = countAdjustedWorkingDays(novDays, merged, 'CHARLES');
+    assert.equal(statsCharles.byType.cuti_bersama, 2);
+    assert.equal(statsCharles.byType.off_day, 2);
+    assert.equal(statsCharles.adjusted, 4);
+    assert.equal(statsCharles.effective, 21);
+
+    // Other PIC gets cuti bersama (-2) without Charles's personal off day
+    const statsPeter = countAdjustedWorkingDays(novDays, merged, 'PETER');
+    assert.equal(statsPeter.byType.cuti_bersama, 2);
+    assert.equal(statsPeter.byType.off_day, 0);
+    assert.equal(statsPeter.adjusted, 2);
+    assert.equal(statsPeter.effective, 23);
+  });
+
+  it('expands saved adjustments for calendar display, deduplicates all-division items, and skips synthetic leave_* entries', () => {
+    const sharedCutiBersama: WorkingDayAdjustment = {
+      id: 'adj_shared_cb',
+      type: 'cuti_bersama',
+      scope: 'all',
+      dateFrom: '2026-11-10',
+      dateTo: '2026-11-11',
+      note: 'Cuti Bersama',
+    };
+    const saOffCharles: WorkingDayAdjustment = {
+      id: 'adj_charles_off',
+      type: 'off_day',
+      scope: 'person',
+      pic: 'CHARLES',
+      dateFrom: '2026-11-12',
+      dateTo: '2026-11-12',
+      note: 'Off Charles',
+    };
+    const syntheticLeave: WorkingDayAdjustment = {
+      id: 'leave_req_1',
+      type: 'cuti_izin',
+      scope: 'person',
+      pic: 'PETER',
+      dateFrom: '2026-11-13',
+      dateTo: '2026-11-13',
+    };
+
+    const roleConfigs: Record<'stock_accounting' | 'gl' | 'accounting', RoleConfig> = {
+      stock_accounting: {
+        ...DEFAULT_ROLE_CONFIGS.stock_accounting,
+        dayAdjustments: [sharedCutiBersama, saOffCharles, syntheticLeave],
+      },
+      gl: {
+        ...DEFAULT_ROLE_CONFIGS.gl,
+        dayAdjustments: [sharedCutiBersama],
+      },
+      accounting: {
+        ...DEFAULT_ROLE_CONFIGS.accounting,
+        dayAdjustments: [sharedCutiBersama],
+      },
+    };
+
+    // Admin sees 2 days of deduplicated cuti bersama + 1 day of Charles off = 3 occurrences (no synthetic leave_*)
+    const adminOccs = expandDayAdjustmentsForRange(roleConfigs, '2026-11-01', '2026-11-30', {
+      role: 'admin',
+      picName: '',
+      name: 'Admin',
+      email: 'admin@example.com',
+    });
+    assert.equal(adminOccs.length, 3);
+    assert.deepEqual(
+      adminOccs.map((o) => `${o.occurrenceDate}:${o.adjustment.id}`),
+      [
+        '2026-11-10:adj_shared_cb',
+        '2026-11-11:adj_shared_cb',
+        '2026-11-12:adj_charles_off',
+      ]
+    );
+    assert.deepEqual(adminOccs[0].roleIds, ['stock_accounting', 'gl', 'accounting']);
+
+    // GL user sees only the all-division cuti bersama (2 days), not stock_accounting's Charles off
+    const glOccs = expandDayAdjustmentsForRange(roleConfigs, '2026-11-01', '2026-11-30', {
+      role: 'gl',
+      picName: 'JESSICA',
+      name: 'Jessica',
+      email: 'jessica@example.com',
+    });
+    assert.equal(glOccs.length, 2);
+    assert.ok(glOccs.every((o) => o.adjustment.id === 'adj_shared_cb'));
   });
 });

@@ -78,6 +78,12 @@ export function KalenderDayPopup({
         <div className="max-h-[260px] space-y-1 overflow-y-auto pr-0.5">
           {popupItems.map((item) => {
             const isLeave = item.kind === 'leave';
+            const isAdjustment = item.kind === 'adjustment';
+            const isAllDay = isLeave || isAdjustment;
+            const isHolidayAdjustment =
+              isAdjustment &&
+              (item.adjustment.type === 'cuti_bersama' ||
+                item.adjustment.type === 'libur_nasional');
             const isPersonal = item.kind === 'personal';
             const status =
               item.kind === 'assign'
@@ -87,15 +93,17 @@ export function KalenderDayPopup({
                     item.occurrenceDate
                   ).status
                 : undefined;
-            const dotColor = isLeave
-              ? 'bg-amber-500 dark:bg-amber-400'
-              : isPersonal
-                ? 'bg-violet-600 dark:bg-violet-400'
-                : status === 'completed'
-                  ? 'bg-emerald-600 dark:bg-emerald-400'
-                  : status === 'cancelled'
-                    ? 'bg-rose-500 dark:bg-rose-400'
-                    : 'bg-blue-600 dark:bg-blue-400';
+            const dotColor = isHolidayAdjustment
+              ? 'bg-rose-500 dark:bg-rose-400'
+              : isAllDay
+                ? 'bg-amber-500 dark:bg-amber-400'
+                : isPersonal
+                  ? 'bg-violet-600 dark:bg-violet-400'
+                  : status === 'completed'
+                    ? 'bg-emerald-600 dark:bg-emerald-400'
+                    : status === 'cancelled'
+                      ? 'bg-rose-500 dark:bg-rose-400'
+                      : 'bg-blue-600 dark:bg-blue-400';
 
             return (
               <button
@@ -103,20 +111,22 @@ export function KalenderDayPopup({
                 type="button"
                 onClick={() => onSelectItem(item)}
                 className={`flex w-full items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-xs transition-colors ${
-                  isLeave
-                    ? 'border-amber-200 bg-amber-50/85 text-amber-950 hover:border-amber-300 hover:bg-amber-100/80 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100 dark:hover:bg-amber-900/50'
-                    : 'border-transparent bg-slate-50/70 text-slate-900 hover:border-blue-200 hover:bg-blue-50/90 dark:bg-slate-800/50 dark:text-slate-100 dark:hover:border-blue-800/70 dark:hover:bg-blue-950/50'
+                  isHolidayAdjustment
+                    ? 'border-rose-200 bg-rose-50/85 text-rose-950 hover:border-rose-300 hover:bg-rose-100/80 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-100 dark:hover:bg-rose-900/50'
+                    : isAllDay
+                      ? 'border-amber-200 bg-amber-50/85 text-amber-950 hover:border-amber-300 hover:bg-amber-100/80 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100 dark:hover:bg-amber-900/50'
+                      : 'border-transparent bg-slate-50/70 text-slate-900 hover:border-blue-200 hover:bg-blue-50/90 dark:bg-slate-800/50 dark:text-slate-100 dark:hover:border-blue-800/70 dark:hover:bg-blue-950/50'
                 }`}
               >
                 <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`} />
-                {!isLeave && (
+                {!isAllDay && (
                   <span className="shrink-0 font-mono text-[11px] font-semibold text-blue-800 tabular-nums dark:text-blue-400">
                     {formatTimeAmPm(item.startTime)}
                   </span>
                 )}
                 <span
                   className={`min-w-0 flex-1 truncate ${
-                    isLeave
+                    isAllDay
                       ? 'font-semibold'
                       : status === 'cancelled'
                         ? 'font-medium text-slate-400 line-through'
@@ -125,7 +135,9 @@ export function KalenderDayPopup({
                 >
                   {formatGridItemTitle(item)}
                 </span>
-                {isLeave ? (
+                {isHolidayAdjustment ? (
+                  <CalendarOff className="h-3 w-3 shrink-0 text-rose-700 dark:text-rose-300" />
+                ) : isAllDay ? (
                   <CalendarOff className="h-3 w-3 shrink-0 text-amber-700 dark:text-amber-300" />
                 ) : isPersonal ? (
                   item.isRecurring ? (

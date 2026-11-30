@@ -66,7 +66,12 @@ export function KunjunganView({
   const today = todayIso();
   const personList = getPersonList(config.outlets);
   const peopleMap = getPeopleMap(config.outlets);
-  const allOutlets = Array.from(new Set(config.outlets.map((o) => o.code)));
+  const allOutlets = Array.from(
+    new Set([
+      ...config.outlets.map((o) => o.code),
+      ...(config.masterOutlets || []),
+    ])
+  ).sort((a, b) => a.localeCompare(b));
   const ownPic = resolveAccountPic(account, config.outlets);
 
   const [visitPerson, setVisitPerson] = useState<string>(() =>

@@ -88,6 +88,7 @@ export default function App() {
     saveOpenUntilMonthAllRoles,
     togglePastMonthAllRoles,
     saveDayAdjustmentAllRoles,
+    saveDayAdjustmentsBatch,
     deleteDayAdjustmentAllRoles,
     saveAccount,
     deleteAccount,
@@ -604,6 +605,7 @@ export default function App() {
               isAdmin && (
                 <AdminTasksOutletsView
                   roleConfigs={rawRoleConfigs}
+                  effectiveRoleConfigs={roleConfigs}
                   initialRoleId={activeRoleId}
                   initialSection={safeActiveView === 'admin_accounts' ? 'users' : 'period'}
                   activeMonth={activeMonth}
@@ -616,6 +618,7 @@ export default function App() {
                   onSaveOpenUntilMonthAllRoles={saveOpenUntilMonthAllRoles}
                   onTogglePastMonthAllRoles={togglePastMonthAllRoles}
                   onSaveDayAdjustmentAllRoles={saveDayAdjustmentAllRoles}
+                  onSaveDayAdjustmentsBatch={saveDayAdjustmentsBatch}
                   onDeleteDayAdjustmentAllRoles={deleteDayAdjustmentAllRoles}
                   onSaveAccount={saveAccount}
                   onDeleteAccount={deleteAccount}

@@ -23,8 +23,10 @@ import {
 } from '../../types/outlet';
 import {
   CALENDAR_TIME_SLOTS,
+  DAY_ADJUSTMENT_TYPE_LABELS,
   LEAVE_TYPE_LABELS,
   ROLE_LABELS,
+  countWorkingDaysInRange,
   currentWibDateTime,
   fmtDateSlash,
   fmtDateWeekdayLong,
@@ -110,6 +112,16 @@ export function KalenderDetailModal({
 
   const isLeave = selectedItem.kind === 'leave';
   const leaveItem = isLeave ? selectedItem.leave : null;
+  const isAdjustment = selectedItem.kind === 'adjustment';
+  const adjustmentItem = isAdjustment ? selectedItem.adjustment : null;
+  const adjustmentRoles = isAdjustment ? selectedItem.roleIds : [];
+  const adjustmentWorkingDays = adjustmentItem
+    ? countWorkingDaysInRange(adjustmentItem.dateFrom, adjustmentItem.dateTo)
+    : 0;
+  const isHolidayAdjustment =
+    isAdjustment &&
+    adjustmentItem !== null &&
+    (adjustmentItem.type === 'cuti_bersama' || adjustmentItem.type === 'libur_nasional');
   const isAssign = selectedItem.kind === 'assign';
   const assignEvent = isAssign ? selectedItem.event : null;
   const isDivisionAssign = assignEvent?.assignScope === 'division';
@@ -117,7 +129,7 @@ export function KalenderDetailModal({
   const assignStatus: CalendarAssignStatus = effectiveResp?.status || 'assigned';
   const effectiveReturnTime = effectiveResp?.returnTime || '';
   const effectiveCancelReason = effectiveResp?.cancelReason || '';
-  const canEditOrDelete = isLeave ? false : isAssign ? isAdmin : true;
+  const canEditOrDelete = isLeave || isAdjustment ? false : isAssign ? isAdmin : true;
   const divisionResponseEntries = isDivisionAssign
     ? Object.entries(assignEvent?.picResponses || {})
         .filter(([key]) => {
@@ -224,7 +236,24 @@ export function KalenderDetailModal({
           <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
             <div className="min-w-0">
               <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                {isLeave && leaveItem ? (
+                {isAdjustment && adjustmentItem ? (
+                  <>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                        isHolidayAdjustment
+                          ? 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200'
+                          : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200'
+                      }`}
+                    >
+                      <CalendarOff className="h-3 w-3" />
+                      {DAY_ADJUSTMENT_TYPE_LABELS[adjustmentItem.type] || 'Adjustment Hari Kerja'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3" />
+                      -{adjustmentWorkingDays} Hari Efektif KPI
+                    </span>
+                  </>
+                ) : isLeave && leaveItem ? (
                   <>
                     <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
                       <CalendarOff className="h-3 w-3" />
@@ -288,7 +317,90 @@ export function KalenderDetailModal({
           </div>
 
           <div className="mt-4 space-y-3 text-sm">
-            {isLeave && leaveItem ? (
+            {isAdjustment && adjustmentItem ? (
+              <>
+                {adjustmentItem.scope === 'person' ? (
+                  <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
+                    <UserCheck
+                      className={`h-4 w-4 shrink-0 ${
+                        isHolidayAdjustment
+                          ? 'text-rose-700 dark:text-rose-400'
+                          : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    />
+                    <div>
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        Personil (PIC):{' '}
+                      </span>
+                      <span className="font-semibold">{adjustmentItem.pic || '—'}</span>
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
+                  <Users
+                    className={`h-4 w-4 shrink-0 ${
+                      isHolidayAdjustment
+                        ? 'text-rose-700 dark:text-rose-400'
+                        : 'text-amber-700 dark:text-amber-400'
+                    }`}
+                  />
+                  <div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      Berlaku Untuk:{' '}
+                    </span>
+                    <span className="font-semibold">
+                      {adjustmentItem.scope === 'all'
+                        ? 'Semua Divisi (All Divisi)'
+                        : adjustmentRoles.length > 0
+                          ? adjustmentRoles.map((r) => ROLE_LABELS[r] || r).join(', ')
+                          : 'Divisi Terkait'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
+                  <CalendarIcon
+                    className={`h-4 w-4 shrink-0 ${
+                      isHolidayAdjustment
+                        ? 'text-rose-700 dark:text-rose-400'
+                        : 'text-amber-700 dark:text-amber-400'
+                    }`}
+                  />
+                  <div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">Periode: </span>
+                    <span className="font-semibold">
+                      {adjustmentItem.dateFrom === adjustmentItem.dateTo
+                        ? fmtDateWeekdayLong(adjustmentItem.dateFrom)
+                        : `${fmtDateSlash(adjustmentItem.dateFrom)} – ${fmtDateSlash(adjustmentItem.dateTo)}`}
+                    </span>
+                    <span
+                      className={`ml-1.5 font-mono text-xs ${
+                        isHolidayAdjustment
+                          ? 'text-rose-800 dark:text-rose-300'
+                          : 'text-amber-800 dark:text-amber-300'
+                      }`}
+                    >
+                      (-{adjustmentWorkingDays} hari kerja efektif KPI)
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-800/50">
+                  <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Keterangan
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-800 dark:text-slate-100">
+                    {adjustmentItem.note || 'Tidak ada keterangan.'}
+                  </p>
+                </div>
+
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Adjustment hari kerja dikelola melalui menu{' '}
+                  <span className="font-semibold">Master → 6. Adjustment Hari Kerja</span>.
+                </p>
+              </>
+            ) : isLeave && leaveItem ? (
               <>
                 <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
                   <UserCheck className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
@@ -698,7 +810,7 @@ export function KalenderDetailModal({
               </div>
             )}
 
-            {!isLeave && (
+            {!isLeave && !isAdjustment && (
               <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                 <UserCheck className="h-3.5 w-3.5 shrink-0" />
                 <span>

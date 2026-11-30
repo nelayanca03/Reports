@@ -266,6 +266,37 @@ export function useAdminManagementActions({
     [currentAccount?.role, roleConfigs, saveRoleConfig]
   );
 
+  const saveDayAdjustmentsBatch = useCallback(
+    async (
+      entries: Array<{ roleId: OperationalRoleId; adjustment: WorkingDayAdjustment }>
+    ) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid || currentAccount?.role !== 'admin' || entries.length === 0) return;
+
+      const byRole = new Map<OperationalRoleId, WorkingDayAdjustment[]>();
+      for (const item of entries) {
+        const sanitized = parseDayAdjustments([item.adjustment]);
+        if (sanitized.length === 0) continue;
+        const list = byRole.get(item.roleId) || [];
+        list.push(sanitized[0]);
+        byRole.set(item.roleId, list);
+      }
+
+      for (const [rId, additions] of byRole.entries()) {
+        if (additions.length === 0) continue;
+        const currentCfg = roleConfigs[rId] || DEFAULT_ROLE_CONFIGS[rId];
+        const prevList = currentCfg.dayAdjustments || [];
+        const newIds = new Set(additions.map((a) => a.id));
+        const nextList = [...additions, ...prevList.filter((a) => !newIds.has(a.id))];
+        await saveRoleConfig(rId, {
+          ...currentCfg,
+          dayAdjustments: nextList,
+        });
+      }
+    },
+    [currentAccount?.role, roleConfigs, saveRoleConfig]
+  );
+
   const deleteDayAdjustmentAllRoles = useCallback(
     async (adjustmentId: string) => {
       const uid = auth.currentUser?.uid;
@@ -783,6 +814,7 @@ export function useAdminManagementActions({
     saveOpenUntilMonthAllRoles,
     togglePastMonthAllRoles,
     saveDayAdjustmentAllRoles,
+    saveDayAdjustmentsBatch,
     deleteDayAdjustmentAllRoles,
     saveAccount,
     deleteAccount,
