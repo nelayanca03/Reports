@@ -2122,7 +2122,7 @@ export function canAccountManageCalendarAssigns(
   accountOrRole: AccountRole | Pick<AccountProfile, 'role'> | null | undefined
 ): boolean {
   const role = typeof accountOrRole === 'string' ? accountOrRole : accountOrRole?.role;
-  return role === 'admin';
+  return role === 'admin' || role === 'accounting';
 }
 
 export function getAssignableRolesForAccount(
@@ -2130,18 +2130,26 @@ export function getAssignableRolesForAccount(
 ): OperationalRoleId[] {
   const role = typeof accountOrRole === 'string' ? accountOrRole : accountOrRole?.role;
   if (role === 'admin') return ['stock_accounting', 'gl', 'accounting'];
+  if (role === 'accounting') return ['stock_accounting', 'gl'];
   return [];
 }
 
 export function canAccountManageAssignEvent(
   accountOrRole: AccountRole | Pick<AccountProfile, 'role'> | null | undefined,
-  _event?: Pick<
+  event: Pick<
     CalendarEvent,
     'eventType' | 'assignScope' | 'assignedDivision' | 'assignedRole'
   >
 ): boolean {
   const role = typeof accountOrRole === 'string' ? accountOrRole : accountOrRole?.role;
-  return role === 'admin';
+  if (role === 'admin') return true;
+  if (role !== 'accounting') return false;
+  if (event.eventType !== 'assign') return false;
+  const targetRole =
+    event.assignScope === 'division'
+      ? event.assignedDivision || event.assignedRole
+      : event.assignedRole;
+  return targetRole === 'stock_accounting' || targetRole === 'gl';
 }
 
 export function canUserViewCalendarEvent(
@@ -2161,13 +2169,13 @@ export function canUserViewCalendarEvent(
     | Pick<AccountProfile, 'role' | 'picName' | 'name' | 'email'>
 ): boolean {
   if (typeof accountOrRole === 'string') {
-    if (accountOrRole === 'admin') return true;
+    if (accountOrRole === 'admin' || accountOrRole === 'accounting') return true;
     if (event.eventType === 'assign') {
       return event.assignScope === 'division' && event.assignedDivision === accountOrRole;
     }
     return event.visibleTo.includes(accountOrRole);
   }
-  if (accountOrRole.role === 'admin') return true;
+  if (accountOrRole.role === 'admin' || accountOrRole.role === 'accounting') return true;
   if (event.eventType !== 'assign') return false;
   if (event.assignScope === 'division') {
     return Boolean(event.assignedDivision && event.assignedDivision === accountOrRole.role);

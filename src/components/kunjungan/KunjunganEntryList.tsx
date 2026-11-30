@@ -6,13 +6,18 @@ import {
   VISIT_TIME_SLOTS,
   composeVisitNote,
   isValidVisitTimeSlot,
+  isVisitFromSlotLocked,
+  isVisitToSlotLocked,
   parseVisitNote,
 } from './kunjunganUtils';
 
 interface KunjunganEntryListProps {
   draftEntries: VisitEntry[];
+  assignEntries?: VisitEntry[];
   customModeByRow: Record<string, boolean>;
   canEditSelectedCell: boolean;
+  showValidationErrors?: boolean;
+  conflictingRowIds?: Set<string>;
   activePerson: string;
   activePersonOutlets: string[];
   otherOutlets: string[];
@@ -23,8 +28,11 @@ interface KunjunganEntryListProps {
 
 export function KunjunganEntryList({
   draftEntries,
+  assignEntries = [],
   customModeByRow,
   canEditSelectedCell,
+  showValidationErrors = false,
+  conflictingRowIds,
   activePerson,
   activePersonOutlets,
   otherOutlets,
@@ -45,12 +53,20 @@ export function KunjunganEntryList({
   return (
     <div className="space-y-3">
       {draftEntries.map((entry, idx) => {
+        const otherEntries: Array<{ f: string; t: string }> = [
+          ...assignEntries.map((a) => ({ f: a.f, t: a.t })),
+          ...draftEntries.filter((other) => other.id !== entry.id).map((o) => ({ f: o.f, t: o.t })),
+        ];
+        const isRowConflicting = Boolean(conflictingRowIds?.has(entry.id));
         const missingOutlet = !entry.outlet.trim();
-        const invalidFrom = !entry.f.trim() || !isValidVisitTimeSlot(entry.f);
+        const invalidFrom =
+          !entry.f.trim() || !isValidVisitTimeSlot(entry.f) || isRowConflicting;
         const invalidTo =
           !entry.t.trim() ||
           !isValidVisitTimeSlot(entry.t) ||
-          (Boolean(entry.f) && isValidVisitTimeSlot(entry.f) && entry.t < entry.f);
+          (Boolean(entry.f) && isValidVisitTimeSlot(entry.f) && entry.t < entry.f) ||
+          isRowConflicting;
+        const missingNote = !entry.n.trim();
         const parsedNote = parseVisitNote(entry.n, customModeByRow[entry.id]);
         const fromOptions =
           !canEditSelectedCell && entry.f && !VISIT_TIME_SLOTS.includes(entry.f)
@@ -79,7 +95,7 @@ export function KunjunganEntryList({
                 value={entry.outlet}
                 onChange={(e) => onUpdateRow(entry.id, { outlet: e.target.value })}
                 className={`min-h-[40px] w-full rounded-lg border bg-white px-3 py-2 text-xs font-medium text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 ${
-                  canEditSelectedCell && missingOutlet
+                  canEditSelectedCell && showValidationErrors && missingOutlet
                     ? 'border-red-400 dark:border-red-500'
                     : 'border-slate-200 dark:border-slate-700'
                 }`}
@@ -120,23 +136,31 @@ export function KunjunganEntryList({
                 onChange={(e) => {
                   const nextFrom = e.target.value;
                   const patch: Partial<VisitEntry> = { f: nextFrom };
-                  if (nextFrom && entry.t && entry.t < nextFrom) {
+                  if (
+                    nextFrom &&
+                    entry.t &&
+                    (entry.t < nextFrom || isVisitToSlotLocked(entry.t, nextFrom, otherEntries))
+                  ) {
                     patch.t = '';
                   }
                   onUpdateRow(entry.id, patch);
                 }}
                 className={`min-h-[40px] w-full rounded-lg border bg-white px-2.5 py-2 font-mono text-xs text-slate-900 tabular-nums disabled:cursor-not-allowed disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 ${
-                  canEditSelectedCell && invalidFrom
+                  canEditSelectedCell && (showValidationErrors || isRowConflicting) && invalidFrom
                     ? 'border-red-400 dark:border-red-500'
                     : 'border-slate-200 dark:border-slate-700'
                 }`}
               >
                 <option value="">Pilih jam...</option>
-                {fromOptions.map((slot) => (
-                  <option key={slot} value={slot}>
-                    {slot}
-                  </option>
-                ))}
+                {fromOptions.map((slot) => {
+                  const locked = canEditSelectedCell && isVisitFromSlotLocked(slot, otherEntries);
+                  return (
+                    <option key={slot} value={slot} disabled={locked}>
+                      {slot}
+                      {locked ? ' (terkunci)' : ''}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -153,7 +177,7 @@ export function KunjunganEntryList({
                 value={toOptions.includes(entry.t) ? entry.t : ''}
                 onChange={(e) => onUpdateRow(entry.id, { t: e.target.value })}
                 className={`min-h-[40px] w-full rounded-lg border bg-white px-2.5 py-2 font-mono text-xs text-slate-900 tabular-nums disabled:cursor-not-allowed disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 ${
-                  canEditSelectedCell && invalidTo
+                  canEditSelectedCell && (showValidationErrors || isRowConflicting) && invalidTo
                     ? 'border-red-400 dark:border-red-500'
                     : 'border-slate-200 dark:border-slate-700'
                 }`}
@@ -165,10 +189,24 @@ export function KunjunganEntryList({
                     Boolean(entry.f) &&
                     isValidVisitTimeSlot(entry.f) &&
                     slot < entry.f;
+                  const isOverlapLocked =
+                    canEditSelectedCell &&
+                    !isBeforeFrom &&
+                    Boolean(entry.f) &&
+                    isValidVisitTimeSlot(entry.f) &&
+                    isVisitToSlotLocked(slot, entry.f, otherEntries);
                   return (
-                    <option key={slot} value={slot} disabled={isBeforeFrom}>
+                    <option
+                      key={slot}
+                      value={slot}
+                      disabled={isBeforeFrom || isOverlapLocked}
+                    >
                       {slot}
-                      {isBeforeFrom ? ' (< dari jam)' : ''}
+                      {isBeforeFrom
+                        ? ' (< dari jam)'
+                        : isOverlapLocked
+                          ? ' (bentrok jam)'
+                          : ''}
                     </option>
                   );
                 })}
@@ -180,7 +218,7 @@ export function KunjunganEntryList({
                 htmlFor={`visit-reason-${entry.id}`}
                 className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400"
               >
-                Keterangan Kunjungan
+                Keterangan Kunjungan <span className="text-red-500">*</span>
               </label>
               <select
                 id={`visit-reason-${entry.id}`}
@@ -198,7 +236,11 @@ export function KunjunganEntryList({
                     });
                   }
                 }}
-                className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500"
+                className={`min-h-[40px] w-full rounded-lg border bg-white px-2.5 py-2 text-xs text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 ${
+                  canEditSelectedCell && showValidationErrors && missingNote
+                    ? 'border-red-400 dark:border-red-500'
+                    : 'border-slate-200 dark:border-slate-700'
+                }`}
               >
                 <option value="">Pilih keterangan...</option>
                 {VISIT_REASON_OPTIONS.map((opt) => (
@@ -243,7 +285,14 @@ export function KunjunganEntryList({
                     });
                   }
                 }}
-                className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs uppercase text-slate-900 placeholder:text-slate-400 disabled:cursor-not-allowed disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500"
+                className={`min-h-[40px] w-full rounded-lg border bg-white px-3 py-1.5 text-xs uppercase text-slate-900 placeholder:text-slate-400 disabled:cursor-not-allowed disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 ${
+                  canEditSelectedCell &&
+                  showValidationErrors &&
+                  missingNote &&
+                  parsedNote.category === CUSTOM_REASON_VALUE
+                    ? 'border-red-400 dark:border-red-500'
+                    : 'border-slate-200 dark:border-slate-700'
+                }`}
               />
             </div>
 

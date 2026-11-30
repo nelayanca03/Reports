@@ -90,7 +90,7 @@ export function useCalendarAndRecordsActions({
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
       }
       if (!canAccountManageCalendarAssigns(currentAccount)) {
-        throw new Error('Hanya Admin yang dapat membuat assign pada kalender.');
+        throw new Error('Hanya Admin atau Accounting yang dapat membuat assign pada kalender.');
       }
       const cleanTitle = input.title.trim().toUpperCase().slice(0, 120);
       if (!cleanTitle) {
@@ -116,7 +116,9 @@ export function useCalendarAndRecordsActions({
 
       const allowedRoles = getAssignableRolesForAccount(currentAccount);
       if (!allowedRoles.includes(assignedRole)) {
-        throw new Error('Hanya Admin yang dapat mengatur assign PIC / Divisi pada kalender.');
+        throw new Error(
+          'Akun Accounting hanya dapat mengatur assign untuk divisi Stock Accounting atau GL.'
+        );
       }
 
       const cleanPic =
@@ -233,11 +235,13 @@ export function useCalendarAndRecordsActions({
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
       }
       if (!canAccountManageCalendarAssigns(currentAccount)) {
-        throw new Error('Hanya Admin yang dapat mengubah assign kalender.');
+        throw new Error('Hanya Admin atau Accounting yang dapat mengubah assign kalender.');
       }
       const existingEvt = calendarEvents.find((e) => e.id === eventId);
       if (existingEvt && !canAccountManageAssignEvent(currentAccount, existingEvt)) {
-        throw new Error('Hanya Admin yang dapat mengubah assign kalender.');
+        throw new Error(
+          'Akun Accounting hanya dapat mengubah assign untuk divisi Stock Accounting atau GL.'
+        );
       }
       const cleanTitle = input.title.trim().toUpperCase().slice(0, 120);
       if (!cleanTitle) {
@@ -263,7 +267,9 @@ export function useCalendarAndRecordsActions({
 
       const allowedRoles = getAssignableRolesForAccount(currentAccount);
       if (!allowedRoles.includes(assignedRole)) {
-        throw new Error('Hanya Admin yang dapat mengatur assign PIC / Divisi pada kalender.');
+        throw new Error(
+          'Akun Accounting hanya dapat mengatur assign untuk divisi Stock Accounting atau GL.'
+        );
       }
 
       const cleanPic =
@@ -368,11 +374,13 @@ export function useCalendarAndRecordsActions({
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
       }
       if (!canAccountManageCalendarAssigns(currentAccount)) {
-        throw new Error('Hanya Admin yang dapat menghapus assign kalender.');
+        throw new Error('Hanya Admin atau Accounting yang dapat menghapus assign kalender.');
       }
       const existingEvt = calendarEvents.find((e) => e.id === eventId);
       if (existingEvt && !canAccountManageAssignEvent(currentAccount, existingEvt)) {
-        throw new Error('Hanya Admin yang dapat menghapus assign kalender.');
+        throw new Error(
+          'Akun Accounting hanya dapat menghapus assign untuk divisi Stock Accounting atau GL.'
+        );
       }
       const evtPath = `calendarEvents/${eventId}`;
       try {
@@ -392,12 +400,14 @@ export function useCalendarAndRecordsActions({
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
       }
       if (!canAccountManageCalendarAssigns(currentAccount)) {
-        throw new Error('Hanya Admin yang dapat mengunggah data assign.');
+        throw new Error('Hanya Admin atau Accounting yang dapat mengunggah data assign.');
       }
       if (!rows.length) return 0;
       const allowedRoles = getAssignableRolesForAccount(currentAccount);
       if (rows.some((r) => !allowedRoles.includes(r.assignedRole))) {
-        throw new Error('Hanya Admin yang dapat mengunggah data assign.');
+        throw new Error(
+          'Akun Accounting hanya dapat mengunggah assign untuk divisi Stock Accounting atau GL.'
+        );
       }
 
       const createdByName =

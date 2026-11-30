@@ -27,7 +27,11 @@ import {
 } from '../utils/outletLogic';
 import { KunjunganEntryList } from './kunjungan/KunjunganEntryList';
 import { KunjunganLeaderboardAndMatrix } from './kunjungan/KunjunganLeaderboardAndMatrix';
-import { isValidVisitTimeSlot, makeVisitRowId } from './kunjungan/kunjunganUtils';
+import {
+  findConflictingVisitRowIds,
+  isValidVisitTimeSlot,
+  makeVisitRowId,
+} from './kunjungan/kunjunganUtils';
 
 interface KunjunganViewProps {
   account: AccountProfile;
@@ -100,6 +104,7 @@ export function KunjunganView({
   const [assignReturnInputs, setAssignReturnInputs] = useState<Record<string, string>>({});
   const [assignBusyId, setAssignBusyId] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState<boolean>(false);
+  const [saveAttempted, setSaveAttempted] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -165,6 +170,7 @@ export function KunjunganView({
       return next;
     });
     setIsDirty(false);
+    setSaveAttempted(false);
     if (contextChanged) {
       setSaveError(null);
     }
@@ -229,20 +235,22 @@ export function KunjunganView({
     isPicOwner && !isSunday(activeDay) && activeDay === today && isTodayWorkingDay;
 
   const incompleteRows = draftEntries.filter(
-    (e) => !e.outlet.trim() || !e.f.trim() || !e.t.trim()
+    (e) => !e.outlet.trim() || !e.f.trim() || !e.t.trim() || !e.n.trim()
   );
   const invalidTimeRows = draftEntries.filter(
     (e) =>
       Boolean(e.f.trim() && e.t.trim()) &&
       (!isValidVisitTimeSlot(e.f) || !isValidVisitTimeSlot(e.t) || e.t < e.f)
   );
+  const conflictingRowIds = findConflictingVisitRowIds(draftEntries, assignEntries);
   const hasIncompleteRows = incompleteRows.length > 0;
   const hasInvalidTimeRows = invalidTimeRows.length > 0;
-  const canSave =
-    canEditSelectedCell && isDirty && !hasIncompleteRows && !hasInvalidTimeRows && !saving;
+  const hasConflictingTimeRows = conflictingRowIds.size > 0;
+  const canClickSave = canEditSelectedCell && isDirty && !saving;
 
   const handleUpdateRow = (id: string, patch: Partial<VisitEntry>) => {
     setSavedNotice(null);
+    setSaveError(null);
     setDraftEntries((prev) =>
       prev.map((row) =>
         row.id === id
@@ -259,6 +267,8 @@ export function KunjunganView({
 
   const handleAddRow = () => {
     setSavedNotice(null);
+    setSaveError(null);
+    setSaveAttempted(false);
     setDraftEntries((prev) => [
       ...prev,
       {
@@ -274,9 +284,14 @@ export function KunjunganView({
 
   const handleRemoveRow = (id: string) => {
     setSavedNotice(null);
+    setSaveError(null);
     const filtered = draftEntries.filter((r) => r.id !== id);
     setDraftEntries(filtered);
-    setIsDirty(filtered.length > 0 || savedManualEntries.length > 0);
+    const nextDirty = filtered.length > 0 || savedManualEntries.length > 0;
+    setIsDirty(nextDirty);
+    if (!nextDirty) {
+      setSaveAttempted(false);
+    }
   };
 
   const handleSaveAssignReturn = async (entry: VisitEntry) => {
@@ -335,7 +350,12 @@ export function KunjunganView({
   };
 
   const handleSave = async () => {
-    if (!canSave) return;
+    if (!canClickSave) return;
+    if (hasIncompleteRows || hasInvalidTimeRows || hasConflictingTimeRows) {
+      setSaveAttempted(true);
+      setSaveError(null);
+      return;
+    }
     setSaving(true);
     setSaveError(null);
     setSavedNotice(null);
@@ -343,12 +363,22 @@ export function KunjunganView({
       const cleanManual = draftEntries.filter((e) => !e.assignEventId);
       if (
         cleanManual.some(
+          (e) => !e.outlet.trim() || !e.f.trim() || !e.t.trim() || !e.n.trim()
+        )
+      ) {
+        setSaveAttempted(true);
+        return;
+      }
+      if (
+        cleanManual.some(
           (e) => !isValidVisitTimeSlot(e.f) || !isValidVisitTimeSlot(e.t) || e.t < e.f
         )
       ) {
-        setSaveError(
-          'Jam kunjungan (Dari jam & Ke jam) hanya diperbolehkan antara 08:00 hingga 19:00, dan Ke jam tidak boleh lebih awal dari Dari jam.'
-        );
+        setSaveAttempted(true);
+        return;
+      }
+      if (findConflictingVisitRowIds(cleanManual, assignEntries).size > 0) {
+        setSaveAttempted(true);
         return;
       }
       const hasEntries = cleanManual.length > 0;
@@ -362,6 +392,7 @@ export function KunjunganView({
         entries: hasEntries ? cleanManual : [],
       });
       setIsDirty(false);
+      setSaveAttempted(false);
       setSavedNotice(
         hasEntries
           ? `Kunjungan manual ${activePerson} (${fmtDateLong(activeDay)}) tersimpan (${cleanManual.length}x).`
@@ -591,7 +622,7 @@ export function KunjunganView({
             )}
             <button
               type="button"
-              disabled={!canSave}
+              disabled={!canClickSave}
               onClick={handleSave}
               className="inline-flex min-h-[40px] items-center gap-2 whitespace-nowrap rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:bg-blue-600 dark:hover:bg-blue-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
             >
@@ -610,16 +641,16 @@ export function KunjunganView({
           </div>
         )}
 
-        {canEditSelectedCell && isDirty && hasIncompleteRows && (
+        {canEditSelectedCell && saveAttempted && hasIncompleteRows && (
           <div
             role="alert"
             className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
           >
-            Tidak bisa Save karena masih ada baris kunjungan yang kosong. Lengkapi kolom Outlet, Dari jam (08:00–19:00), dan Ke jam (08:00–19:00) atau klik tombol Hapus pada baris yang tidak ada kunjungan.
+            Tidak bisa Save karena masih ada baris kunjungan yang kosong. Lengkapi kolom Outlet, Dari jam (08:00–19:00), Ke jam (08:00–19:00), dan Keterangan Kunjungan atau klik tombol Hapus pada baris yang tidak ada kunjungan.
           </div>
         )}
 
-        {canEditSelectedCell && isDirty && !hasIncompleteRows && hasInvalidTimeRows && (
+        {canEditSelectedCell && saveAttempted && !hasIncompleteRows && hasInvalidTimeRows && (
           <div
             role="alert"
             className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
@@ -627,6 +658,19 @@ export function KunjunganView({
             Jam kunjungan (Dari jam &amp; Ke jam) hanya diperbolehkan antara 08:00 hingga 19:00, dan Ke jam tidak boleh lebih awal dari Dari jam.
           </div>
         )}
+
+        {canEditSelectedCell &&
+          saveAttempted &&
+          !hasIncompleteRows &&
+          !hasInvalidTimeRows &&
+          hasConflictingTimeRows && (
+            <div
+              role="alert"
+              className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+            >
+              Tidak bisa Save karena jam kunjungan bentrok atau sudah digunakan untuk {activePerson} pada tanggal ini. Pilih jam kunjungan yang berbeda (misalnya jam selanjutnya).
+            </div>
+          )}
 
         {assignEntries.length > 0 && (
           <div className="mb-4 space-y-2.5 rounded-xl border border-blue-200 bg-blue-50/50 p-4 dark:border-blue-900/60 dark:bg-blue-950/25">
@@ -764,8 +808,11 @@ export function KunjunganView({
 
         <KunjunganEntryList
           draftEntries={draftEntries}
+          assignEntries={assignEntries}
           customModeByRow={customModeByRow}
           canEditSelectedCell={canEditSelectedCell}
+          showValidationErrors={saveAttempted}
+          conflictingRowIds={conflictingRowIds}
           activePerson={activePerson}
           activePersonOutlets={activePersonOutlets}
           otherOutlets={otherOutlets}

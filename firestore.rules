@@ -912,10 +912,25 @@ service cloud.firestore {
         && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80;
     }
 
+    function isAccountingManagedAssignData(data) {
+      let isAssign = 'eventType' in data && data.eventType == 'assign';
+      let isDiv = 'assignScope' in data && data.assignScope == 'division';
+      return isAssign && (
+        isDiv
+          ? (
+            'assignedDivision' in data && data.assignedDivision in ['stock_accounting', 'gl']
+            && 'assignedRole' in data && data.assignedRole in ['stock_accounting', 'gl']
+          )
+          : (
+            'assignedRole' in data && data.assignedRole in ['stock_accounting', 'gl']
+          )
+      );
+    }
+
     function canAccountViewCalendarEvent(acc, data) {
       let picUpper = accountPicFromData(acc);
       return acc.active == true && (
-        acc.role == 'admin'
+        acc.role in ['admin', 'accounting']
         || (
           picUpper != ''
           && 'assignedPicUpper' in data
@@ -953,7 +968,7 @@ service cloud.firestore {
     function canAccountListCalendarEvent(acc, data) {
       let picUpper = accountPicFromData(acc);
       return acc.active == true && (
-        acc.role == 'admin'
+        acc.role in ['admin', 'accounting']
         || (picUpper != '' && data.assignedPicUpper == picUpper)
         || data.assignedEmail == request.auth.token.email.lower()
         || (isOperationalRole(acc.role) && data.assignedDivision == acc.role)
@@ -1096,9 +1111,16 @@ service cloud.firestore {
       let assignedPic = assignedPicKeyFromEvent(prevData, myPic);
       let changedKeys = nextData.diff(prevData).affectedKeys();
       return acc.active == true && (
-        // Tier 1 (Admin only): full management of calendar assignments
+        // Tier 1 (Admin or Accounting managing stock_accounting / gl assigns): full management of calendar assignments
         (
-          acc.role == 'admin'
+          (
+            acc.role == 'admin'
+            || (
+              acc.role == 'accounting'
+              && isAccountingManagedAssignData(prevData)
+              && isAccountingManagedAssignData(nextData)
+            )
+          )
           && canAdminUpdateCalendarEvent(prevData, nextData, changedKeys)
         )
         // Tier 2a (PIC Assign User): explicitly dismiss persistent notification (single or recurring occurrence)
@@ -1185,21 +1207,24 @@ service cloud.firestore {
       );
     }
 
-    function canAccountManageCalendarEvent(acc) {
-      return acc.active == true && acc.role == 'admin';
-    }
-
-    function canCreateCalendarEvent() {
-      let path = accountDocPath();
-      return isBootstrappedAdmin() || (
-        exists(path) && canAccountManageCalendarEvent(get(path).data)
+    function canAccountManageCalendarEvent(acc, data) {
+      return acc.active == true && (
+        acc.role == 'admin'
+        || (acc.role == 'accounting' && isAccountingManagedAssignData(data))
       );
     }
 
-    function canDeleteCalendarEvent() {
+    function canCreateCalendarEvent(data) {
       let path = accountDocPath();
       return isBootstrappedAdmin() || (
-        exists(path) && canAccountManageCalendarEvent(get(path).data)
+        exists(path) && canAccountManageCalendarEvent(get(path).data, data)
+      );
+    }
+
+    function canDeleteCalendarEvent(data) {
+      let path = accountDocPath();
+      return isBootstrappedAdmin() || (
+        exists(path) && canAccountManageCalendarEvent(get(path).data, data)
       );
     }
 
@@ -1209,7 +1234,7 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && isValidId(eventId)
         && isValidCalendarEvent(incoming())
-        && canCreateCalendarEvent()
+        && canCreateCalendarEvent(incoming())
         && incoming().createdBy == request.auth.uid
         && incoming().updatedBy == request.auth.uid
         && incoming().createdByEmail == request.auth.token.email.lower()
@@ -1220,7 +1245,7 @@ service cloud.firestore {
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time
         && canUpdateCalendarEvent(existing(), incoming());
-      allow delete: if isVerifiedUser() && isValidId(eventId) && canDeleteCalendarEvent();
+      allow delete: if isVerifiedUser() && isValidId(eventId) && canDeleteCalendarEvent(existing());
     }
 
     function isValidPersonalReminder(data) {

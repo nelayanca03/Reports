@@ -1,4 +1,4 @@
-import { Bell, CalendarOff, CheckCircle2, Plus, Repeat, X, XCircle } from 'lucide-react';
+import { Bell, CalendarOff, CheckCircle2, MapPin, Plus, Repeat, X, XCircle } from 'lucide-react';
 import {
   fmtDateWeekdayLong,
   getEffectiveAssignResponse,
@@ -85,6 +85,7 @@ export function KalenderDayPopup({
               (item.adjustment.type === 'cuti_bersama' ||
                 item.adjustment.type === 'libur_nasional');
             const isPersonal = item.kind === 'personal';
+            const isVisit = item.kind === 'visit';
             const status =
               item.kind === 'assign'
                 ? getEffectiveAssignResponse(
@@ -99,11 +100,13 @@ export function KalenderDayPopup({
                 ? 'bg-amber-500 dark:bg-amber-400'
                 : isPersonal
                   ? 'bg-violet-600 dark:bg-violet-400'
-                  : status === 'completed'
-                    ? 'bg-emerald-600 dark:bg-emerald-400'
-                    : status === 'cancelled'
-                      ? 'bg-rose-500 dark:bg-rose-400'
-                      : 'bg-blue-600 dark:bg-blue-400';
+                  : isVisit
+                    ? 'bg-teal-600 dark:bg-teal-400'
+                    : status === 'completed'
+                      ? 'bg-emerald-600 dark:bg-emerald-400'
+                      : status === 'cancelled'
+                        ? 'bg-rose-500 dark:bg-rose-400'
+                        : 'bg-blue-600 dark:bg-blue-400';
 
             return (
               <button
@@ -116,12 +119,20 @@ export function KalenderDayPopup({
                     ? 'border-rose-200 bg-rose-50/85 text-rose-950 hover:border-rose-300 hover:bg-rose-100/80 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-100 dark:hover:bg-rose-900/50'
                     : isAllDay
                       ? 'border-amber-200 bg-amber-50/85 text-amber-950 hover:border-amber-300 hover:bg-amber-100/80 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100 dark:hover:bg-amber-900/50'
-                      : 'border-transparent bg-slate-50/70 text-slate-900 hover:border-blue-200 hover:bg-blue-50/90 dark:bg-slate-800/50 dark:text-slate-100 dark:hover:border-blue-800/70 dark:hover:bg-blue-950/50'
+                      : isVisit
+                        ? 'border-teal-200/80 bg-teal-50/75 text-slate-900 hover:border-teal-300 hover:bg-teal-100/75 dark:border-teal-800/70 dark:bg-teal-950/40 dark:text-slate-100 dark:hover:bg-teal-900/50'
+                        : 'border-transparent bg-slate-50/70 text-slate-900 hover:border-blue-200 hover:bg-blue-50/90 dark:bg-slate-800/50 dark:text-slate-100 dark:hover:border-blue-800/70 dark:hover:bg-blue-950/50'
                 }`}
               >
                 <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`} />
                 {!isAllDay && (
-                  <span className="shrink-0 font-mono text-[11px] font-semibold text-blue-800 tabular-nums dark:text-blue-400">
+                  <span
+                    className={`shrink-0 font-mono text-[11px] font-semibold tabular-nums ${
+                      isVisit
+                        ? 'text-teal-800 dark:text-teal-300'
+                        : 'text-blue-800 dark:text-blue-400'
+                    }`}
+                  >
                     {formatTimeAmPm(item.startTime)}
                   </span>
                 )}
@@ -146,6 +157,8 @@ export function KalenderDayPopup({
                   ) : (
                     <Bell className="h-3 w-3 shrink-0 text-violet-600 dark:text-violet-400" />
                   )
+                ) : isVisit ? (
+                  <MapPin className="h-3 w-3 shrink-0 text-teal-600 dark:text-teal-400" />
                 ) : status === 'completed' ? (
                   <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 ) : status === 'cancelled' ? (

@@ -475,6 +475,9 @@ export default function App() {
                 events={calendarEvents}
                 personalReminders={personalReminders}
                 leaveRequests={leaveRequests}
+                visitWorkspaces={
+                  isAdmin ? allWorkspaces : { [activeRoleId]: store }
+                }
                 roleConfigs={roleConfigs}
                 managedAccounts={managedAccounts}
                 bannerImages={calendarBanners}

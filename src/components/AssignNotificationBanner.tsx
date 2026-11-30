@@ -47,11 +47,15 @@ export function AssignNotificationBanner({
   const [closingAll, setClosingAll] = useState(false);
   const [adminMinimized, setAdminMinimized] = useState(false);
 
+  const canCloseItem = (item: AssignNotificationItem) => isAdmin || item.canDismiss;
+
   const getItemStamp = (item: AssignNotificationItem) =>
-    `${item.event.id}|${item.occurrenceDate}|${item.event.createdAtIso || item.event.date}|${item.event.startTime}`;
+    isAdmin
+      ? `admin|${item.key}|${(item.pendingPics || []).join(',')}|${item.event.startTime}`
+      : `${item.event.id}|${item.occurrenceDate}|${item.event.createdAtIso || item.event.date}|${item.event.startTime}`;
 
   const markReadLocally = (itemsToMark: AssignNotificationItem[]) => {
-    const dismissible = itemsToMark.filter((item) => item.canDismiss);
+    const dismissible = itemsToMark.filter((item) => canCloseItem(item));
     if (dismissible.length === 0) return;
     setReadStampMap((prev) => {
       const next = { ...prev };
@@ -67,21 +71,24 @@ export function AssignNotificationBanner({
     });
   };
 
-  // Non-dismissible overdue "Isi Jam Pulang" warnings can NEVER be hidden locally
+  // Non-admin overdue "Isi Jam Pulang" warnings can NEVER be hidden locally;
+  // Admin overdue warnings are reminder-only so Admin can close ("Tutup") them locally.
   const visibleNotifications = notifications.filter((item) => {
-    if (!item.canDismiss) return true;
+    if (!canCloseItem(item)) return true;
     return readStampMap[item.key] !== getItemStamp(item);
   });
 
   if (visibleNotifications.length === 0) return null;
 
   const overdueItems = visibleNotifications.filter((item) => item.category === 'isi_jam_pulang');
-  const dismissibleItems = visibleNotifications.filter((item) => item.canDismiss);
+  const dismissibleItems = visibleNotifications.filter((item) => canCloseItem(item));
   const hasOverdue = overdueItems.length > 0;
 
   const handleDismissOne = async (item: AssignNotificationItem) => {
-    if (!item.canDismiss) return;
+    if (!canCloseItem(item)) return;
     markReadLocally([item]);
+    // Admin warning is a local reminder only — do not mutate the user's Firestore assign notification state
+    if (isAdmin) return;
     if (busyKeys[item.key]) return;
     setBusyKeys((prev) => ({ ...prev, [item.key]: true }));
     try {
@@ -101,6 +108,7 @@ export function AssignNotificationBanner({
     const targets = [...dismissibleItems];
     if (targets.length === 0) return;
     markReadLocally(targets);
+    if (isAdmin) return;
     if (closingAll) return;
     setClosingAll(true);
     try {
@@ -146,7 +154,7 @@ export function AssignNotificationBanner({
         : `Penugasan Baru (${visibleNotifications.length})`;
 
   const headerSubtitle = isAdmin
-    ? 'Penugasan lewat tanggal yang belum diisi jam pulang oleh user · Ingatkan PIC terkait'
+    ? 'Reminder untuk Admin · Penugasan lewat tanggal yang belum diisi jam pulang oleh user'
     : hasOverdue
       ? 'Penugasan lewat tanggal tidak dapat ditutup sampai Anda mengisi jam pulang'
       : 'Diurutkan dari terbaru · Dapat ditutup selama tanggal penugasan belum terlewat';
@@ -189,17 +197,18 @@ export function AssignNotificationBanner({
           </div>
         </div>
 
-        {isAdmin ? (
-          <button
-            type="button"
-            onClick={() => setAdminMinimized(true)}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/30 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/20"
-          >
-            <ChevronUp className="h-3.5 w-3.5" />
-            <span>Perkecil</span>
-          </button>
-        ) : (
-          dismissibleItems.length > 1 && (
+        <div className="flex shrink-0 items-center gap-1.5">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setAdminMinimized(true)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/30 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/20"
+            >
+              <ChevronUp className="h-3.5 w-3.5" />
+              <span>Perkecil</span>
+            </button>
+          )}
+          {dismissibleItems.length > 1 && (
             <button
               type="button"
               disabled={closingAll}
@@ -208,8 +217,8 @@ export function AssignNotificationBanner({
             >
               {closingAll ? 'Menutup...' : 'Tutup Semua'}
             </button>
-          )
-        )}
+          )}
+        </div>
       </div>
 
       <div className="max-h-[42vh] divide-y divide-slate-200 overflow-y-auto dark:divide-slate-800">
@@ -217,6 +226,7 @@ export function AssignNotificationBanner({
           const evt = item.event;
           const isOverdue = item.category === 'isi_jam_pulang';
           const isBusy = Boolean(busyKeys[item.key]) || closingAll;
+          const itemDismissible = canCloseItem(item);
           const divisionBadgeLabel =
             item.groupedDivisions && item.groupedDivisions.length > 0
               ? formatAssignDivisionTargetShort(item.groupedDivisions)
@@ -322,31 +332,34 @@ export function AssignNotificationBanner({
               </div>
 
               <div className="flex shrink-0 flex-col items-end gap-1.5">
-                {!isAdmin &&
-                  (item.canDismiss ? (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleDismissOne(item)}
-                      title="Tutup notifikasi ini (aktif selama tanggal penugasan belum lewat)"
-                      aria-label={`Tutup notifikasi ${evt.title}`}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-red-800 dark:hover:bg-red-950/50 dark:hover:text-red-300"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      <span>Tutup</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled
-                      title="Tanggal penugasan sudah lewat. Isi jam pulang terlebih dahulu untuk menghilangkan warning ini."
-                      aria-label={`Notifikasi ${evt.title} tidak dapat ditutup sebelum isi jam pulang`}
-                      className="inline-flex h-8 cursor-not-allowed items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-semibold text-rose-400 opacity-75 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-500"
-                    >
-                      <Lock className="h-3 w-3" />
-                      <span>Tutup</span>
-                    </button>
-                  ))}
+                {itemDismissible ? (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => handleDismissOne(item)}
+                    title={
+                      isAdmin
+                        ? 'Tutup reminder ini di tampilan Admin'
+                        : 'Tutup notifikasi ini (aktif selama tanggal penugasan belum lewat)'
+                    }
+                    aria-label={`Tutup notifikasi ${evt.title}`}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-red-800 dark:hover:bg-red-950/50 dark:hover:text-red-300"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Tutup</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    title="Tanggal penugasan sudah lewat. Isi jam pulang terlebih dahulu untuk menghilangkan warning ini."
+                    aria-label={`Notifikasi ${evt.title} tidak dapat ditutup sebelum isi jam pulang`}
+                    className="inline-flex h-8 cursor-not-allowed items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-semibold text-rose-400 opacity-75 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-500"
+                  >
+                    <Lock className="h-3 w-3" />
+                    <span>Tutup</span>
+                  </button>
+                )}
 
                 <button
                   type="button"

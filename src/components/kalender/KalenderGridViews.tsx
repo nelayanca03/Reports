@@ -3,6 +3,7 @@ import {
   Calendar as CalendarIcon,
   CalendarOff,
   CheckCircle2,
+  MapPin,
   Repeat,
   XCircle,
 } from 'lucide-react';
@@ -80,6 +81,14 @@ function getItemStyles(
       buttonClass:
         'border-violet-200 bg-violet-50/90 text-slate-900 hover:border-violet-400 hover:bg-violet-100/80 dark:border-violet-800/70 dark:bg-violet-950/50 dark:text-slate-100 dark:hover:bg-violet-900/60',
       timeClass: 'text-violet-800 dark:text-violet-300',
+      titleClass: '',
+    };
+  }
+  if (item.kind === 'visit') {
+    return {
+      buttonClass:
+        'border-teal-200 bg-teal-50/90 text-slate-900 hover:border-teal-400 hover:bg-teal-100/80 dark:border-teal-800/70 dark:bg-teal-950/50 dark:text-slate-100 dark:hover:bg-teal-900/60',
+      timeClass: 'text-teal-800 dark:text-teal-300',
       titleClass: '',
     };
   }
@@ -162,6 +171,14 @@ export function KalenderGridViews({
         <Bell
           aria-label="Reminder personal"
           className="h-3 w-3 shrink-0 text-violet-700/75 dark:text-violet-300/80"
+        />
+      );
+    }
+    if (item.kind === 'visit') {
+      return (
+        <MapPin
+          aria-label="Kunjungan lapangan"
+          className="h-3 w-3 shrink-0 text-teal-700/80 dark:text-teal-300/80"
         />
       );
     }

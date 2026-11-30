@@ -1,4 +1,5 @@
 import {
+  AccountProfile,
   CalendarAssignScope,
   CalendarAssignStatus,
   CalendarEvent,
@@ -7,10 +8,19 @@ import {
   LeaveRequest,
   LeaveRequestType,
   OperationalRoleId,
+  OutletStoreState,
   PersonalReminder,
+  RoleConfig,
   WorkingDayAdjustment,
 } from '../../types/outlet';
-import { ROLE_LABELS, parseUtcDate, shiftIsoDays } from '../../utils/outletLogic';
+import {
+  ROLE_LABELS,
+  getAccountPicUpper,
+  getVisitEntries,
+  parseUtcDate,
+  resolveAccountPic,
+  shiftIsoDays,
+} from '../../utils/outletLogic';
 
 export type CalendarViewMode = 'month' | 'week' | 'day';
 export type CalendarFormMode = 'assign' | 'personal';
@@ -117,6 +127,11 @@ export function formatGridItemTitle(item: CalendarGridItem): string {
     return target ? `${tag} - ${target}` : tag;
   }
   if (item.kind === 'personal') return item.title;
+  if (item.kind === 'visit') {
+    const outlet = (item.visit.outlet || '').trim().toUpperCase();
+    const note = (item.visit.note || '').trim().toUpperCase();
+    return outlet ? `${outlet}-${note || 'KUNJUNGAN'}` : note || 'KUNJUNGAN';
+  }
   const outlet = (item.event.assignedOutlet || '').trim();
   const baseTitle = outlet ? `${outlet}-${item.title}` : item.title;
   if (item.groupedDivisions && item.groupedDivisions.length > 1) {
@@ -145,6 +160,16 @@ export interface PersonalReminderFormPayload {
   excludedDates?: string[];
 }
 
+export interface CalendarVisitItemData {
+  roleId: OperationalRoleId;
+  person: string;
+  outlet: string;
+  fromTime: string;
+  toTime: string;
+  note: string;
+  entryId: string;
+}
+
 export type CalendarGridItem =
   | {
       kind: 'assign';
@@ -156,6 +181,15 @@ export type CalendarGridItem =
       event: CalendarEvent;
       groupedEvents?: CalendarEvent[];
       groupedDivisions?: OperationalRoleId[];
+    }
+  | {
+      kind: 'visit';
+      key: string;
+      occurrenceDate: string;
+      startTime: string;
+      title: string;
+      isRecurring: false;
+      visit: CalendarVisitItemData;
     }
   | {
       kind: 'personal';
@@ -312,6 +346,87 @@ export function countGroupedAssignEvents(events: CalendarEvent[]): number {
       isRecurring: false,
     }))
   ).length;
+}
+
+export function expandManualVisitsForRange(
+  visitWorkspaces: Partial<Record<OperationalRoleId, OutletStoreState>>,
+  roleConfigs: Record<OperationalRoleId, RoleConfig>,
+  rangeStart: string,
+  rangeEnd: string,
+  account: Pick<AccountProfile, 'role' | 'picName' | 'name' | 'email'>,
+  adminPicFilter: string = 'ALL'
+): Array<Extract<CalendarGridItem, { kind: 'visit' }>> {
+  if (!rangeStart || !rangeEnd || rangeStart > rangeEnd) return [];
+  const isAdmin = account.role === 'admin';
+  const items: Array<Extract<CalendarGridItem, { kind: 'visit' }>> = [];
+  const seenKeys = new Set<string>();
+
+  for (const rId of ALL_DEPARTMENTS) {
+    const ws = visitWorkspaces[rId];
+    if (!ws?.visit) continue;
+    const outlets = roleConfigs[rId]?.outlets || [];
+    const ownPicResolved = !isAdmin
+      ? (resolveAccountPic(account, outlets) || getAccountPicUpper(account)).trim().toUpperCase()
+      : '';
+
+    for (const [visitKey, visitItem] of Object.entries(ws.visit)) {
+      if (!visitItem?.ok) continue;
+      const sepIdx = visitKey.lastIndexOf('|');
+      if (sepIdx <= 0) continue;
+      const person = visitKey.slice(0, sepIdx).trim();
+      const date = visitKey.slice(sepIdx + 1).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+      if (date < rangeStart || date > rangeEnd) continue;
+
+      const personUpper = person.toUpperCase();
+      if (!isAdmin) {
+        if (!ownPicResolved || personUpper !== ownPicResolved) continue;
+      } else if (adminPicFilter !== 'ALL') {
+        if (adminPicFilter.startsWith('DIV|')) {
+          const divRole = adminPicFilter.slice(4);
+          if (rId !== divRole) continue;
+        } else {
+          if (`${rId}|${personUpper}` !== adminPicFilter) continue;
+        }
+      }
+
+      const entries = getVisitEntries(visitItem).filter((e) => !e.assignEventId);
+      entries.forEach((entry, idx) => {
+        const startTime = (entry.f || '').trim() || '08:00';
+        const endTime = (entry.t || '').trim();
+        const outlet = (entry.outlet || '').trim().toUpperCase();
+        const note = (entry.n || '').trim().toUpperCase();
+        const itemKey = `visit_${rId}_${personUpper}_${date}_${entry.id || idx}`;
+        if (seenKeys.has(itemKey)) return;
+        seenKeys.add(itemKey);
+        items.push({
+          kind: 'visit',
+          key: itemKey,
+          occurrenceDate: date,
+          startTime,
+          title: note || (outlet ? `KUNJUNGAN ${outlet}` : 'KUNJUNGAN'),
+          isRecurring: false,
+          visit: {
+            roleId: rId,
+            person,
+            outlet,
+            fromTime: startTime,
+            toTime: endTime,
+            note,
+            entryId: entry.id || `v_${idx + 1}`,
+          },
+        });
+      });
+    }
+  }
+
+  return items.sort(
+    (a, b) =>
+      a.occurrenceDate.localeCompare(b.occurrenceDate) ||
+      a.startTime.localeCompare(b.startTime) ||
+      a.visit.person.localeCompare(b.visit.person) ||
+      a.key.localeCompare(b.key)
+  );
 }
 
 export function getMondayOfWeek(isoDate: string): string {

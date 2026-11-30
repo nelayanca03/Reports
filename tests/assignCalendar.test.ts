@@ -13,11 +13,18 @@ import {
 import { buildXlsxWorkbook } from '../src/utils/exportXlsx';
 import {
   countGroupedAssignEvents,
+  expandManualVisitsForRange,
   formatAssignDivisionTargetDetail,
   formatGridItemChipLabel,
   formatGridItemTitle,
   groupCalendarAssignOccurrences,
 } from '../src/components/kalender/calendarUtils';
+import {
+  doVisitIntervalsConflict,
+  findConflictingVisitRowIds,
+  isVisitFromSlotLocked,
+  isVisitToSlotLocked,
+} from '../src/components/kunjungan/kunjunganUtils';
 import {
   CALENDAR_TIME_SLOTS,
   DEFAULT_ROLE_CONFIGS,
@@ -463,7 +470,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     );
   });
 
-  it('restricts calendar assign management strictly to admin role while operational roles only view own assigns', () => {
+  it('allows accounting users to view and manage calendar assigns for stock_accounting and gl while blocking stock_accounting/gl', () => {
     const accountingAcc: AccountProfile = {
       id: 'acc_user',
       email: 'accounting@company.com',
@@ -474,7 +481,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     };
 
     assert.equal(canAccountManageCalendarAssigns(adminAcc), true);
-    assert.equal(canAccountManageCalendarAssigns(accountingAcc), false);
+    assert.equal(canAccountManageCalendarAssigns(accountingAcc), true);
     assert.equal(canAccountManageCalendarAssigns(peterAcc), false);
 
     assert.deepEqual(getAssignableRolesForAccount(adminAcc), [
@@ -482,7 +489,10 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
       'gl',
       'accounting',
     ]);
-    assert.deepEqual(getAssignableRolesForAccount(accountingAcc), []);
+    assert.deepEqual(getAssignableRolesForAccount(accountingAcc), [
+      'stock_accounting',
+      'gl',
+    ]);
     assert.deepEqual(getAssignableRolesForAccount(peterAcc), []);
 
     const saPicAssign = makeAssign({
@@ -512,12 +522,12 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.equal(canAccountManageAssignEvent(adminAcc, saPicAssign), true);
     assert.equal(canAccountManageAssignEvent(adminAcc, glDivAssign), true);
     assert.equal(canAccountManageAssignEvent(adminAcc, accDivAssign), true);
-    assert.equal(canAccountManageAssignEvent(accountingAcc, saPicAssign), false);
-    assert.equal(canAccountManageAssignEvent(accountingAcc, glDivAssign), false);
+    assert.equal(canAccountManageAssignEvent(accountingAcc, saPicAssign), true);
+    assert.equal(canAccountManageAssignEvent(accountingAcc, glDivAssign), true);
     assert.equal(canAccountManageAssignEvent(accountingAcc, accDivAssign), false);
 
-    assert.equal(canUserViewCalendarEvent(saPicAssign, accountingAcc), false);
-    assert.equal(canUserViewCalendarEvent(glDivAssign, accountingAcc), false);
+    assert.equal(canUserViewCalendarEvent(saPicAssign, accountingAcc), true);
+    assert.equal(canUserViewCalendarEvent(glDivAssign, accountingAcc), true);
     assert.equal(canUserViewCalendarEvent(accDivAssign, accountingAcc), true);
     assert.equal(canUserViewCalendarEvent(saPicAssign, adminAcc), true);
 
@@ -532,14 +542,14 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
         outlets: [{ person: 'SARI', code: 'DLS' }],
       },
     };
-    const assignableForAdmin = resolveAllAssignablePics(
+    const assignableForAccounting = resolveAllAssignablePics(
       roleConfigsWithAll,
       [],
-      getAssignableRolesForAccount(adminAcc)
+      getAssignableRolesForAccount(accountingAcc)
     );
-    assert.ok(assignableForAdmin.some((p) => p.roleId === 'stock_accounting'));
-    assert.ok(assignableForAdmin.some((p) => p.roleId === 'gl'));
-    assert.ok(assignableForAdmin.some((p) => p.roleId === 'accounting'));
+    assert.ok(assignableForAccounting.some((p) => p.roleId === 'stock_accounting'));
+    assert.ok(assignableForAccounting.some((p) => p.roleId === 'gl'));
+    assert.ok(!assignableForAccounting.some((p) => p.roleId === 'accounting'));
   });
 
   it('tracks recurring assign status, returnTime, and visit map independently per occurrenceDate', () => {
@@ -835,6 +845,129 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.deepEqual(adminWarnings[1].pendingPics, ['PETER']);
     assert.equal(adminWarnings[1].canDismiss, false);
   });
+
+  it('locks overlapping/duplicate Kunjungan time slots per PIC while allowing back-to-back hours', () => {
+    const visit1 = { id: 'v1', outlet: 'DLS', f: '09:00', t: '10:00', n: 'STOCK OPNAME' };
+
+    // Charles visit 1 at 09:00-10:00 locks 09:00 and 09:30, but allows 10:00 for visit 2
+    assert.equal(isVisitFromSlotLocked('09:00', [visit1]), true);
+    assert.equal(isVisitFromSlotLocked('09:30', [visit1]), true);
+    assert.equal(isVisitFromSlotLocked('10:00', [visit1]), false);
+    assert.equal(isVisitFromSlotLocked('08:30', [visit1]), false);
+
+    // Visit starting at 08:30 cannot extend past 09:00 (09:00 is allowed back-to-back, 09:30 conflicts)
+    assert.equal(isVisitToSlotLocked('09:00', '08:30', [visit1]), false);
+    assert.equal(isVisitToSlotLocked('09:30', '08:30', [visit1]), true);
+    assert.equal(isVisitToSlotLocked('10:30', '08:30', [visit1]), true);
+
+    // Back-to-back 09:00-10:00 + 10:00-11:00 has no conflict
+    const visit2Ok = { id: 'v2', outlet: 'RESTO', f: '10:00', t: '11:00', n: 'MEETING' };
+    assert.equal(doVisitIntervalsConflict(visit1, visit2Ok), false);
+    assert.equal(findConflictingVisitRowIds([visit1, visit2Ok]).size, 0);
+
+    // Duplicate start time 09:00 or overlapping 09:30-10:30 flags both rows
+    const visit2Dup = { id: 'v2_dup', outlet: 'RESTO', f: '09:00', t: '10:30', n: 'MEETING' };
+    assert.deepEqual([...findConflictingVisitRowIds([visit1, visit2Dup])].sort(), ['v1', 'v2_dup']);
+
+    // Conflict against an external assign visit at 13:00 (no returnTime yet) locks 13:00
+    const assignExt = {
+      id: 'asg_1',
+      outlet: 'NCBC',
+      f: '13:00',
+      t: '',
+      n: 'STOCK OPNAME',
+      assignEventId: 'evt_1',
+    };
+    const manualConflict = { id: 'v3', outlet: 'DLS', f: '13:00', t: '14:00', n: 'AUDIT' };
+    const manualSafe = { id: 'v4', outlet: 'DLS', f: '14:00', t: '15:00', n: 'AUDIT' };
+    assert.deepEqual(
+      [...findConflictingVisitRowIds([manualConflict, manualSafe], [assignExt])],
+      ['v3']
+    );
+  });
+
+  it('expands manual Kunjungan entries onto each user calendar without duplicating assign visits', () => {
+    const saStore: OutletStoreState = {
+      start: '2026-11-01',
+      ent: {},
+      visit: {
+        'PETER|2026-11-26': {
+          ok: true,
+          outlet: 'DLS',
+          f: '09:00',
+          t: '10:00',
+          n: 'STOCK OPNAME',
+          entries: [
+            { id: 'v_man_1', outlet: 'DLS', f: '09:00', t: '10:00', n: 'STOCK OPNAME' },
+            {
+              id: 'v_asg_1',
+              outlet: 'NCBC',
+              f: '13:00',
+              t: '',
+              n: 'ASSIGN MEETING',
+              assignEventId: 'evt_1',
+            },
+          ],
+        },
+        'HABEL|2026-11-26': {
+          ok: true,
+          outlet: 'DELICA',
+          f: '11:00',
+          t: '12:00',
+          n: 'CEK ASSET',
+          entries: [{ id: 'v_man_2', outlet: 'DELICA', f: '11:00', t: '12:00', n: 'CEK ASSET' }],
+        },
+      },
+    };
+
+    const roleConfigsWithOutlets = {
+      ...DEFAULT_ROLE_CONFIGS,
+      stock_accounting: {
+        ...DEFAULT_ROLE_CONFIGS.stock_accounting,
+        outlets: [
+          { person: 'PETER', code: 'DLS' },
+          { person: 'HABEL', code: 'DELICA' },
+        ],
+      },
+    };
+
+    // Non-admin Peter only sees Peter's manual visit (assign-linked entry excluded)
+    const peterVisits = expandManualVisitsForRange(
+      { stock_accounting: saStore },
+      roleConfigsWithOutlets,
+      '2026-11-01',
+      '2026-11-30',
+      peterAcc
+    );
+    assert.equal(peterVisits.length, 1);
+    assert.equal(peterVisits[0].kind, 'visit');
+    assert.equal(peterVisits[0].visit.person, 'PETER');
+    assert.equal(peterVisits[0].startTime, '09:00');
+    assert.equal(formatGridItemTitle(peterVisits[0]), 'DLS-STOCK OPNAME');
+
+    // Admin sees both Peter's and Habel's manual visits, and can filter by PIC
+    const adminAll = expandManualVisitsForRange(
+      { stock_accounting: saStore },
+      roleConfigsWithOutlets,
+      '2026-11-01',
+      '2026-11-30',
+      adminAcc,
+      'ALL'
+    );
+    assert.equal(adminAll.length, 2);
+
+    const adminHabel = expandManualVisitsForRange(
+      { stock_accounting: saStore },
+      roleConfigsWithOutlets,
+      '2026-11-01',
+      '2026-11-30',
+      adminAcc,
+      'stock_accounting|HABEL'
+    );
+    assert.equal(adminHabel.length, 1);
+    assert.equal(adminHabel[0].visit.person, 'HABEL');
+  });
 });
+
 
 

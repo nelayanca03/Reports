@@ -160,11 +160,13 @@ export function KalenderDetailModal({
           : []
       : [];
   const isAllDivisionsGroup = isDivisionAssign && isAllDivisions(groupedDivisions);
+  const isVisit = selectedItem.kind === 'visit';
+  const visitItem = isVisit ? selectedItem.visit : null;
   const personalReminder = selectedItem.kind === 'personal' ? selectedItem.reminder : null;
   const assignStatus: CalendarAssignStatus = effectiveResp?.status || 'assigned';
   const effectiveReturnTime = effectiveResp?.returnTime || '';
   const effectiveCancelReason = effectiveResp?.cancelReason || '';
-  const canEditOrDelete = isLeave || isAdjustment ? false : isAssign ? isAdmin : true;
+  const canEditOrDelete = isLeave || isAdjustment || isVisit ? false : isAssign ? isAdmin : true;
   const divisionResponseEntries = isDivisionAssign
     ? (() => {
         const rows: Array<{
@@ -365,6 +367,16 @@ export function KalenderDetailModal({
                       </span>
                     )}
                   </>
+                ) : isVisit && visitItem ? (
+                  <>
+                    <span className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-800 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-300">
+                      <MapPin className="h-3 w-3" />
+                      Kunjungan Lapangan
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      {ROLE_LABELS[visitItem.roleId] || visitItem.roleId}
+                    </span>
+                  </>
                 ) : (
                   <span className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-800 dark:border-violet-800 dark:bg-violet-950/60 dark:text-violet-300">
                     <Bell className="h-3 w-3" />
@@ -545,6 +557,61 @@ export function KalenderDetailModal({
 
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Pengajuan dan status Cuti / Off dikelola melalui menu <span className="font-semibold">Cuti / Off</span>.
+                </p>
+              </>
+            ) : isVisit && visitItem ? (
+              <>
+                <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
+                  <UserCheck className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
+                  <div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">Personil (PIC): </span>
+                    <span className="font-semibold">{visitItem.person}</span>
+                    <span className="ml-1.5 text-xs text-slate-500 dark:text-slate-400">
+                      ({ROLE_LABELS[visitItem.roleId] || visitItem.roleId})
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
+                  <MapPin className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
+                  <div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">Outlet: </span>
+                    <span className="font-mono font-semibold">{visitItem.outlet || '—'}</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
+                  <CalendarIcon className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
+                  <div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">Tanggal: </span>
+                    <span className="font-semibold">
+                      {fmtDateWeekdayLong(selectedItem.occurrenceDate)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
+                  <Clock className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
+                  <div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">Jam Kunjungan: </span>
+                    <span className="font-mono font-semibold tabular-nums">
+                      {visitItem.fromTime}
+                      {visitItem.toTime ? ` – ${visitItem.toTime}` : ''} WIB
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-800/50">
+                  <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Keterangan Kunjungan
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-800 dark:text-slate-100">
+                    {visitItem.note || 'Tidak ada keterangan.'}
+                  </p>
+                </div>
+
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Data kunjungan manual dikelola melalui menu <span className="font-semibold">Kunjungan</span>.
                 </p>
               </>
             ) : (
@@ -894,7 +961,7 @@ export function KalenderDetailModal({
               </div>
             )}
 
-            {!isLeave && !isAdjustment && (
+            {!isLeave && !isAdjustment && !isVisit && (
               <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                 <UserCheck className="h-3.5 w-3.5 shrink-0" />
                 <span>

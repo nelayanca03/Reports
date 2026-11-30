@@ -17,6 +17,7 @@ import {
   CalendarRecurrenceFreq,
   LeaveRequest,
   OperationalRoleId,
+  OutletStoreState,
   PersonalReminder,
   RoleConfig,
 } from '../types/outlet';
@@ -68,6 +69,7 @@ import {
   PersonalReminderFormPayload,
   buildMonthGridDays,
   countGroupedAssignEvents,
+  expandManualVisitsForRange,
   formatAdjustmentTargetShort,
   formatAssignDivisionTargetDetail,
   formatMonthTitle,
@@ -91,6 +93,7 @@ interface KalenderViewProps {
   events: CalendarEvent[];
   personalReminders: PersonalReminder[];
   leaveRequests?: LeaveRequest[];
+  visitWorkspaces?: Partial<Record<OperationalRoleId, OutletStoreState>>;
   roleConfigs: Record<OperationalRoleId, RoleConfig>;
   managedAccounts: AccountProfile[];
   bannerImages: CalendarBannerMedia[];
@@ -142,6 +145,7 @@ export function KalenderView({
   events,
   personalReminders,
   leaveRequests = [],
+  visitWorkspaces = {},
   roleConfigs,
   managedAccounts,
   bannerImages,
@@ -168,6 +172,7 @@ export function KalenderView({
   const [cursorDate, setCursorDate] = useState<string>(today);
   const [adminPicFilter, setAdminPicFilter] = useState<string>('ALL');
   const [showAssigned, setShowAssigned] = useState<boolean>(true);
+  const [showVisits, setShowVisits] = useState<boolean>(true);
   const [showPersonal, setShowPersonal] = useState<boolean>(true);
   const [showLeave, setShowLeave] = useState<boolean>(true);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; message: string } | null>(null);
@@ -432,6 +437,20 @@ export function KalenderView({
       }
     }
 
+    if (showVisits) {
+      const expandedVisits = expandManualVisitsForRange(
+        visitWorkspaces,
+        roleConfigs,
+        visibleRange.start,
+        visibleRange.end,
+        account,
+        isAdmin ? adminPicFilter : 'ALL'
+      );
+      for (const visitItem of expandedVisits) {
+        pushItem(visitItem);
+      }
+    }
+
     if (showPersonal) {
       const expandedReminders = expandPersonalRemindersForRange(
         personalReminders,
@@ -454,7 +473,15 @@ export function KalenderView({
     const isAllDayKind = (kind: CalendarGridItem['kind']) =>
       kind === 'adjustment' || kind === 'leave';
     const kindRank = (kind: CalendarGridItem['kind']) =>
-      kind === 'adjustment' ? 0 : kind === 'leave' ? 1 : kind === 'assign' ? 2 : 3;
+      kind === 'adjustment'
+        ? 0
+        : kind === 'leave'
+          ? 1
+          : kind === 'assign'
+            ? 2
+            : kind === 'visit'
+              ? 3
+              : 4;
 
     for (const [d, list] of map.entries()) {
       list.sort(
@@ -474,12 +501,15 @@ export function KalenderView({
     visibleAssignEvents,
     personalReminders,
     approvedLeaves,
+    visitWorkspaces,
     roleConfigs,
     account,
+    isAdmin,
     canManageAssigns,
     adminPicFilter,
     visibleRange,
     showAssigned,
+    showVisits,
     showPersonal,
     showLeave,
   ]);
@@ -559,6 +589,18 @@ export function KalenderView({
         event: latest,
       };
     }
+    if (selectedItem.kind === 'visit') {
+      const latestVisits = expandManualVisitsForRange(
+        visitWorkspaces,
+        roleConfigs,
+        selectedItem.occurrenceDate,
+        selectedItem.occurrenceDate,
+        account,
+        'ALL'
+      );
+      const match = latestVisits.find((v) => v.key === selectedItem.key);
+      return match || null;
+    }
     const latestRem = personalReminders.find((r) => r.id === selectedItem.reminder.id);
     if (!latestRem) return null;
     return {
@@ -567,7 +609,7 @@ export function KalenderView({
       title: latestRem.title,
       reminder: latestRem,
     };
-  }, [selectedItem, events, personalReminders, leaveRequests, roleConfigs]);
+  }, [selectedItem, events, personalReminders, leaveRequests, visitWorkspaces, roleConfigs, account]);
 
   const handleStep = (direction: -1 | 1) => {
     if (viewMode === 'month') {
@@ -1092,7 +1134,8 @@ export function KalenderView({
     if (
       !liveSelectedItem ||
       liveSelectedItem.kind === 'leave' ||
-      liveSelectedItem.kind === 'adjustment'
+      liveSelectedItem.kind === 'adjustment' ||
+      liveSelectedItem.kind === 'visit'
     ) {
       return;
     }
@@ -1171,7 +1214,8 @@ export function KalenderView({
     if (
       !liveSelectedItem ||
       liveSelectedItem.kind === 'leave' ||
-      liveSelectedItem.kind === 'adjustment'
+      liveSelectedItem.kind === 'adjustment' ||
+      liveSelectedItem.kind === 'visit'
     ) {
       return;
     }
@@ -1348,8 +1392,8 @@ export function KalenderView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Checkboxes to toggle Assigned, Personal, and Cuti visibility on Calendar */}
-            <div className="inline-flex min-h-[38px] items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+            {/* Checkboxes to toggle Assigned, Kunjungan, Personal, and Cuti visibility on Calendar */}
+            <div className="inline-flex min-h-[38px] flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
               <label className="inline-flex cursor-pointer items-center gap-1.5 select-none">
                 <input
                   type="checkbox"
@@ -1358,6 +1402,15 @@ export function KalenderView({
                   className="h-3.5 w-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600 dark:border-slate-600"
                 />
                 <span>Assigned</span>
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 select-none">
+                <input
+                  type="checkbox"
+                  checked={showVisits}
+                  onChange={(e) => setShowVisits(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-teal-600 focus:ring-teal-600 dark:border-slate-600"
+                />
+                <span>Kunjungan</span>
               </label>
               <label className="inline-flex cursor-pointer items-center gap-1.5 select-none">
                 <input
@@ -1487,6 +1540,10 @@ export function KalenderView({
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-sm bg-rose-500" />
               <span>Tidak Jadi Pergi (0 Kunjungan)</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-sm bg-teal-600" />
+              <span>Kunjungan</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-sm bg-violet-600" />
