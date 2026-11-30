@@ -1,8 +1,15 @@
-export const HALF_HOUR_SLOTS: string[] = Array.from({ length: 48 }, (_, i) => {
-  const hh = String(Math.floor(i / 2)).padStart(2, '0');
-  const mm = i % 2 === 0 ? '00' : '30';
+export const VISIT_TIME_SLOTS: string[] = Array.from({ length: 23 }, (_, i) => {
+  const totalMinutes = 8 * 60 + i * 30;
+  const hh = String(Math.floor(totalMinutes / 60)).padStart(2, '0');
+  const mm = String(totalMinutes % 60).padStart(2, '0');
   return `${hh}:${mm}`;
 });
+
+export const HALF_HOUR_SLOTS: string[] = VISIT_TIME_SLOTS;
+
+export function isValidVisitTimeSlot(value: string): boolean {
+  return VISIT_TIME_SLOTS.includes((value || '').trim());
+}
 
 export const VISIT_REASON_OPTIONS = [
   'STOCK OPNAME',

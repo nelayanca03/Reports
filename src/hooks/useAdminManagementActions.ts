@@ -142,12 +142,17 @@ export function useAdminManagementActions({
       )
         .sort((a, b) => a.localeCompare(b))
         .slice(0, 150);
+      const allowedSet = new Set(cleanList);
       const roleIds: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
       for (const rId of roleIds) {
         const currentCfg = roleConfigs[rId] || DEFAULT_ROLE_CONFIGS[rId];
+        const nextOutlets = (currentCfg.outlets || []).filter((o) =>
+          allowedSet.has((o.code || '').trim().toUpperCase())
+        );
         await saveRoleConfig(rId, {
           ...currentCfg,
           masterOutlets: cleanList,
+          outlets: nextOutlets,
         });
       }
     },
@@ -336,8 +341,12 @@ export function useAdminManagementActions({
 
       try {
         const existingSnap = await getDoc(accRef);
+        const existingData = existingSnap.exists() ? existingSnap.data() : null;
         const cleanName = input.name.trim().toUpperCase().slice(0, 80);
-        const cleanPic = input.picName.trim().toUpperCase().slice(0, 60);
+        const cleanPic =
+          effectiveRole === 'admin'
+            ? ''
+            : (input.picName.trim() || cleanName).toUpperCase().slice(0, 60);
         const validRefPrefix =
           effectiveRole === 'accounting' && (input.refPrefix === 'SA' || input.refPrefix === 'GL')
             ? input.refPrefix
@@ -385,11 +394,37 @@ export function useAdminManagementActions({
           updatedAt: serverTimestamp(),
           updatedBy: uid,
         });
+
+        // If an existing operational user's name/PIC changed within the same division,
+        // keep their assigned outlets in roleConfigs synchronized with the new name.
+        if (existingData && effectiveRole !== 'admin') {
+          const prevRole = existingData.role as AccountRole | undefined;
+          const prevPic = String(existingData.picName || existingData.name || '')
+            .trim()
+            .toUpperCase();
+          if (prevRole === effectiveRole && prevPic && cleanPic && prevPic !== cleanPic) {
+            const targetCfg = roleConfigs[effectiveRole];
+            if (
+              targetCfg &&
+              targetCfg.outlets.some((o) => (o.person || '').trim().toUpperCase() === prevPic)
+            ) {
+              const renamedOutlets = targetCfg.outlets.map((o) =>
+                (o.person || '').trim().toUpperCase() === prevPic
+                  ? { ...o, person: cleanPic }
+                  : o
+              );
+              await saveRoleConfig(effectiveRole, {
+                ...targetCfg,
+                outlets: renamedOutlets,
+              });
+            }
+          }
+        }
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, accPath);
       }
     },
-    []
+    [roleConfigs, saveRoleConfig]
   );
 
   const deleteAccount = useCallback(async (accountId: string) => {

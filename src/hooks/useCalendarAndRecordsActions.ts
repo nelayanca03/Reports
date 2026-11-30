@@ -179,11 +179,15 @@ export function useCalendarAndRecordsActions({
           notificationDismissed: false,
           dismissedBy: [],
           picResponses: {},
-          repeatFreq,
-          repeatInterval,
-          repeatUntil,
-          repeatWeekdays,
-          excludedDates,
+          ...(repeatFreq !== 'none'
+            ? {
+                repeatFreq,
+                repeatInterval,
+                repeatUntil,
+                repeatWeekdays,
+                excludedDates,
+              }
+            : {}),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
           createdBy: uid,
@@ -308,6 +312,10 @@ export function useCalendarAndRecordsActions({
       const excludedDates =
         repeatFreq !== 'none' ? normalizeExcludedDates(input.excludedDates) : [];
 
+      const hadExistingRecurrence =
+        existingEvt !== undefined &&
+        (existingEvt.repeatFreq !== undefined && existingEvt.repeatFreq !== 'none');
+
       const payload: Record<string, unknown> = {
         title: cleanTitle,
         date: input.date,
@@ -328,11 +336,15 @@ export function useCalendarAndRecordsActions({
           assignStatus === 'cancelled'
             ? (input.cancelReason || '').trim().toUpperCase().slice(0, 200)
             : '',
-        repeatFreq,
-        repeatInterval,
-        repeatUntil,
-        repeatWeekdays,
-        excludedDates,
+        ...(repeatFreq !== 'none' || hadExistingRecurrence
+          ? {
+              repeatFreq,
+              repeatInterval,
+              repeatUntil,
+              repeatWeekdays,
+              excludedDates,
+            }
+          : {}),
         updatedAt: serverTimestamp(),
         updatedBy: uid,
       };

@@ -1,4 +1,5 @@
 import {
+  ArrowRight,
   CalendarCheck2,
   CalendarClock,
   Copy,
@@ -188,6 +189,7 @@ export function AdminTasksOutletsView({
   const handleSelectRole = (rId: OperationalRoleId) => {
     setTargetRole(rId);
     setOpenUntilDraft(roleConfigs[rId]?.openUntilMonth || '2027-12');
+    setOutletPerson('');
     setOutletCode('');
     setToleranceDrafts({});
     setFeedback(null);
@@ -195,14 +197,43 @@ export function AdminTasksOutletsView({
 
   const peopleList = getPersonList(config.outlets);
   const peopleMap = getPeopleMap(config.outlets);
-  const roleAccounts = accounts.filter((a) => a.active && a.role === targetRole);
+  const roleAccounts = useMemo(
+    () => accounts.filter((a) => a.active && a.role === targetRole),
+    [accounts, targetRole]
+  );
+
+  // Registered active users for the selected division, keyed by canonical uppercase PIC/username
+  const registeredRoleUsers = useMemo(() => {
+    const byPic = new Map<string, { pic: string; displayName: string; emails: string[] }>();
+    for (const acc of roleAccounts) {
+      const pic = (acc.picName || acc.name || '').trim().toUpperCase();
+      const displayName = (acc.name || acc.picName || '').trim().toUpperCase();
+      if (!pic) continue;
+      const existing = byPic.get(pic);
+      if (!existing) {
+        byPic.set(pic, { pic, displayName, emails: [acc.email] });
+      } else if (!existing.emails.includes(acc.email)) {
+        existing.emails.push(acc.email);
+      }
+    }
+    return Array.from(byPic.values()).sort((a, b) => a.pic.localeCompare(b.pic));
+  }, [roleAccounts]);
+
+  const registeredRoleUserMap = useMemo(() => {
+    const map = new Map<string, { pic: string; displayName: string; emails: string[] }>();
+    for (const u of registeredRoleUsers) {
+      map.set(u.pic, u);
+    }
+    return map;
+  }, [registeredRoleUsers]);
+
+  const registeredRolePicNames = useMemo(
+    () => registeredRoleUsers.map((u) => u.pic),
+    [registeredRoleUsers]
+  );
+
   const suggestedPicNames = Array.from(
-    new Set([
-      ...peopleList,
-      ...roleAccounts
-        .map((a) => (a.picName || a.name).trim().toUpperCase())
-        .filter(Boolean),
-    ])
+    new Set([...peopleList, ...registeredRolePicNames])
   ).sort((a, b) => a.localeCompare(b));
 
   const masterOutletCodes = useMemo(() => collectAllMasterOutlets(roleConfigs), [roleConfigs]);
@@ -511,6 +542,13 @@ export function AdminTasksOutletsView({
     const cleanCode = outletCode.trim().toUpperCase().slice(0, 40);
     if (!cleanPerson || !cleanCode) return;
 
+    if (!registeredRolePicNames.includes(cleanPerson)) {
+      setFeedback(
+        `NAMA PIC "${cleanPerson}" HARUS DIPILIH DARI USER AKTIF ${config.label.toUpperCase()}. DAFTARKAN TERLEBIH DAHULU DI MENU 3. USER.`
+      );
+      return;
+    }
+
     if (!masterOutletCodes.includes(cleanCode)) {
       setFeedback(
         `OUTLET ${cleanCode} HARUS DIPILIH DARI MASTER OUTLET. TAMBAHKAN TERLEBIH DAHULU DI MENU 2. OUTLET.`
@@ -667,6 +705,49 @@ export function AdminTasksOutletsView({
             );
           })}
         </div>
+
+        {(activeSection === 'outlets' ||
+          activeSection === 'users' ||
+          activeSection === 'pic_outlets') && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-blue-200/80 bg-blue-50/60 px-3.5 py-2.5 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/35 dark:text-blue-200">
+            <span className="font-semibold">Alur Master Terhubung:</span>
+            <button
+              type="button"
+              onClick={() => setActiveSection('outlets')}
+              className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                activeSection === 'outlets'
+                  ? 'bg-blue-700 text-white dark:bg-blue-600'
+                  : 'hover:bg-blue-100 dark:hover:bg-blue-900/50'
+              }`}
+            >
+              1. Daftar Outlet ({masterOutletCodes.length})
+            </button>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
+            <button
+              type="button"
+              onClick={() => setActiveSection('users')}
+              className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                activeSection === 'users'
+                  ? 'bg-blue-700 text-white dark:bg-blue-600'
+                  : 'hover:bg-blue-100 dark:hover:bg-blue-900/50'
+              }`}
+            >
+              2. Daftar User Gmail &amp; Nama ({accounts.filter((a) => a.active).length})
+            </button>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
+            <button
+              type="button"
+              onClick={() => setActiveSection('pic_outlets')}
+              className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                activeSection === 'pic_outlets'
+                  ? 'bg-blue-700 text-white dark:bg-blue-600'
+                  : 'hover:bg-blue-100 dark:hover:bg-blue-900/50'
+              }`}
+            >
+              3. Assign User ke Outlet
+            </button>
+          </div>
+        )}
 
         {(activeSection === 'tasks' || activeSection === 'pic_outlets') &&
           targetRole !== 'stock_accounting' &&
@@ -1266,7 +1347,7 @@ export function AdminTasksOutletsView({
             4. Pengaturan PIC ke Outlet · {config.label} ({config.outlets.length} outlet)
           </h3>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Hubungkan nama PIC dengan outlet dari Master Outlet (contoh: PETER → RESTO). Semua teks otomatis tersimpan dalam huruf kapital.
+            Pilih Nama PIC dari User aktif yang terdaftar di menu 3. User dan pasangkan ke Outlet dari menu 2. Outlet.
           </p>
         </div>
 
@@ -1279,29 +1360,55 @@ export function AdminTasksOutletsView({
               htmlFor="new-outlet-person"
               className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400"
             >
-              Nama PIC
+              Nama PIC (Dari Master User)
             </label>
-            <input
+            <select
               id="new-outlet-person"
-              type="text"
-              list="existing-pic-list"
               required
-              value={outletPerson}
-              onChange={(e) => setOutletPerson(e.target.value.toUpperCase())}
-              placeholder="CONTOH: PETER"
-              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-            />
-            <datalist id="existing-pic-list">
-              {suggestedPicNames.map((p) => (
-                <option key={p} value={p} />
-              ))}
-            </datalist>
-            {roleAccounts.length > 0 && (
+              disabled={busy || registeredRoleUsers.length === 0}
+              value={registeredRolePicNames.includes(outletPerson) ? outletPerson : ''}
+              onChange={(e) => setOutletPerson(e.target.value)}
+              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+            >
+              <option value="">
+                {registeredRoleUsers.length === 0
+                  ? `-- BELUM ADA USER ${config.label.toUpperCase()} --`
+                  : '-- PILIH USER / PIC TERDAFTAR --'}
+              </option>
+              {registeredRoleUsers.map((u) => {
+                const assignedCount = (peopleMap[u.pic] || []).length;
+                const nameLabel =
+                  u.displayName && u.displayName !== u.pic
+                    ? `${u.displayName} (${u.pic})`
+                    : u.pic;
+                return (
+                  <option key={u.pic} value={u.pic}>
+                    {nameLabel} ({assignedCount} outlet) · {u.emails.join(', ')}
+                  </option>
+                );
+              })}
+            </select>
+            {registeredRoleUsers.length > 0 ? (
               <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
-                User {config.label}:{' '}
-                {roleAccounts
-                  .map((a) => `${(a.picName || a.name).toUpperCase()}`)
-                  .join(', ')}
+                Terdaftar {registeredRoleUsers.length} user aktif pada {config.label}.{' '}
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('users')}
+                  className="font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                >
+                  Kelola di 3. User
+                </button>
+              </p>
+            ) : (
+              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                Belum ada user {config.label}?{' '}
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('users')}
+                  className="font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                >
+                  Daftarkan di 3. User
+                </button>
               </p>
             )}
           </div>
@@ -1311,7 +1418,7 @@ export function AdminTasksOutletsView({
               htmlFor="new-outlet-code"
               className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400"
             >
-              Outlet (Master Outlet)
+              Outlet (Dari Master Outlet)
             </label>
             <select
               id="new-outlet-code"
@@ -1336,7 +1443,14 @@ export function AdminTasksOutletsView({
             </select>
             {unassignedMasterOutletsForRole.length > 0 ? (
               <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
-                Tersedia {unassignedMasterOutletsForRole.length} outlet dari Master Outlet yang belum diatur di {config.label}.
+                Tersedia {unassignedMasterOutletsForRole.length} outlet dari Master Outlet.{' '}
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('outlets')}
+                  className="font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                >
+                  Kelola di 2. Outlet
+                </button>
               </p>
             ) : (
               <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
@@ -1356,7 +1470,7 @@ export function AdminTasksOutletsView({
             type="submit"
             disabled={
               busy ||
-              !outletPerson.trim() ||
+              !registeredRolePicNames.includes(outletPerson) ||
               !unassignedMasterOutletsForRole.includes(outletCode)
             }
             className="flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
@@ -1368,40 +1482,58 @@ export function AdminTasksOutletsView({
 
         {peopleList.length === 0 ? (
           <div className="px-5 py-10 text-center text-sm text-slate-500 dark:text-slate-400">
-            Belum ada outlet untuk role {config.label}. Pilih PIC dan outlet di atas.
+            Belum ada outlet yang ditugaskan untuk role {config.label}. Pilih User dan Master Outlet di atas.
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {peopleList.map((person) => (
-              <div key={person} className="flex flex-col gap-2.5 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    {person}
-                  </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
-                    {peopleMap[person].length} outlet ditugaskan
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {peopleMap[person].map((code) => (
-                    <div
-                      key={code}
-                      className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                    >
-                      <span>{code}</span>
-                      <button
-                        type="button"
-                        onClick={() => setPendingDelete({ type: 'outlet', code, person })}
-                        aria-label={`Hapus outlet ${code}`}
-                        className="text-slate-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+            {peopleList.map((person) => {
+              const linkedUser = registeredRoleUserMap.get(person.trim().toUpperCase());
+              return (
+                <div key={person} className="flex flex-col gap-2.5 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {person}
+                      </span>
+                      {linkedUser ? (
+                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          {linkedUser.emails.join(', ')}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setActiveSection('users')}
+                          className="text-[11px] font-medium text-amber-700 hover:underline dark:text-amber-400"
+                        >
+                          Belum terhubung ke User aktif · Daftarkan di 3. User
+                        </button>
+                      )}
                     </div>
-                  ))}
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      {peopleMap[person].length} outlet ditugaskan
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {peopleMap[person].map((code) => (
+                      <div
+                        key={code}
+                        className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        <span>{code}</span>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDelete({ type: 'outlet', code, person })}
+                          aria-label={`Hapus outlet ${code}`}
+                          className="text-slate-400 transition-colors hover:text-red-600 dark:hover:text-red-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

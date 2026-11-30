@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { APP_CONFIG } from '../src/config/appConfig';
+import { VISIT_TIME_SLOTS, isValidVisitTimeSlot } from '../src/components/kunjungan/kunjunganUtils';
+import { CALENDAR_TIME_SLOTS } from '../src/utils/outletLogic';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 const rulesText = fs.readFileSync(path.join(ROOT_DIR, 'firestore.rules'), 'utf8');
@@ -226,6 +228,31 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
       [],
       'All createCalendarEvent keys must be whitelisted in isValidCalendarEvent'
     );
+  });
+
+  it('restricts Kunjungan time slots and firestore.rules calendar startTime strictly to 08:00-19:00', () => {
+    assert.deepEqual(VISIT_TIME_SLOTS, CALENDAR_TIME_SLOTS);
+    assert.equal(VISIT_TIME_SLOTS[0], '08:00');
+    assert.equal(VISIT_TIME_SLOTS[VISIT_TIME_SLOTS.length - 1], '19:00');
+    assert.equal(VISIT_TIME_SLOTS.length, 23);
+    assert.equal(isValidVisitTimeSlot('08:00'), true);
+    assert.equal(isValidVisitTimeSlot('19:00'), true);
+    assert.equal(isValidVisitTimeSlot('07:30'), false);
+    assert.equal(isValidVisitTimeSlot('19:30'), false);
+    assert.equal(isValidVisitTimeSlot('00:00'), false);
+
+    const rulesTimeRegex = /^(0[89]|1[0-8]):(00|30)$/;
+    for (let m = 0; m < 24 * 60; m += 30) {
+      const hh = String(Math.floor(m / 60)).padStart(2, '0');
+      const mm = String(m % 60).padStart(2, '0');
+      const slot = `${hh}:${mm}`;
+      const rulesAllows = rulesTimeRegex.test(slot) || slot === '19:00';
+      assert.equal(
+        rulesAllows,
+        CALENDAR_TIME_SLOTS.includes(slot),
+        `Mismatch for slot ${slot}`
+      );
+    }
   });
 });
 

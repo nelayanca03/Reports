@@ -2,9 +2,10 @@ import { Trash2 } from 'lucide-react';
 import { VisitEntry } from '../../types/outlet';
 import {
   CUSTOM_REASON_VALUE,
-  HALF_HOUR_SLOTS,
   VISIT_REASON_OPTIONS,
+  VISIT_TIME_SLOTS,
   composeVisitNote,
+  isValidVisitTimeSlot,
   parseVisitNote,
 } from './kunjunganUtils';
 
@@ -45,17 +46,20 @@ export function KunjunganEntryList({
     <div className="space-y-3">
       {draftEntries.map((entry, idx) => {
         const missingOutlet = !entry.outlet.trim();
-        const missingFrom = !entry.f.trim();
-        const missingTo = !entry.t.trim();
+        const invalidFrom = !entry.f.trim() || !isValidVisitTimeSlot(entry.f);
+        const invalidTo =
+          !entry.t.trim() ||
+          !isValidVisitTimeSlot(entry.t) ||
+          (Boolean(entry.f) && isValidVisitTimeSlot(entry.f) && entry.t < entry.f);
         const parsedNote = parseVisitNote(entry.n, customModeByRow[entry.id]);
         const fromOptions =
-          entry.f && !HALF_HOUR_SLOTS.includes(entry.f)
-            ? [entry.f, ...HALF_HOUR_SLOTS]
-            : HALF_HOUR_SLOTS;
+          !canEditSelectedCell && entry.f && !VISIT_TIME_SLOTS.includes(entry.f)
+            ? [entry.f, ...VISIT_TIME_SLOTS]
+            : VISIT_TIME_SLOTS;
         const toOptions =
-          entry.t && !HALF_HOUR_SLOTS.includes(entry.t)
-            ? [entry.t, ...HALF_HOUR_SLOTS]
-            : HALF_HOUR_SLOTS;
+          !canEditSelectedCell && entry.t && !VISIT_TIME_SLOTS.includes(entry.t)
+            ? [entry.t, ...VISIT_TIME_SLOTS]
+            : VISIT_TIME_SLOTS;
 
         return (
           <div
@@ -107,15 +111,22 @@ export function KunjunganEntryList({
                 htmlFor={`visit-from-${entry.id}`}
                 className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400"
               >
-                Dari jam
+                Dari jam (08:00–19:00)
               </label>
               <select
                 id={`visit-from-${entry.id}`}
                 disabled={!canEditSelectedCell}
-                value={entry.f}
-                onChange={(e) => onUpdateRow(entry.id, { f: e.target.value })}
+                value={fromOptions.includes(entry.f) ? entry.f : ''}
+                onChange={(e) => {
+                  const nextFrom = e.target.value;
+                  const patch: Partial<VisitEntry> = { f: nextFrom };
+                  if (nextFrom && entry.t && entry.t < nextFrom) {
+                    patch.t = '';
+                  }
+                  onUpdateRow(entry.id, patch);
+                }}
                 className={`min-h-[40px] w-full rounded-lg border bg-white px-2.5 py-2 font-mono text-xs text-slate-900 tabular-nums disabled:cursor-not-allowed disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 ${
-                  canEditSelectedCell && missingFrom
+                  canEditSelectedCell && invalidFrom
                     ? 'border-red-400 dark:border-red-500'
                     : 'border-slate-200 dark:border-slate-700'
                 }`}
@@ -134,25 +145,33 @@ export function KunjunganEntryList({
                 htmlFor={`visit-to-${entry.id}`}
                 className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400"
               >
-                Ke jam
+                Ke jam (08:00–19:00)
               </label>
               <select
                 id={`visit-to-${entry.id}`}
                 disabled={!canEditSelectedCell}
-                value={entry.t}
+                value={toOptions.includes(entry.t) ? entry.t : ''}
                 onChange={(e) => onUpdateRow(entry.id, { t: e.target.value })}
                 className={`min-h-[40px] w-full rounded-lg border bg-white px-2.5 py-2 font-mono text-xs text-slate-900 tabular-nums disabled:cursor-not-allowed disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 ${
-                  canEditSelectedCell && missingTo
+                  canEditSelectedCell && invalidTo
                     ? 'border-red-400 dark:border-red-500'
                     : 'border-slate-200 dark:border-slate-700'
                 }`}
               >
                 <option value="">Pilih jam...</option>
-                {toOptions.map((slot) => (
-                  <option key={slot} value={slot}>
-                    {slot}
-                  </option>
-                ))}
+                {toOptions.map((slot) => {
+                  const isBeforeFrom =
+                    canEditSelectedCell &&
+                    Boolean(entry.f) &&
+                    isValidVisitTimeSlot(entry.f) &&
+                    slot < entry.f;
+                  return (
+                    <option key={slot} value={slot} disabled={isBeforeFrom}>
+                      {slot}
+                      {isBeforeFrom ? ' (< dari jam)' : ''}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 

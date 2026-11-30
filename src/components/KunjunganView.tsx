@@ -27,7 +27,7 @@ import {
 } from '../utils/outletLogic';
 import { KunjunganEntryList } from './kunjungan/KunjunganEntryList';
 import { KunjunganLeaderboardAndMatrix } from './kunjungan/KunjunganLeaderboardAndMatrix';
-import { makeVisitRowId } from './kunjungan/kunjunganUtils';
+import { isValidVisitTimeSlot, makeVisitRowId } from './kunjungan/kunjunganUtils';
 
 interface KunjunganViewProps {
   account: AccountProfile;
@@ -231,8 +231,15 @@ export function KunjunganView({
   const incompleteRows = draftEntries.filter(
     (e) => !e.outlet.trim() || !e.f.trim() || !e.t.trim()
   );
+  const invalidTimeRows = draftEntries.filter(
+    (e) =>
+      Boolean(e.f.trim() && e.t.trim()) &&
+      (!isValidVisitTimeSlot(e.f) || !isValidVisitTimeSlot(e.t) || e.t < e.f)
+  );
   const hasIncompleteRows = incompleteRows.length > 0;
-  const canSave = canEditSelectedCell && isDirty && !hasIncompleteRows && !saving;
+  const hasInvalidTimeRows = invalidTimeRows.length > 0;
+  const canSave =
+    canEditSelectedCell && isDirty && !hasIncompleteRows && !hasInvalidTimeRows && !saving;
 
   const handleUpdateRow = (id: string, patch: Partial<VisitEntry>) => {
     setSavedNotice(null);
@@ -334,6 +341,16 @@ export function KunjunganView({
     setSavedNotice(null);
     try {
       const cleanManual = draftEntries.filter((e) => !e.assignEventId);
+      if (
+        cleanManual.some(
+          (e) => !isValidVisitTimeSlot(e.f) || !isValidVisitTimeSlot(e.t) || e.t < e.f
+        )
+      ) {
+        setSaveError(
+          'Jam kunjungan (Dari jam & Ke jam) hanya diperbolehkan antara 08:00 hingga 19:00, dan Ke jam tidak boleh lebih awal dari Dari jam.'
+        );
+        return;
+      }
       const hasEntries = cleanManual.length > 0;
       const first = cleanManual[0];
       await onSaveVisitDay(activePerson, activeDay, {
@@ -598,7 +615,16 @@ export function KunjunganView({
             role="alert"
             className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
           >
-            Tidak bisa Save karena masih ada baris kunjungan yang kosong. Lengkapi kolom Outlet, Dari jam, dan Ke jam atau klik tombol Hapus pada baris yang tidak ada kunjungan.
+            Tidak bisa Save karena masih ada baris kunjungan yang kosong. Lengkapi kolom Outlet, Dari jam (08:00–19:00), dan Ke jam (08:00–19:00) atau klik tombol Hapus pada baris yang tidak ada kunjungan.
+          </div>
+        )}
+
+        {canEditSelectedCell && isDirty && !hasIncompleteRows && hasInvalidTimeRows && (
+          <div
+            role="alert"
+            className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+          >
+            Jam kunjungan (Dari jam &amp; Ke jam) hanya diperbolehkan antara 08:00 hingga 19:00, dan Ke jam tidak boleh lebih awal dari Dari jam.
           </div>
         )}
 
