@@ -30,8 +30,10 @@
         },
         "refPrefix": {
           "type": "string",
-          "enum": ["SA", "GL"],
-          "description": "Optional department reference prefix authorization for accounting accounts"
+          "pattern": "^[A-Z][A-Z0-9]{1,5}$",
+          "minLength": 2,
+          "maxLength": 6,
+          "description": "Optional reference prefix override for accounting accounts (2-6 uppercase alphanumeric chars)"
         },
         "active": {
           "type": "boolean",
@@ -131,6 +133,13 @@
           "minLength": 2,
           "maxLength": 60,
           "description": "Human-readable role title"
+        },
+        "refPrefix": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,5}$",
+          "minLength": 2,
+          "maxLength": 6,
+          "description": "Admin-configurable automatic reference code prefix for this role (e.g. SA, GL, ACC)"
         },
         "start": {
           "type": "string",
@@ -646,7 +655,9 @@
       "properties": {
         "prefix": {
           "type": "string",
-          "enum": ["SA", "GL"]
+          "pattern": "^[A-Z][A-Z0-9]{1,5}$",
+          "minLength": 2,
+          "maxLength": 6
         },
         "yymm": {
           "type": "string",
@@ -670,17 +681,19 @@
     },
     "SavedRecord": {
       "title": "SavedRecord",
-      "description": "Saved outlet record with permanent automatic SA/GL reference code",
+      "description": "Saved outlet record with permanent automatic role-configured reference code",
       "type": "object",
       "properties": {
         "refCode": {
           "type": "string",
-          "pattern": "^(SA|GL)[0-9]{8,}$",
-          "maxLength": 16
+          "pattern": "^[A-Z][A-Z0-9]{1,5}[0-9]{8,}$",
+          "maxLength": 20
         },
         "prefix": {
           "type": "string",
-          "enum": ["SA", "GL"]
+          "pattern": "^[A-Z][A-Z0-9]{1,5}$",
+          "minLength": 2,
+          "maxLength": 6
         },
         "yymm": {
           "type": "string",
@@ -689,7 +702,7 @@
         },
         "department": {
           "type": "string",
-          "enum": ["stock_accounting", "gl"]
+          "enum": ["stock_accounting", "gl", "accounting"]
         },
         "date": {
           "type": "string",

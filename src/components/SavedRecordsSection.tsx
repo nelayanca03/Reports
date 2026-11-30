@@ -25,7 +25,6 @@ import {
   filterAndSortSavedRecords,
   fmtDateSlash,
   formatPicTitle,
-  formatReferenceCode,
   formatYymmFromIsoDate,
   getMasterOutletOptions,
   resolveAuthorizedRecordPrefix,
@@ -88,8 +87,8 @@ export function SavedRecordsSection({
   const masterOutlets = useMemo(() => getMasterOutletOptions(roleConfigs), [roleConfigs]);
 
   const { prefix: authorizedPrefix } = useMemo(
-    () => resolveAuthorizedRecordPrefix(account, activeRoleId),
-    [account, activeRoleId]
+    () => resolveAuthorizedRecordPrefix(account, activeRoleId, roleConfigs),
+    [account, activeRoleId, roleConfigs]
   );
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -266,7 +265,7 @@ export function SavedRecordsSection({
     if (editingRecord) return editingRecord.refCode;
     try {
       const yymm = formatYymmFromIsoDate(formDate);
-      return `${formatReferenceCode(authorizedPrefix, yymm, 1).slice(0, 6)}XXXX (Otomatis)`;
+      return `${authorizedPrefix}${yymm}XXXX (Otomatis)`;
     } catch {
       return `${authorizedPrefix}YYMMXXXX (Otomatis)`;
     }
@@ -490,7 +489,7 @@ export function SavedRecordsSection({
                 setRefCodeFilter(e.target.value);
                 setPage(1);
               }}
-              placeholder="Contoh: SA2611..."
+              placeholder={`Contoh: ${authorizedPrefix}2611...`}
               className="min-h-[38px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
             />
           </div>

@@ -2,14 +2,19 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { AccountProfile, OutletAssignment, OutletStoreState, SavedRecord, TaskDefinition } from '../src/types/outlet';
 import {
+  DEFAULT_ROLE_CONFIGS,
   buildOutletsByPicMap,
   canAccountEditPic,
   canEditOutletDay,
   filterAndSortSavedRecords,
   formatReferenceCode,
   formatYymmFromIsoDate,
+  getRoleDisplayLabel,
+  getRoleRefPrefix,
   getVisitEntries,
+  isValidRecordPrefix,
   mergeWorkspaceStates,
+  normalizeRecordPrefix,
   resolveAccountPic,
   resolveAuthorizedRecordPrefix,
 } from '../src/utils/outletLogic';
@@ -97,6 +102,75 @@ describe('workspace helpers: PIC, visits, records, and locking', () => {
     );
     assert.equal(formatYymmFromIsoDate('2026-11-25'), '2611');
     assert.equal(formatReferenceCode('SA', '2611', 7), 'SA26110007');
+  });
+
+  it('validates, normalizes, and resolves customizable Master Role labels and reference prefixes', () => {
+    assert.equal(isValidRecordPrefix('SA'), true);
+    assert.equal(isValidRecordPrefix('ACC'), true);
+    assert.equal(isValidRecordPrefix('FIN01'), true);
+    assert.equal(isValidRecordPrefix('A'), false);
+    assert.equal(isValidRecordPrefix('1AB'), false);
+    assert.equal(isValidRecordPrefix('TOOLONG7'), false);
+    assert.equal(normalizeRecordPrefix(' fin-01! '), 'FIN01');
+
+    const customRoleConfigs = {
+      ...DEFAULT_ROLE_CONFIGS,
+      stock_accounting: {
+        ...DEFAULT_ROLE_CONFIGS.stock_accounting,
+        label: 'Inventory Control',
+        refPrefix: 'INV',
+      },
+      gl: {
+        ...DEFAULT_ROLE_CONFIGS.gl,
+        label: 'General Ledger',
+        refPrefix: 'FIN',
+      },
+      accounting: {
+        ...DEFAULT_ROLE_CONFIGS.accounting,
+        label: 'Finance Accounting',
+        refPrefix: 'ACT',
+      },
+    };
+
+    assert.equal(getRoleRefPrefix('stock_accounting', customRoleConfigs), 'INV');
+    assert.equal(getRoleRefPrefix('gl', customRoleConfigs), 'FIN');
+    assert.equal(getRoleRefPrefix('accounting', customRoleConfigs), 'ACT');
+    assert.equal(getRoleDisplayLabel('stock_accounting', customRoleConfigs), 'Inventory Control');
+    assert.equal(getRoleDisplayLabel('admin', customRoleConfigs), 'Admin');
+
+    assert.deepEqual(
+      resolveAuthorizedRecordPrefix({ role: 'stock_accounting' }, 'gl', customRoleConfigs),
+      { prefix: 'INV', department: 'stock_accounting' }
+    );
+    assert.deepEqual(
+      resolveAuthorizedRecordPrefix({ role: 'gl' }, 'stock_accounting', customRoleConfigs),
+      { prefix: 'FIN', department: 'gl' }
+    );
+    assert.deepEqual(
+      resolveAuthorizedRecordPrefix({ role: 'accounting' }, 'stock_accounting', customRoleConfigs),
+      { prefix: 'ACT', department: 'accounting' }
+    );
+    assert.deepEqual(
+      resolveAuthorizedRecordPrefix(
+        { role: 'accounting', refPrefix: 'FIN' },
+        'stock_accounting',
+        customRoleConfigs
+      ),
+      { prefix: 'FIN', department: 'gl' }
+    );
+    assert.deepEqual(
+      resolveAuthorizedRecordPrefix(
+        { role: 'accounting', refPrefix: 'AUD' },
+        'stock_accounting',
+        customRoleConfigs
+      ),
+      { prefix: 'AUD', department: 'accounting' }
+    );
+    assert.deepEqual(
+      resolveAuthorizedRecordPrefix({ role: 'admin' }, 'gl', customRoleConfigs),
+      { prefix: 'FIN', department: 'gl' }
+    );
+    assert.equal(formatReferenceCode('INV', '2611', 12), 'INV26110012');
   });
 
   it('filters and sorts savedRecords by PIC, outlet, date range, and refCode', () => {

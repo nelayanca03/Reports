@@ -318,7 +318,7 @@ export function InputHarianView({
 
     try {
       let generatedOrKeptCode: string | null = null;
-      const { department } = resolveAuthorizedRecordPrefix(account, activeRoleId);
+      const { department } = resolveAuthorizedRecordPrefix(account, activeRoleId, roleConfigs);
       const summaryItems: string[] = [];
       const noteLines: string[] = [];
       for (const item of calculatedTasks) {

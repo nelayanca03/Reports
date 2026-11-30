@@ -50,6 +50,7 @@ import { AdminAccountsView } from './AdminAccountsView';
 import { AdminDayAdjustmentsSection } from './admin/AdminDayAdjustmentsSection';
 import { AdminLeaveApprovalFlowSection } from './admin/AdminLeaveApprovalFlowSection';
 import { AdminMasterOutletsSection } from './admin/AdminMasterOutletsSection';
+import { AdminMasterRolesSection } from './admin/AdminMasterRolesSection';
 import {
   DEFAULT_TASK_SCHEDULE_DRAFT,
   TaskScheduleDraft,
@@ -59,6 +60,7 @@ import { ConfirmModal } from './ConfirmModal';
 
 export type MasterSectionId =
   | 'period'
+  | 'roles'
   | 'outlets'
   | 'users'
   | 'pic_outlets'
@@ -68,12 +70,13 @@ export type MasterSectionId =
 
 const MASTER_SECTIONS: Array<{ id: MasterSectionId; num: number; label: string }> = [
   { id: 'period', num: 1, label: 'Periode Kerja' },
-  { id: 'outlets', num: 2, label: 'Outlet' },
-  { id: 'users', num: 3, label: 'User' },
-  { id: 'pic_outlets', num: 4, label: 'Pengaturan PIC ke Outlet' },
-  { id: 'tasks', num: 5, label: 'Daftar Tugas' },
-  { id: 'adjustments', num: 6, label: 'Adjustment Hari Kerja' },
-  { id: 'approval_flow', num: 7, label: 'Approval Flow User' },
+  { id: 'roles', num: 2, label: 'Role' },
+  { id: 'outlets', num: 3, label: 'Outlet' },
+  { id: 'users', num: 4, label: 'User' },
+  { id: 'pic_outlets', num: 5, label: 'Pengaturan PIC ke Outlet' },
+  { id: 'tasks', num: 6, label: 'Daftar Tugas' },
+  { id: 'adjustments', num: 7, label: 'Adjustment Hari Kerja' },
+  { id: 'approval_flow', num: 8, label: 'Approval Flow User' },
 ];
 
 interface AdminTasksOutletsViewProps {
@@ -544,14 +547,14 @@ export function AdminTasksOutletsView({
 
     if (!registeredRolePicNames.includes(cleanPerson)) {
       setFeedback(
-        `NAMA PIC "${cleanPerson}" HARUS DIPILIH DARI USER AKTIF ${config.label.toUpperCase()}. DAFTARKAN TERLEBIH DAHULU DI MENU 3. USER.`
+        `NAMA PIC "${cleanPerson}" HARUS DIPILIH DARI USER AKTIF ${config.label.toUpperCase()}. DAFTARKAN TERLEBIH DAHULU DI MENU 4. USER.`
       );
       return;
     }
 
     if (!masterOutletCodes.includes(cleanCode)) {
       setFeedback(
-        `OUTLET ${cleanCode} HARUS DIPILIH DARI MASTER OUTLET. TAMBAHKAN TERLEBIH DAHULU DI MENU 2. OUTLET.`
+        `OUTLET ${cleanCode} HARUS DIPILIH DARI MASTER OUTLET. TAMBAHKAN TERLEBIH DAHULU DI MENU 3. OUTLET.`
       );
       return;
     }
@@ -645,7 +648,7 @@ export function AdminTasksOutletsView({
               Master Data &amp; Pengaturan
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Pusat pengelolaan periode kerja, master outlet, akun user, penugasan PIC ke outlet, daftar tugas, adjustment hari kerja, dan approval flow cuti.
+              Pusat pengelolaan periode kerja, master role &amp; kode referensi, master outlet, akun user, penugasan PIC ke outlet, daftar tugas, adjustment hari kerja, dan approval flow cuti.
             </p>
           </div>
 
@@ -656,6 +659,7 @@ export function AdminTasksOutletsView({
             <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
               {OPERATIONAL_ROLES.map((r) => {
                 const isSelected = targetRole === r.id;
+                const liveLabel = roleConfigs[r.id]?.label?.trim() || r.label;
                 return (
                   <button
                     key={r.id}
@@ -667,7 +671,7 @@ export function AdminTasksOutletsView({
                         : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
                     }`}
                   >
-                    {r.label}
+                    {liveLabel}
                   </button>
                 );
               })}
@@ -675,7 +679,7 @@ export function AdminTasksOutletsView({
           )}
         </div>
 
-        {/* 7 Numbered Master Tabs */}
+        {/* 8 Numbered Master Tabs */}
         <div
           role="tablist"
           aria-label="Menu Master"
@@ -706,11 +710,24 @@ export function AdminTasksOutletsView({
           })}
         </div>
 
-        {(activeSection === 'outlets' ||
+        {(activeSection === 'roles' ||
+          activeSection === 'outlets' ||
           activeSection === 'users' ||
           activeSection === 'pic_outlets') && (
           <div className="mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-blue-200/80 bg-blue-50/60 px-3.5 py-2.5 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/35 dark:text-blue-200">
             <span className="font-semibold">Alur Master Terhubung:</span>
+            <button
+              type="button"
+              onClick={() => setActiveSection('roles')}
+              className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                activeSection === 'roles'
+                  ? 'bg-blue-700 text-white dark:bg-blue-600'
+                  : 'hover:bg-blue-100 dark:hover:bg-blue-900/50'
+              }`}
+            >
+              1. Master Role &amp; Prefix ({OPERATIONAL_ROLES.length})
+            </button>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
             <button
               type="button"
               onClick={() => setActiveSection('outlets')}
@@ -720,7 +737,7 @@ export function AdminTasksOutletsView({
                   : 'hover:bg-blue-100 dark:hover:bg-blue-900/50'
               }`}
             >
-              1. Daftar Outlet ({masterOutletCodes.length})
+              2. Daftar Outlet ({masterOutletCodes.length})
             </button>
             <ArrowRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
             <button
@@ -732,7 +749,7 @@ export function AdminTasksOutletsView({
                   : 'hover:bg-blue-100 dark:hover:bg-blue-900/50'
               }`}
             >
-              2. Daftar User Gmail &amp; Nama ({accounts.filter((a) => a.active).length})
+              3. Daftar User Gmail &amp; Nama ({accounts.filter((a) => a.active).length})
             </button>
             <ArrowRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
             <button
@@ -744,7 +761,7 @@ export function AdminTasksOutletsView({
                   : 'hover:bg-blue-100 dark:hover:bg-blue-900/50'
               }`}
             >
-              3. Assign User ke Outlet
+              4. Assign User ke Outlet
             </button>
           </div>
         )}
@@ -971,7 +988,25 @@ export function AdminTasksOutletsView({
       </section>
       )}
 
-      {/* 2. Master Outlet */}
+      {/* 2. Master Role & Kode Referensi */}
+      {activeSection === 'roles' && (
+        <AdminMasterRolesSection
+          roleConfigs={roleConfigs}
+          accounts={accounts}
+          busy={busy}
+          onSaveRoleConfig={async (rId, nextCfg) => {
+            setBusy(true);
+            try {
+              await onSaveRoleConfig(rId, nextCfg);
+            } finally {
+              setBusy(false);
+            }
+          }}
+          onFeedback={setFeedback}
+        />
+      )}
+
+      {/* 3. Master Outlet */}
       {activeSection === 'outlets' && (
         <AdminMasterOutletsSection
           roleConfigs={roleConfigs}
@@ -988,7 +1023,7 @@ export function AdminTasksOutletsView({
         />
       )}
 
-      {/* 3. User (Kelola Akun) */}
+      {/* 4. User (Kelola Akun) */}
       {activeSection === 'users' && (
         <AdminAccountsView
           accounts={accounts}
@@ -999,12 +1034,12 @@ export function AdminTasksOutletsView({
         />
       )}
 
-      {/* 5. Daftar Tugas */}
+      {/* 6. Daftar Tugas */}
       {activeSection === 'tasks' && (
       <section className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            5. Daftar Tugas (Alokasi Nama Tugas &amp; Toleransi) · {config.label} ({config.tasks.length})
+            6. Daftar Tugas (Alokasi Nama Tugas &amp; Toleransi) · {config.label} ({config.tasks.length})
           </h3>
         </div>
 
@@ -1339,15 +1374,15 @@ export function AdminTasksOutletsView({
       </section>
       )}
 
-      {/* 4. Pengaturan PIC ke Outlet */}
+      {/* 5. Pengaturan PIC ke Outlet */}
       {activeSection === 'pic_outlets' && (
       <section className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            4. Pengaturan PIC ke Outlet · {config.label} ({config.outlets.length} outlet)
+            5. Pengaturan PIC ke Outlet · {config.label} ({config.outlets.length} outlet)
           </h3>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Pilih Nama PIC dari User aktif yang terdaftar di menu 3. User dan pasangkan ke Outlet dari menu 2. Outlet.
+            Pilih Nama PIC dari User aktif yang terdaftar di menu 4. User dan pasangkan ke Outlet dari menu 3. Outlet.
           </p>
         </div>
 
@@ -1396,7 +1431,7 @@ export function AdminTasksOutletsView({
                   onClick={() => setActiveSection('users')}
                   className="font-semibold text-blue-700 hover:underline dark:text-blue-400"
                 >
-                  Kelola di 3. User
+                  Kelola di 4. User
                 </button>
               </p>
             ) : (
@@ -1407,7 +1442,7 @@ export function AdminTasksOutletsView({
                   onClick={() => setActiveSection('users')}
                   className="font-semibold text-blue-700 hover:underline dark:text-blue-400"
                 >
-                  Daftarkan di 3. User
+                  Daftarkan di 4. User
                 </button>
               </p>
             )}
@@ -1449,7 +1484,7 @@ export function AdminTasksOutletsView({
                   onClick={() => setActiveSection('outlets')}
                   className="font-semibold text-blue-700 hover:underline dark:text-blue-400"
                 >
-                  Kelola di 2. Outlet
+                  Kelola di 3. Outlet
                 </button>
               </p>
             ) : (
@@ -1460,7 +1495,7 @@ export function AdminTasksOutletsView({
                   onClick={() => setActiveSection('outlets')}
                   className="font-semibold text-blue-700 hover:underline dark:text-blue-400"
                 >
-                  Tambah di 2. Outlet
+                  Tambah di 3. Outlet
                 </button>
               </p>
             )}
@@ -1505,7 +1540,7 @@ export function AdminTasksOutletsView({
                           onClick={() => setActiveSection('users')}
                           className="text-[11px] font-medium text-amber-700 hover:underline dark:text-amber-400"
                         >
-                          Belum terhubung ke User aktif · Daftarkan di 3. User
+                          Belum terhubung ke User aktif · Daftarkan di 4. User
                         </button>
                       )}
                     </div>

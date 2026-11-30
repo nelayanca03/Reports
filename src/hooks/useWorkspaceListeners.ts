@@ -44,6 +44,7 @@ import {
   estimateFirestoreDocBytes,
   getAccountPicUpper,
   isAccountLeaveApprover,
+  isValidRecordPrefix,
   mergeAssignsIntoVisitMap,
   mergeWorkspaceStates,
   normalizeCalendarInterval,
@@ -169,6 +170,11 @@ export function useWorkspaceListeners({
       const parsed: RoleConfig = {
         roleId: rId,
         label: String(d.label || DEFAULT_ROLE_CONFIGS[rId].label),
+        ...(isValidRecordPrefix(d.refPrefix)
+          ? { refPrefix: d.refPrefix.trim().toUpperCase() }
+          : DEFAULT_ROLE_CONFIGS[rId].refPrefix
+            ? { refPrefix: DEFAULT_ROLE_CONFIGS[rId].refPrefix }
+            : {}),
         start: String(d.start || DEFAULT_START),
         ndays: Number(d.ndays || 25),
         ...(typeof d.openUntilMonth === 'string' && /^\d{4}-\d{2}$/.test(d.openUntilMonth)
@@ -528,9 +534,13 @@ export function useWorkspaceListeners({
               return {
                 id: docSnap.id,
                 refCode: String(d.refCode || docSnap.id),
-                prefix: (d.prefix === 'GL' ? 'GL' : 'SA') as RecordPrefix,
+                prefix: (isValidRecordPrefix(d.prefix)
+                  ? d.prefix.trim().toUpperCase()
+                  : 'SA') as RecordPrefix,
                 yymm: String(d.yymm || ''),
-                department: (d.department === 'gl' ? 'gl' : 'stock_accounting') as RecordDepartment,
+                department: (d.department === 'gl' || d.department === 'accounting'
+                  ? d.department
+                  : 'stock_accounting') as RecordDepartment,
                 date: String(d.date || ''),
                 pic: String(d.pic || ''),
                 outlet: String(d.outlet || ''),
@@ -806,6 +816,11 @@ export function useWorkspaceListeners({
                 [rId]: {
                   roleId: rId,
                   label: String(d.label || DEFAULT_ROLE_CONFIGS[rId].label),
+                  ...(isValidRecordPrefix(d.refPrefix)
+                    ? { refPrefix: d.refPrefix.trim().toUpperCase() }
+                    : DEFAULT_ROLE_CONFIGS[rId].refPrefix
+                      ? { refPrefix: DEFAULT_ROLE_CONFIGS[rId].refPrefix }
+                      : {}),
                   start: String(d.start || DEFAULT_START),
                   ndays: Number(d.ndays || 25),
                   ...(typeof d.openUntilMonth === 'string' && /^\d{4}-\d{2}$/.test(d.openUntilMonth)
@@ -895,8 +910,8 @@ export function useWorkspaceListeners({
                 name: String(val.name || ''),
                 role: (val.role as AccountRole) || 'stock_accounting',
                 picName: String(val.picName || ''),
-                ...(val.refPrefix === 'SA' || val.refPrefix === 'GL'
-                  ? { refPrefix: val.refPrefix as RecordPrefix }
+                ...(isValidRecordPrefix(val.refPrefix)
+                  ? { refPrefix: val.refPrefix.trim().toUpperCase() as RecordPrefix }
                   : {}),
                 active: Boolean(val.active),
               }))

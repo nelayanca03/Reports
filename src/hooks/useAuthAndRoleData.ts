@@ -27,6 +27,7 @@ import {
   currentMonthKey,
   getSelectableMonths,
   isAccountLeaveApprover,
+  isValidRecordPrefix,
   mergeApprovedLeavesIntoDayAdjustments,
   todayIso,
 } from '../utils/outletLogic';
@@ -328,8 +329,8 @@ export function useAuthAndRoleData() {
           name: String(data.name || user.displayName || email),
           role: isBootstrappedOwner ? 'admin' : ((data.role as AccountRole) || 'stock_accounting'),
           picName: String(data.picName || ''),
-          ...(data.refPrefix === 'SA' || data.refPrefix === 'GL'
-            ? { refPrefix: data.refPrefix as RecordPrefix }
+          ...(isValidRecordPrefix(data.refPrefix)
+            ? { refPrefix: data.refPrefix.trim().toUpperCase() as RecordPrefix }
             : {}),
           active: isBootstrappedOwner ? true : Boolean(data.active),
         };
@@ -509,6 +510,7 @@ export function useAuthAndRoleData() {
     currentAccount,
     effectiveRoleId,
     activeOutlets: activeConfig.outlets,
+    roleConfigs,
     calendarEvents,
     leaveApprovalFlow,
   });

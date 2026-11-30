@@ -452,6 +452,7 @@ export default function App() {
       <Sidebar
         account={currentAccount}
         activeRoleId={activeRoleId}
+        roleConfigs={roleConfigs}
         onChangeRoleId={(rId) => {
           setActiveRoleId(rId);
           if (safeActiveView === 'admin_tasks' || safeActiveView === 'admin_accounts') {

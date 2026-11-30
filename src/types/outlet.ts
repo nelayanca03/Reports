@@ -1,7 +1,7 @@
 export type AccountRole = 'admin' | 'stock_accounting' | 'gl' | 'accounting';
 export type OperationalRoleId = 'stock_accounting' | 'gl' | 'accounting';
-export type RecordPrefix = 'SA' | 'GL';
-export type RecordDepartment = 'stock_accounting' | 'gl';
+export type RecordPrefix = string;
+export type RecordDepartment = OperationalRoleId;
 export type FormulaType = 'daily_plus_1' | 'weekly_plus_1' | 'memo_month' | 'ref_task';
 export type TaskInputType = 'date' | 'week' | 'month';
 export type TaskScheduleMode = 'always' | 'weekdays' | 'monthly_dates' | 'once';
@@ -51,6 +51,7 @@ export interface WorkingDayAdjustment {
 export interface RoleConfig {
   roleId: OperationalRoleId;
   label: string;
+  refPrefix?: RecordPrefix;
   start: string;
   ndays: number;
   openUntilMonth?: string;

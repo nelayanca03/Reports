@@ -39,6 +39,44 @@ export const ROLE_LABELS: Record<AccountRole, string> = {
   accounting: 'Accounting',
 };
 
+export const DEFAULT_ROLE_REF_PREFIXES: Record<OperationalRoleId, RecordPrefix> = {
+  stock_accounting: 'SA',
+  gl: 'GL',
+  accounting: 'ACC',
+};
+
+export const RECORD_PREFIX_REGEX = /^[A-Z][A-Z0-9]{1,5}$/;
+
+export function isValidRecordPrefix(raw: unknown): raw is RecordPrefix {
+  return typeof raw === 'string' && RECORD_PREFIX_REGEX.test(raw.trim().toUpperCase());
+}
+
+export function normalizeRecordPrefix(raw: unknown, fallback: RecordPrefix = 'SA'): RecordPrefix {
+  if (typeof raw !== 'string') return fallback;
+  const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  return RECORD_PREFIX_REGEX.test(cleaned) ? cleaned : fallback;
+}
+
+export function getRoleRefPrefix(
+  roleId: OperationalRoleId,
+  roleConfigs?: Partial<Record<OperationalRoleId, Pick<RoleConfig, 'refPrefix'>>> | null
+): RecordPrefix {
+  const configured = roleConfigs?.[roleId]?.refPrefix;
+  if (isValidRecordPrefix(configured)) {
+    return configured.trim().toUpperCase();
+  }
+  return DEFAULT_ROLE_REF_PREFIXES[roleId];
+}
+
+export function getRoleDisplayLabel(
+  role: AccountRole,
+  roleConfigs?: Partial<Record<OperationalRoleId, Pick<RoleConfig, 'label'>>> | null
+): string {
+  if (role === 'admin') return ROLE_LABELS.admin;
+  const configured = roleConfigs?.[role]?.label?.trim();
+  return configured || ROLE_LABELS[role] || role;
+}
+
 export const OPERATIONAL_ROLES: Array<{ id: OperationalRoleId; label: string }> = [
   { id: 'stock_accounting', label: 'Stock Accounting' },
   { id: 'gl', label: 'GL' },
@@ -524,6 +562,7 @@ export const DEFAULT_ROLE_CONFIGS: Record<OperationalRoleId, RoleConfig> = {
   stock_accounting: {
     roleId: 'stock_accounting',
     label: 'Stock Accounting',
+    refPrefix: DEFAULT_ROLE_REF_PREFIXES.stock_accounting,
     start: DEFAULT_START,
     ndays: DEFAULT_NDAYS,
     tasks: STOCK_ACCOUNTING_TASKS,
@@ -532,6 +571,7 @@ export const DEFAULT_ROLE_CONFIGS: Record<OperationalRoleId, RoleConfig> = {
   gl: {
     roleId: 'gl',
     label: 'GL',
+    refPrefix: DEFAULT_ROLE_REF_PREFIXES.gl,
     start: DEFAULT_START,
     ndays: DEFAULT_NDAYS,
     tasks: [],
@@ -540,6 +580,7 @@ export const DEFAULT_ROLE_CONFIGS: Record<OperationalRoleId, RoleConfig> = {
   accounting: {
     roleId: 'accounting',
     label: 'Accounting',
+    refPrefix: DEFAULT_ROLE_REF_PREFIXES.accounting,
     start: DEFAULT_START,
     ndays: DEFAULT_NDAYS,
     tasks: [],
@@ -2538,20 +2579,38 @@ export function formatCalendarRecurrenceLabel(
 
 export function resolveAuthorizedRecordPrefix(
   account: Pick<AccountProfile, 'role' | 'refPrefix'> | null,
-  activeRoleId: OperationalRoleId
+  activeRoleId: OperationalRoleId,
+  roleConfigs?: Partial<Record<OperationalRoleId, Pick<RoleConfig, 'refPrefix'>>> | null
 ): { prefix: RecordPrefix; department: RecordDepartment } {
+  const saPrefix = getRoleRefPrefix('stock_accounting', roleConfigs);
+  const glPrefix = getRoleRefPrefix('gl', roleConfigs);
+  const accPrefix = getRoleRefPrefix('accounting', roleConfigs);
+
   if (account?.role === 'gl') {
-    return { prefix: 'GL', department: 'gl' };
+    return { prefix: glPrefix, department: 'gl' };
   }
   if (account?.role === 'stock_accounting') {
-    return { prefix: 'SA', department: 'stock_accounting' };
+    return { prefix: saPrefix, department: 'stock_accounting' };
   }
   if (account?.role === 'accounting') {
-    const prefix: RecordPrefix = account.refPrefix === 'GL' ? 'GL' : 'SA';
-    return { prefix, department: prefix === 'GL' ? 'gl' : 'stock_accounting' };
+    if (isValidRecordPrefix(account.refPrefix)) {
+      const cleanAccPrefix = account.refPrefix.trim().toUpperCase();
+      if (cleanAccPrefix === glPrefix) {
+        return { prefix: cleanAccPrefix, department: 'gl' };
+      }
+      if (cleanAccPrefix === saPrefix) {
+        return { prefix: cleanAccPrefix, department: 'stock_accounting' };
+      }
+      return { prefix: cleanAccPrefix, department: 'accounting' };
+    }
+    return { prefix: accPrefix, department: 'accounting' };
   }
-  const prefix: RecordPrefix = activeRoleId === 'gl' ? 'GL' : 'SA';
-  return { prefix, department: prefix === 'GL' ? 'gl' : 'stock_accounting' };
+  const targetRole: OperationalRoleId =
+    activeRoleId === 'gl' || activeRoleId === 'accounting' ? activeRoleId : 'stock_accounting';
+  return {
+    prefix: getRoleRefPrefix(targetRole, roleConfigs),
+    department: targetRole,
+  };
 }
 
 export function formatYymmFromIsoDate(isoDate: string): string {

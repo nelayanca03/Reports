@@ -21,6 +21,7 @@ import {
   LeaveRequestType,
   OperationalRoleId,
   OutletAssignment,
+  RoleConfig,
 } from '../types/outlet';
 import { ParsedAssignImportRow } from '../utils/assignImportExport';
 import {
@@ -54,6 +55,7 @@ interface UseCalendarAndRecordsActionsParams {
   currentAccount: AccountProfile | null;
   effectiveRoleId: OperationalRoleId;
   activeOutlets: OutletAssignment[];
+  roleConfigs?: Record<OperationalRoleId, RoleConfig>;
   calendarEvents: CalendarEvent[];
   leaveApprovalFlow?: LeaveApprovalFlowConfig | null;
 }
@@ -62,6 +64,7 @@ export function useCalendarAndRecordsActions({
   currentAccount,
   effectiveRoleId,
   activeOutlets,
+  roleConfigs,
   calendarEvents,
   leaveApprovalFlow,
 }: UseCalendarAndRecordsActionsParams) {
@@ -913,7 +916,11 @@ export function useCalendarAndRecordsActions({
         }
       }
 
-      const { prefix, department } = resolveAuthorizedRecordPrefix(currentAccount, effectiveRoleId);
+      const { prefix, department } = resolveAuthorizedRecordPrefix(
+        currentAccount,
+        effectiveRoleId,
+        roleConfigs
+      );
       const yymm = formatYymmFromIsoDate(input.date);
       const counterId = `${prefix}_${yymm}`;
       const counterRef = doc(db, 'recordCounters', counterId);
@@ -969,7 +976,7 @@ export function useCalendarAndRecordsActions({
 
       return generatedRefCode;
     },
-    [currentAccount, effectiveRoleId, activeOutlets]
+    [currentAccount, effectiveRoleId, activeOutlets, roleConfigs]
   );
 
   const updateSavedRecord = useCallback(

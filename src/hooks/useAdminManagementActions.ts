@@ -39,6 +39,8 @@ import {
   MIN_WORKSPACE_MONTH,
   buildOutletsByPicMap,
   currentMonthKey,
+  getRoleRefPrefix,
+  isValidRecordPrefix,
   parseDayAdjustments,
   sanitizeTaskDefinitions,
   shiftMonthKey,
@@ -109,9 +111,13 @@ export function useAdminManagementActions({
         shortLabel: t.shortLabel.trim().toUpperCase().slice(0, 40),
         formulaNote: (t.formulaNote || '').trim().toUpperCase().slice(0, 120),
       }));
+      const cleanRefPrefix = isValidRecordPrefix(nextConfig.refPrefix)
+        ? nextConfig.refPrefix.trim().toUpperCase()
+        : undefined;
       await setDoc(doc(db, 'roleConfigs', roleId), {
         roleId,
-        label: nextConfig.label.slice(0, 60),
+        label: nextConfig.label.trim().slice(0, 60) || DEFAULT_ROLE_CONFIGS[roleId].label,
+        ...(cleanRefPrefix ? { refPrefix: cleanRefPrefix } : {}),
         start: nextConfig.start,
         ndays: Math.max(1, Math.min(60, Math.round(nextConfig.ndays))),
         ...(validOpenMonth ? { openUntilMonth: validOpenMonth } : {}),
@@ -348,8 +354,8 @@ export function useAdminManagementActions({
             ? ''
             : (input.picName.trim() || cleanName).toUpperCase().slice(0, 60);
         const validRefPrefix =
-          effectiveRole === 'accounting' && (input.refPrefix === 'SA' || input.refPrefix === 'GL')
-            ? input.refPrefix
+          effectiveRole === 'accounting' && isValidRecordPrefix(input.refPrefix)
+            ? input.refPrefix.trim().toUpperCase()
             : undefined;
 
         if (existingSnap.exists()) {
@@ -659,11 +665,11 @@ export function useAdminManagementActions({
             seenMonths.add(d.date.slice(0, 7));
           }
           if (
-            (d.prefix === 'SA' || d.prefix === 'GL') &&
+            isValidRecordPrefix(d.prefix) &&
             typeof d.yymm === 'string' &&
             /^\d{4}$/.test(d.yymm)
           ) {
-            seenCounters.add(`${d.prefix}_${d.yymm}`);
+            seenCounters.add(`${d.prefix.trim().toUpperCase()}_${d.yymm}`);
           }
           batch.delete(docSnap.ref);
         }
@@ -795,13 +801,24 @@ export function useAdminManagementActions({
       }
 
       // 6. Delete all existing recordCounters so reference numbering restarts at 0001
-      onProgress?.('Mereset urutan nomor kode referensi SA & GL...');
+      onProgress?.('Mereset urutan nomor kode referensi...');
+      const sweepPrefixes = Array.from(
+        new Set<string>([
+          'SA',
+          'GL',
+          'ACC',
+          ...roleIds.map((rId) => getRoleRefPrefix(rId, roleConfigs)),
+        ])
+      );
       for (const mKey of candidateMonths) {
         const yymm = mKey.slice(2, 4) + mKey.slice(5, 7);
-        seenCounters.add(`SA_${yymm}`);
-        seenCounters.add(`GL_${yymm}`);
+        for (const pfx of sweepPrefixes) {
+          seenCounters.add(`${pfx}_${yymm}`);
+        }
       }
-      const counterIds = Array.from(seenCounters).filter((id) => /^(SA|GL)_\d{4}$/.test(id));
+      const counterIds = Array.from(seenCounters).filter((id) =>
+        /^[A-Z][A-Z0-9]{1,5}_\d{4}$/.test(id)
+      );
       const existingCounterRefs: DocumentReference[] = [];
       for (let i = 0; i < counterIds.length; i += 25) {
         const chunk = counterIds.slice(i, i + 25);
@@ -839,7 +856,7 @@ export function useAdminManagementActions({
         leaveRequestsDeleted,
       };
     },
-    [currentAccount?.role, activeMonth, selectableMonths]
+    [currentAccount?.role, activeMonth, selectableMonths, roleConfigs]
   );
 
   return {

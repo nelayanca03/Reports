@@ -16,16 +16,18 @@ import {
   AppView,
   FirebaseStorageStats,
   OperationalRoleId,
+  RoleConfig,
 } from '../types/outlet';
 import {
   OPERATIONAL_ROLES,
-  ROLE_LABELS,
   formatStorageBytes,
+  getRoleDisplayLabel,
 } from '../utils/outletLogic';
 
 interface SidebarProps {
   account: AccountProfile;
   activeRoleId: OperationalRoleId;
+  roleConfigs?: Record<OperationalRoleId, RoleConfig>;
   onChangeRoleId: (roleId: OperationalRoleId) => void;
   activeView: AppView;
   onSelectView: (view: AppView) => void;
@@ -61,6 +63,7 @@ const ADMIN_NAV: Array<{
 export function Sidebar({
   account,
   activeRoleId,
+  roleConfigs,
   onChangeRoleId,
   activeView,
   onSelectView,
@@ -106,7 +109,7 @@ export function Sidebar({
             >
               {OPERATIONAL_ROLES.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.label}
+                  {getRoleDisplayLabel(r.id, roleConfigs)}
                 </option>
               ))}
             </select>
@@ -219,7 +222,7 @@ export function Sidebar({
             {account.name}
           </div>
           <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-            {ROLE_LABELS[account.role]} · {account.email}
+            {getRoleDisplayLabel(account.role, roleConfigs)} · {account.email}
           </div>
         </div>
         <button

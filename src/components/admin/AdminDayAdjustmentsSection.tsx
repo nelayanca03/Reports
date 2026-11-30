@@ -10,12 +10,12 @@ import {
 import {
   DAY_ADJUSTMENT_TYPE_LABELS,
   OPERATIONAL_ROLES,
-  ROLE_LABELS,
   buildMonthWorkingDays,
   countAdjustedWorkingDays,
   countWorkingDaysInRange,
   fmtDate,
   fmtMonth,
+  getRoleDisplayLabel,
   resolveAllAssignablePics,
   todayIso,
 } from '../../utils/outletLogic';
@@ -267,7 +267,9 @@ export function AdminDayAdjustmentsSection({
             ...(cleanNote ? { note: cleanNote } : {}),
           },
         }));
-        const label = activeSelectedDivisions.map((r) => ROLE_LABELS[r] || r).join(', ');
+        const label = activeSelectedDivisions
+          .map((r) => getRoleDisplayLabel(r, roleConfigs))
+          .join(', ');
         await onAddAdjustmentsBatch(entries, `${DAY_ADJUSTMENT_TYPE_LABELS[adjType]} (${label})`);
       }
       setNote('');
@@ -469,7 +471,7 @@ export function AdminDayAdjustmentsSection({
                   return (
                     <div key={roleMeta.id}>
                       <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
-                        {roleMeta.label}
+                        {getRoleDisplayLabel(roleMeta.id, roleConfigs)}
                       </div>
                       <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4">
                         {rolePics.map((opt) => {
@@ -552,7 +554,7 @@ export function AdminDayAdjustmentsSection({
                       onChange={() => handleToggleDivision(roleMeta.id)}
                       className="h-3.5 w-3.5 accent-blue-700"
                     />
-                    <span>{roleMeta.label}</span>
+                    <span>{getRoleDisplayLabel(roleMeta.id, roleConfigs)}</span>
                   </label>
                 );
               })}

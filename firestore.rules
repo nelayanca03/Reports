@@ -101,27 +101,44 @@ service cloud.firestore {
         : (('name' in acc && acc.name is string) ? acc.name.trim().upper() : '');
     }
 
+    function isValidRefPrefix(p) {
+      return p is string && p.size() >= 2 && p.size() <= 6 && p.matches('^[A-Z][A-Z0-9]{1,5}$');
+    }
+
+    function defaultRefPrefixForRole(roleId) {
+      return roleId == 'gl' ? 'GL' : (roleId == 'accounting' ? 'ACC' : 'SA');
+    }
+
+    function configuredRefPrefixForRole(roleId) {
+      let cfgPath = /databases/$(database)/documents/roleConfigs/$(roleId);
+      return exists(cfgPath)
+        && 'refPrefix' in get(cfgPath).data
+        && isValidRefPrefix(get(cfgPath).data.refPrefix)
+        ? get(cfgPath).data.refPrefix
+        : defaultRefPrefixForRole(roleId);
+    }
+
     function isAuthorizedRecordPrefixForAcc(prefix, acc) {
-      return prefix in ['SA', 'GL']
+      return isValidRefPrefix(prefix)
         && acc.active == true
         && (
           acc.role == 'admin'
           || (
             acc.role == 'accounting'
             && (
-              ('refPrefix' in acc && acc.refPrefix in ['SA', 'GL'])
+              ('refPrefix' in acc && isValidRefPrefix(acc.refPrefix))
                 ? prefix == acc.refPrefix
-                : prefix == 'SA'
+                : prefix == configuredRefPrefixForRole('accounting')
             )
           )
-          || (acc.role == 'stock_accounting' && prefix == 'SA')
-          || (acc.role == 'gl' && prefix == 'GL')
+          || (acc.role == 'stock_accounting' && prefix == configuredRefPrefixForRole('stock_accounting'))
+          || (acc.role == 'gl' && prefix == configuredRefPrefixForRole('gl'))
         );
     }
 
     function isAuthorizedRecordPrefix(prefix) {
       let path = accountDocPath();
-      return (prefix in ['SA', 'GL']) && (
+      return isValidRefPrefix(prefix) && (
         isBootstrappedAdmin() || (
           isVerifiedUser()
           && exists(path)
@@ -137,7 +154,7 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.role is string && isAccountRole(data.role)
         && data.picName is string && data.picName.size() <= 60
-        && (!('refPrefix' in data) || (data.refPrefix is string && data.refPrefix in ['SA', 'GL']))
+        && (!('refPrefix' in data) || isValidRefPrefix(data.refPrefix))
         && data.active is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
@@ -187,9 +204,10 @@ service cloud.firestore {
 
     function isValidRoleConfig(data) {
       return data.keys().hasAll(['roleId', 'label', 'start', 'ndays', 'tasks', 'outlets', 'updatedAt', 'updatedBy'])
-        && data.keys().hasOnly(['roleId', 'label', 'start', 'ndays', 'openUntilMonth', 'unlockedPastMonths', 'tasks', 'outlets', 'masterOutlets', 'outletsByPic', 'dayAdjustments', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['roleId', 'label', 'refPrefix', 'start', 'ndays', 'openUntilMonth', 'unlockedPastMonths', 'tasks', 'outlets', 'masterOutlets', 'outletsByPic', 'dayAdjustments', 'updatedAt', 'updatedBy'])
         && data.roleId is string && isOperationalRole(data.roleId)
         && data.label is string && data.label.size() >= 2 && data.label.size() <= 60
+        && (!('refPrefix' in data) || isValidRefPrefix(data.refPrefix))
         && data.start is string && data.start.size() == 10 && data.start.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && data.ndays is int && data.ndays >= 1 && data.ndays <= 60
         && (!('openUntilMonth' in data) || isValidMonthKey(data.openUntilMonth))
@@ -712,7 +730,7 @@ service cloud.firestore {
         && isAdmin()
         && incoming().roleId == existing().roleId
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'start', 'ndays', 'openUntilMonth', 'unlockedPastMonths', 'tasks', 'outlets', 'masterOutlets', 'outletsByPic', 'dayAdjustments', 'updatedAt', 'updatedBy']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'refPrefix', 'start', 'ndays', 'openUntilMonth', 'unlockedPastMonths', 'tasks', 'outlets', 'masterOutlets', 'outletsByPic', 'dayAdjustments', 'updatedAt', 'updatedBy']);
       allow delete: if false;
     }
 
@@ -1363,13 +1381,13 @@ service cloud.firestore {
     }
 
     function isValidCounterId(id) {
-      return id is string && id.size() == 7 && id.matches('^(SA|GL)_[0-9]{4}$');
+      return id is string && id.size() >= 7 && id.size() <= 11 && id.matches('^[A-Z][A-Z0-9]{1,5}_[0-9]{4}$');
     }
 
     function isValidRecordCounter(data) {
       return data.keys().hasAll(['prefix', 'yymm', 'seq', 'updatedAt', 'updatedBy'])
         && data.keys().hasOnly(['prefix', 'yymm', 'seq', 'updatedAt', 'updatedBy'])
-        && data.prefix is string && data.prefix in ['SA', 'GL']
+        && isValidRefPrefix(data.prefix)
         && data.yymm is string && data.yymm.size() == 4 && data.yymm.matches('^[0-9]{4}$')
         && data.seq is int && data.seq >= 1 && data.seq <= 999999
         && data.updatedAt is timestamp
@@ -1379,8 +1397,8 @@ service cloud.firestore {
     function canAccountGetCounter(acc, counterId) {
       return acc.active == true && (
         acc.role in ['admin', 'accounting']
-        || (acc.role == 'stock_accounting' && counterId.matches('^SA_[0-9]{4}$'))
-        || (acc.role == 'gl' && counterId.matches('^GL_[0-9]{4}$'))
+        || (acc.role == 'stock_accounting' && counterId.matches('^' + configuredRefPrefixForRole('stock_accounting') + '_[0-9]{4}$'))
+        || (acc.role == 'gl' && counterId.matches('^' + configuredRefPrefixForRole('gl') + '_[0-9]{4}$'))
       );
     }
 
@@ -1416,7 +1434,7 @@ service cloud.firestore {
     }
 
     function isValidRecordId(id) {
-      return id is string && id.size() >= 10 && id.size() <= 16 && id.matches('^(SA|GL)[0-9]{8,}$');
+      return id is string && id.size() >= 10 && id.size() <= 20 && id.matches('^[A-Z][A-Z0-9]{1,5}[0-9]{8,}$');
     }
 
     function isValidSavedRecord(data) {
@@ -1431,11 +1449,9 @@ service cloud.firestore {
           'createdByEmail', 'createdByName'
         ])
         && isValidRecordId(data.refCode)
-        && data.prefix is string && data.prefix in ['SA', 'GL']
+        && isValidRefPrefix(data.prefix)
         && data.yymm is string && data.yymm.size() == 4 && data.yymm.matches('^[0-9]{4}$')
-        && data.department is string
-        && ((data.prefix == 'SA' && data.department == 'stock_accounting')
-            || (data.prefix == 'GL' && data.department == 'gl'))
+        && data.department is string && isOperationalRole(data.department)
         && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && data.pic is string && data.pic.size() >= 1 && data.pic.size() <= 60
         && data.outlet is string && data.outlet.size() >= 1 && data.outlet.size() <= 40
@@ -1471,8 +1487,7 @@ service cloud.firestore {
         && isValidSavedRecord(incoming())
         && recordId == incoming().refCode
         && incoming().yymm == (incoming().date[2:4] + incoming().date[5:7])
-        && incoming().refCode[0:2] == incoming().prefix
-        && incoming().refCode[2:6] == incoming().yymm
+        && incoming().refCode.matches('^' + incoming().prefix + incoming().yymm + '[0-9]{4,}$')
         && canCreateSavedRecordAuth(incoming().prefix, incoming().department, incoming().pic, incoming().outlet)
         && existsAfter(/databases/$(database)/documents/recordCounters/$(incoming().prefix + '_' + incoming().yymm))
         && incoming().createdBy == request.auth.uid

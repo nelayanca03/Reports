@@ -1,8 +1,15 @@
 import { CheckCircle2, Edit3, Plus, Trash2, XCircle } from 'lucide-react';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useMemo, useState } from 'react';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../firebase';
 import { AccountProfile, AccountRole, OperationalRoleId, RecordPrefix, RoleConfig } from '../types/outlet';
-import { ROLE_LABELS } from '../utils/outletLogic';
+import {
+  formatYymmFromIsoDate,
+  getRoleDisplayLabel,
+  getRoleRefPrefix,
+  isValidRecordPrefix,
+  normalizeRecordPrefix,
+  todayIso,
+} from '../utils/outletLogic';
 import { ConfirmModal } from './ConfirmModal';
 
 interface AdminAccountsViewProps {
@@ -22,25 +29,60 @@ interface AdminAccountsViewProps {
 
 export function AdminAccountsView({
   accounts,
+  roleConfigs,
   isPrimaryAdmin,
   onSaveAccount,
   onDeleteAccount,
 }: AdminAccountsViewProps) {
+  const saLabel = getRoleDisplayLabel('stock_accounting', roleConfigs);
+  const glLabel = getRoleDisplayLabel('gl', roleConfigs);
+  const accLabel = getRoleDisplayLabel('accounting', roleConfigs);
+  const saPrefix = getRoleRefPrefix('stock_accounting', roleConfigs);
+  const glPrefix = getRoleRefPrefix('gl', roleConfigs);
+  const accPrefix = getRoleRefPrefix('accounting', roleConfigs);
+
+  const presetPrefixes = useMemo(() => {
+    const list: Array<{ value: string; label: string }> = [];
+    const seen = new Set<string>();
+    const addPreset = (value: string, label: string) => {
+      if (seen.has(value)) return;
+      seen.add(value);
+      list.push({ value, label });
+    };
+    addPreset(accPrefix, `${accPrefix} (${accLabel})`);
+    addPreset(saPrefix, `${saPrefix} (${saLabel})`);
+    addPreset(glPrefix, `${glPrefix} (${glLabel})`);
+    return list;
+  }, [accPrefix, accLabel, saPrefix, saLabel, glPrefix, glLabel]);
+
+  const previewYymm = useMemo(() => {
+    try {
+      return formatYymmFromIsoDate(todayIso());
+    } catch {
+      return '2611';
+    }
+  }, []);
+
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<AccountRole>('stock_accounting');
-  const [refPrefix, setRefPrefix] = useState<RecordPrefix>('SA');
+  const [refPrefix, setRefPrefix] = useState<RecordPrefix>(accPrefix);
+  const [customPrefixMode, setCustomPrefixMode] = useState(false);
   const [active, setActive] = useState(true);
   const [editingEmail, setEditingEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<AccountProfile | null>(null);
 
+  const normalizedRefPrefix = normalizeRecordPrefix(refPrefix);
+  const isAccountingPrefixValid = role !== 'accounting' || isValidRecordPrefix(normalizedRefPrefix);
+
   const resetForm = () => {
     setEmail('');
     setName('');
     setRole('stock_accounting');
-    setRefPrefix('SA');
+    setRefPrefix(accPrefix);
+    setCustomPrefixMode(false);
     setActive(true);
     setEditingEmail(null);
   };
@@ -53,6 +95,12 @@ export function AdminAccountsView({
     const effectiveRole: AccountRole =
       cleanEmail === BOOTSTRAPPED_ADMIN_EMAIL ? 'admin' : role;
     if (effectiveRole === 'admin' && !isPrimaryAdmin) return;
+    if (effectiveRole === 'accounting' && !isValidRecordPrefix(normalizedRefPrefix)) {
+      setFeedback(
+        'Prefix Kode Ref harus 2–6 karakter huruf kapital/angka dan diawali huruf (contoh: ACC, SA, GL, FIN).'
+      );
+      return;
+    }
 
     setBusy(true);
     try {
@@ -61,7 +109,7 @@ export function AdminAccountsView({
         name: cleanName,
         role: effectiveRole,
         picName: effectiveRole === 'admin' ? '' : cleanName,
-        ...(effectiveRole === 'accounting' ? { refPrefix } : {}),
+        ...(effectiveRole === 'accounting' ? { refPrefix: normalizedRefPrefix } : {}),
         active: cleanEmail === BOOTSTRAPPED_ADMIN_EMAIL ? true : active,
       });
       setFeedback(
@@ -77,11 +125,14 @@ export function AdminAccountsView({
 
   const handleStartEdit = (acc: AccountProfile) => {
     if (!isPrimaryAdmin && acc.role === 'admin') return;
+    const resolvedPrefix = acc.refPrefix || accPrefix;
+    const matchesPreset = presetPrefixes.some((p) => p.value === resolvedPrefix);
     setEditingEmail(acc.email);
     setEmail(acc.email);
     setName((acc.name || acc.picName || '').toUpperCase());
     setRole(acc.role);
-    setRefPrefix(acc.refPrefix || 'SA');
+    setRefPrefix(resolvedPrefix);
+    setCustomPrefixMode(acc.role === 'accounting' && !matchesPreset);
     setActive(acc.active);
     setFeedback(null);
   };
@@ -120,10 +171,12 @@ export function AdminAccountsView({
         name: cleanName,
         role: nextRole,
         picName: nextRole === 'admin' ? '' : (acc.picName || cleanName).trim().toUpperCase(),
-        ...(nextRole === 'accounting' ? { refPrefix: acc.refPrefix || 'SA' } : {}),
+        ...(nextRole === 'accounting' ? { refPrefix: acc.refPrefix || accPrefix } : {}),
         active: acc.active,
       });
-      setFeedback(`Role user ${acc.name} (${acc.email}) diubah menjadi ${ROLE_LABELS[nextRole]}.`);
+      setFeedback(
+        `Role user ${acc.name} (${acc.email}) diubah menjadi ${getRoleDisplayLabel(nextRole, roleConfigs)}.`
+      );
     } finally {
       setBusy(false);
     }
@@ -155,7 +208,7 @@ export function AdminAccountsView({
               {editingEmail ? `Edit User (${editingEmail})` : 'Daftarkan User Baru'}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Daftarkan alamat Gmail ke Nama / Username dan Role. User aktif yang terdaftar di sini otomatis muncul pada dropdown Nama PIC di menu 4. Pengaturan PIC ke Outlet.
+              Daftarkan alamat Gmail ke Nama / Username dan Role. User aktif yang terdaftar di sini otomatis muncul pada dropdown Nama PIC di menu 5. Pengaturan PIC ke Outlet.
             </p>
           </div>
           {editingEmail && (
@@ -229,12 +282,19 @@ export function AdminAccountsView({
                 editingEmail?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL ||
                 email.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL
               }
-              onChange={(e) => setRole(e.target.value as AccountRole)}
+              onChange={(e) => {
+                const nextRole = e.target.value as AccountRole;
+                setRole(nextRole);
+                if (nextRole === 'accounting' && !isValidRecordPrefix(refPrefix)) {
+                  setRefPrefix(accPrefix);
+                  setCustomPrefixMode(false);
+                }
+              }}
               className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-900 disabled:opacity-60 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             >
-              <option value="stock_accounting">Stock Accounting</option>
-              <option value="gl">GL</option>
-              <option value="accounting">Accounting</option>
+              <option value="stock_accounting">{saLabel}</option>
+              <option value="gl">{glLabel}</option>
+              <option value="accounting">{accLabel}</option>
               {isPrimaryAdmin && <option value="admin">Admin</option>}
             </select>
           </div>
@@ -249,20 +309,62 @@ export function AdminAccountsView({
               </label>
               <select
                 id="acc-prefix"
-                value={refPrefix}
-                onChange={(e) => setRefPrefix(e.target.value as RecordPrefix)}
+                value={
+                  customPrefixMode
+                    ? '__CUSTOM__'
+                    : presetPrefixes.some((p) => p.value === normalizedRefPrefix)
+                      ? normalizedRefPrefix
+                      : '__CUSTOM__'
+                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === '__CUSTOM__') {
+                    setCustomPrefixMode(true);
+                  } else {
+                    setCustomPrefixMode(false);
+                    setRefPrefix(val);
+                  }
+                }}
                 className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               >
-                <option value="SA">SA (Stock Accounting)</option>
-                <option value="GL">GL (General Ledger)</option>
+                {presetPrefixes.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+                <option value="__CUSTOM__">Kustom (Ketik Sendiri)...</option>
               </select>
+              {customPrefixMode && (
+                <div className="mt-1.5 space-y-1">
+                  <input
+                    id="acc-prefix-custom"
+                    type="text"
+                    maxLength={6}
+                    value={refPrefix}
+                    onChange={(e) => setRefPrefix(normalizeRecordPrefix(e.target.value))}
+                    placeholder="CONTOH: FIN"
+                    className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs font-semibold uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                  <p
+                    className={`text-[11px] ${
+                      isAccountingPrefixValid
+                        ? 'text-slate-500 dark:text-slate-400'
+                        : 'text-red-600 dark:text-red-400'
+                    }`}
+                  >
+                    {isAccountingPrefixValid
+                      ? `Contoh: ${normalizedRefPrefix}${previewYymm}0001`
+                      : '2–6 huruf/angka, diawali huruf.'}
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
           <div className="flex items-end lg:col-span-2">
             <button
               type="submit"
-              disabled={busy || !email.trim() || !name.trim()}
+              disabled={busy || !email.trim() || !name.trim() || !isAccountingPrefixValid}
               className="flex min-h-[42px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
             >
               <Plus className="h-4 w-4 shrink-0" />
@@ -317,28 +419,38 @@ export function AdminAccountsView({
                         {acc.email}
                       </td>
                       <td className="px-4 py-3.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-                        {isOwner ? (
-                          <span className="font-semibold text-blue-700 dark:text-blue-400">
-                            Admin Utama
-                          </span>
-                        ) : canModifyRow ? (
-                          <select
-                            aria-label={`Ubah role ${acc.email}`}
-                            disabled={busy}
-                            value={acc.role}
-                            onChange={(e) =>
-                              handleQuickRoleChange(acc, e.target.value as AccountRole)
-                            }
-                            className="min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                          >
-                            <option value="stock_accounting">Stock Accounting</option>
-                            <option value="gl">GL</option>
-                            <option value="accounting">Accounting</option>
-                            {isPrimaryAdmin && <option value="admin">Admin</option>}
-                          </select>
-                        ) : (
-                          <span>{ROLE_LABELS[acc.role]}</span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {isOwner ? (
+                            <span className="font-semibold text-blue-700 dark:text-blue-400">
+                              Admin Utama
+                            </span>
+                          ) : canModifyRow ? (
+                            <select
+                              aria-label={`Ubah role ${acc.email}`}
+                              disabled={busy}
+                              value={acc.role}
+                              onChange={(e) =>
+                                handleQuickRoleChange(acc, e.target.value as AccountRole)
+                              }
+                              className="min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                            >
+                              <option value="stock_accounting">{saLabel}</option>
+                              <option value="gl">{glLabel}</option>
+                              <option value="accounting">{accLabel}</option>
+                              {isPrimaryAdmin && <option value="admin">Admin</option>}
+                            </select>
+                          ) : (
+                            <span>{getRoleDisplayLabel(acc.role, roleConfigs)}</span>
+                          )}
+                          {acc.role !== 'admin' && (
+                            <span className="font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                              Ref:{' '}
+                              {acc.role === 'accounting' && acc.refPrefix
+                                ? acc.refPrefix
+                                : getRoleRefPrefix(acc.role, roleConfigs)}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3.5">
                         <button
