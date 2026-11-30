@@ -19,6 +19,7 @@ import { formatFriendlyFirestoreError } from '../../firebase';
 import {
   CalendarAssignStatus,
   CalendarEvent,
+  OperationalRoleId,
   PersonalReminder,
 } from '../../types/outlet';
 import {
@@ -35,17 +36,22 @@ import {
   validateAssignReturnTimeTiming,
 } from '../../utils/outletLogic';
 import { ConfirmModal } from '../ConfirmModal';
-import { CalendarGridItem } from './calendarUtils';
+import {
+  CalendarGridItem,
+  formatAssignDivisionTargetDetail,
+  isAllDivisions,
+} from './calendarUtils';
 
 interface KalenderDetailModalProps {
   selectedItem: CalendarGridItem | null;
   isAdmin: boolean;
   viewerPicUpper: string;
+  viewerRole?: OperationalRoleId;
   canRespondToAssign: boolean;
   confirmDeleteOpen: boolean;
   deleteBusy: boolean;
   onClose: () => void;
-  onEditAssign: (event: CalendarEvent) => void;
+  onEditAssign: (event: CalendarEvent, groupedEvents?: CalendarEvent[]) => void;
   onEditPersonal: (reminder: PersonalReminder) => void;
   onUpdateAssignResponse: (
     eventId: string,
@@ -69,6 +75,7 @@ export function KalenderDetailModal({
   selectedItem,
   isAdmin,
   viewerPicUpper,
+  viewerRole,
   canRespondToAssign,
   confirmDeleteOpen,
   deleteBusy,
@@ -89,10 +96,28 @@ export function KalenderDetailModal({
   const [responseError, setResponseError] = useState<string | null>(null);
 
   const selectedKey = selectedItem?.key || '';
-  const effectiveResp =
+  const groupedAssignEvents: CalendarEvent[] =
     selectedItem?.kind === 'assign'
+      ? selectedItem.groupedEvents && selectedItem.groupedEvents.length > 0
+        ? selectedItem.groupedEvents
+        : [selectedItem.event]
+      : [];
+  const viewerTargetAssignEvent: CalendarEvent | null =
+    selectedItem?.kind === 'assign'
+      ? !isAdmin &&
+        selectedItem.event.assignScope === 'division' &&
+        groupedAssignEvents.length > 1 &&
+        viewerRole
+        ? groupedAssignEvents.find(
+            (ev) => (ev.assignedDivision || ev.assignedRole) === viewerRole
+          ) || selectedItem.event
+        : selectedItem.event
+      : null;
+
+  const effectiveResp =
+    selectedItem?.kind === 'assign' && viewerTargetAssignEvent
       ? getEffectiveAssignResponse(
-          selectedItem.event,
+          viewerTargetAssignEvent,
           isAdmin ? undefined : viewerPicUpper,
           selectedItem.occurrenceDate
         )
@@ -125,23 +150,60 @@ export function KalenderDetailModal({
   const isAssign = selectedItem.kind === 'assign';
   const assignEvent = isAssign ? selectedItem.event : null;
   const isDivisionAssign = assignEvent?.assignScope === 'division';
+  const divisionRoleKey = assignEvent?.assignedDivision || assignEvent?.assignedRole;
+  const groupedDivisions: OperationalRoleId[] =
+    selectedItem.kind === 'assign' && isDivisionAssign
+      ? selectedItem.groupedDivisions && selectedItem.groupedDivisions.length > 0
+        ? selectedItem.groupedDivisions
+        : divisionRoleKey
+          ? [divisionRoleKey]
+          : []
+      : [];
+  const isAllDivisionsGroup = isDivisionAssign && isAllDivisions(groupedDivisions);
   const personalReminder = selectedItem.kind === 'personal' ? selectedItem.reminder : null;
   const assignStatus: CalendarAssignStatus = effectiveResp?.status || 'assigned';
   const effectiveReturnTime = effectiveResp?.returnTime || '';
   const effectiveCancelReason = effectiveResp?.cancelReason || '';
   const canEditOrDelete = isLeave || isAdjustment ? false : isAssign ? isAdmin : true;
   const divisionResponseEntries = isDivisionAssign
-    ? Object.entries(assignEvent?.picResponses || {})
-        .filter(([key]) => {
-          if (!selectedItem.isRecurring) return !key.includes('|');
-          return key.endsWith(`|${selectedItem.occurrenceDate}`) || (selectedItem.occurrenceDate === assignEvent?.date && !key.includes('|'));
-        })
-        .map(([key, resp]) => [key.split('|')[0] || key, resp] as const)
-        .sort(([a], [b]) => a.localeCompare(b))
+    ? (() => {
+        const rows: Array<{
+          rowKey: string;
+          picName: string;
+          divisionLabel: string;
+          resp: NonNullable<CalendarEvent['picResponses']>[string];
+        }> = [];
+        const seen = new Set<string>();
+        for (const ev of groupedAssignEvents) {
+          const evRole = (ev.assignedDivision || ev.assignedRole) as
+            | OperationalRoleId
+            | undefined;
+          const divLabel = evRole ? ROLE_LABELS[evRole] || evRole : '';
+          for (const [key, resp] of Object.entries(ev.picResponses || {})) {
+            const matchesOcc = !selectedItem.isRecurring
+              ? !key.includes('|')
+              : key.endsWith(`|${selectedItem.occurrenceDate}`) ||
+                (selectedItem.occurrenceDate === ev.date && !key.includes('|'));
+            if (!matchesOcc) continue;
+            const picName = key.split('|')[0] || key;
+            const dedupeKey = `${evRole || ''}|${picName}`;
+            if (seen.has(dedupeKey)) continue;
+            seen.add(dedupeKey);
+            rows.push({
+              rowKey: dedupeKey,
+              picName,
+              divisionLabel: divLabel,
+              resp,
+            });
+          }
+        }
+        return rows.sort((a, b) => a.picName.localeCompare(b.picName));
+      })()
     : [];
 
   const handleSaveReturnTime = async () => {
-    if (!assignEvent) return;
+    const targetEvent = viewerTargetAssignEvent || assignEvent;
+    if (!targetEvent) return;
     setResponseError(null);
     const trimmed = returnTimeInput.trim();
     const timingErr = validateAssignReturnTimeTiming({
@@ -156,7 +218,7 @@ export function KalenderDetailModal({
     }
     setResponseBusy(true);
     try {
-      await onUpdateAssignResponse(assignEvent.id, {
+      await onUpdateAssignResponse(targetEvent.id, {
         assignStatus: 'completed',
         returnTime: trimmed,
         cancelReason: '',
@@ -177,18 +239,24 @@ export function KalenderDetailModal({
     setResponseError(null);
     setResponseBusy(true);
     try {
-      await onUpdateAssignResponse(assignEvent.id, {
-        assignStatus: 'cancelled',
-        returnTime: '',
-        cancelReason: cancelReasonInput.trim(),
-        notificationDismissed: true,
-        occurrenceDate: selectedItem.occurrenceDate,
-        ...(isDivisionAssign
-          ? isAdmin
-            ? { forceGlobal: true }
-            : { targetPic: viewerPicUpper }
-          : {}),
-      });
+      const targetEvents =
+        isAdmin && isDivisionAssign
+          ? groupedAssignEvents
+          : [viewerTargetAssignEvent || assignEvent];
+      for (const ev of targetEvents) {
+        await onUpdateAssignResponse(ev.id, {
+          assignStatus: 'cancelled',
+          returnTime: '',
+          cancelReason: cancelReasonInput.trim(),
+          notificationDismissed: true,
+          occurrenceDate: selectedItem.occurrenceDate,
+          ...(isDivisionAssign
+            ? isAdmin
+              ? { forceGlobal: true }
+              : { targetPic: viewerPicUpper }
+            : {}),
+        });
+      }
       onClose();
     } catch (err) {
       setResponseError(formatFriendlyFirestoreError(err, 'Gagal membatalkan penugasan.'));
@@ -202,14 +270,17 @@ export function KalenderDetailModal({
     setResponseError(null);
     setResponseBusy(true);
     try {
-      await onUpdateAssignResponse(assignEvent.id, {
-        assignStatus: 'assigned',
-        returnTime: '',
-        cancelReason: '',
-        notificationDismissed: false,
-        occurrenceDate: selectedItem.occurrenceDate,
-        ...(isDivisionAssign ? { forceGlobal: true } : {}),
-      });
+      const targetEvents = isDivisionAssign ? groupedAssignEvents : [assignEvent];
+      for (const ev of targetEvents) {
+        await onUpdateAssignResponse(ev.id, {
+          assignStatus: 'assigned',
+          returnTime: '',
+          cancelReason: '',
+          notificationDismissed: false,
+          occurrenceDate: selectedItem.occurrenceDate,
+          ...(isDivisionAssign ? { forceGlobal: true } : {}),
+        });
+      }
       onClose();
     } catch (err) {
       setResponseError(formatFriendlyFirestoreError(err, 'Gagal mengaktifkan kembali assign.'));
@@ -217,8 +288,6 @@ export function KalenderDetailModal({
       setResponseBusy(false);
     }
   };
-
-  const divisionRoleKey = assignEvent?.assignedDivision || assignEvent?.assignedRole;
 
   return (
     <>
@@ -272,7 +341,13 @@ export function KalenderDetailModal({
                       ) : (
                         <UserCheck className="h-3 w-3" />
                       )}
-                      {isDivisionAssign ? 'Assign Divisi' : 'Assign PIC'}
+                      {isAllDivisionsGroup
+                        ? 'Assign Semua Divisi'
+                        : groupedDivisions.length > 1
+                          ? 'Assign Multi Divisi'
+                          : isDivisionAssign
+                            ? 'Assign Divisi'
+                            : 'Assign PIC'}
                     </span>
                     {assignStatus === 'completed' ? (
                       <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
@@ -489,10 +564,12 @@ export function KalenderDetailModal({
                               Divisi Tujuan:{' '}
                             </span>
                             <span className="font-semibold">
-                              {divisionRoleKey ? ROLE_LABELS[divisionRoleKey] || divisionRoleKey : '—'}
+                              {formatAssignDivisionTargetDetail(groupedDivisions)}
                             </span>
                             <span className="ml-1.5 text-xs text-slate-500 dark:text-slate-400">
-                              (Semua akun divisi)
+                              {isAllDivisionsGroup
+                                ? '(Semua akun di seluruh divisi)'
+                                : '(Semua akun divisi)'}
                             </span>
                           </>
                         ) : (
@@ -595,13 +672,18 @@ export function KalenderDetailModal({
                   Status Laporan Per PIC ({divisionResponseEntries.length})
                 </div>
                 <div className="space-y-1.5 text-xs">
-                  {divisionResponseEntries.map(([picName, resp]) => (
+                  {divisionResponseEntries.map(({ rowKey, picName, divisionLabel, resp }) => (
                     <div
-                      key={picName}
+                      key={rowKey}
                       className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
                     >
                       <span className="font-semibold text-slate-800 dark:text-slate-100">
                         {picName}
+                        {groupedDivisions.length > 1 && divisionLabel && (
+                          <span className="ml-1.5 text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                            ({divisionLabel})
+                          </span>
+                        )}
                       </span>
                       {resp.status === 'completed' ? (
                         <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
@@ -762,7 +844,9 @@ export function KalenderDetailModal({
                           <XCircle className="h-3.5 w-3.5" />
                           <span>
                             {isDivisionAssign && isAdmin
-                              ? 'Batalkan Assign Divisi Ini (0 Kunjungan)'
+                              ? isAllDivisionsGroup
+                                ? 'Batalkan Assign Semua Divisi Ini (0 Kunjungan)'
+                                : 'Batalkan Assign Divisi Ini (0 Kunjungan)'
                               : 'Tidak Jadi Pergi (Batalkan Kunjungan = 0)'}
                           </span>
                         </button>
@@ -836,8 +920,8 @@ export function KalenderDetailModal({
                 <button
                   type="button"
                   onClick={() => {
-                    if (isAssign && assignEvent) {
-                      onEditAssign(assignEvent);
+                    if (selectedItem.kind === 'assign') {
+                      onEditAssign(selectedItem.event, selectedItem.groupedEvents);
                     } else if (personalReminder) {
                       onEditPersonal(personalReminder);
                     }
@@ -870,7 +954,9 @@ export function KalenderDetailModal({
           }
           description={
             isAssign
-              ? 'Assign yang dihapus akan hilang dari kalender PIC terkait dan kunjungan otomatisnya ikut dihapus.'
+              ? groupedAssignEvents.length > 1
+                ? `Assign untuk ${formatAssignDivisionTargetDetail(groupedDivisions)} akan dihapus dari seluruh kalender divisi terkait dan kunjungan otomatisnya ikut dihapus.`
+                : 'Assign yang dihapus akan hilang dari kalender PIC terkait dan kunjungan otomatisnya ikut dihapus.'
               : 'Reminder personal ini akan dihapus dari kalender Anda.'
           }
           confirmLabel={isAssign ? 'Ya, Hapus Assign' : 'Ya, Hapus Reminder'}
@@ -896,11 +982,15 @@ export function KalenderDetailModal({
               id="delete-recurring-title"
               className="text-base font-bold text-slate-900 dark:text-slate-100"
             >
-              Hapus Reminder Berulang
+              {isAssign ? 'Hapus Assign Berulang' : 'Hapus Reminder Berulang'}
             </h3>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              Reminder <span className="font-semibold">"{selectedItem.title}"</span> merupakan
-              jadwal berulang. Pilih apakah ingin menghapus tanggal{' '}
+              {isAssign ? 'Assign' : 'Reminder'}{' '}
+              <span className="font-semibold">"{selectedItem.title}"</span>
+              {groupedAssignEvents.length > 1
+                ? ` (${formatAssignDivisionTargetDetail(groupedDivisions)})`
+                : ''}{' '}
+              merupakan jadwal berulang. Pilih apakah ingin menghapus tanggal{' '}
               <span className="font-mono font-semibold">
                 {fmtDateSlash(selectedItem.occurrenceDate)}
               </span>{' '}

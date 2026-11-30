@@ -2122,7 +2122,7 @@ export function canAccountManageCalendarAssigns(
   accountOrRole: AccountRole | Pick<AccountProfile, 'role'> | null | undefined
 ): boolean {
   const role = typeof accountOrRole === 'string' ? accountOrRole : accountOrRole?.role;
-  return role === 'admin' || role === 'accounting';
+  return role === 'admin';
 }
 
 export function getAssignableRolesForAccount(
@@ -2130,26 +2130,18 @@ export function getAssignableRolesForAccount(
 ): OperationalRoleId[] {
   const role = typeof accountOrRole === 'string' ? accountOrRole : accountOrRole?.role;
   if (role === 'admin') return ['stock_accounting', 'gl', 'accounting'];
-  if (role === 'accounting') return ['stock_accounting', 'gl'];
   return [];
 }
 
 export function canAccountManageAssignEvent(
   accountOrRole: AccountRole | Pick<AccountProfile, 'role'> | null | undefined,
-  event: Pick<
+  _event?: Pick<
     CalendarEvent,
     'eventType' | 'assignScope' | 'assignedDivision' | 'assignedRole'
   >
 ): boolean {
   const role = typeof accountOrRole === 'string' ? accountOrRole : accountOrRole?.role;
-  if (role === 'admin') return true;
-  if (role !== 'accounting') return false;
-  if (event.eventType && event.eventType !== 'assign') return false;
-  const targetRole =
-    event.assignScope === 'division'
-      ? event.assignedDivision || event.assignedRole
-      : event.assignedRole;
-  return targetRole === 'stock_accounting' || targetRole === 'gl';
+  return role === 'admin';
 }
 
 export function canUserViewCalendarEvent(
@@ -2170,21 +2162,12 @@ export function canUserViewCalendarEvent(
 ): boolean {
   if (typeof accountOrRole === 'string') {
     if (accountOrRole === 'admin') return true;
-    if (accountOrRole === 'accounting' && canAccountManageAssignEvent(accountOrRole, event)) {
-      return true;
-    }
     if (event.eventType === 'assign') {
       return event.assignScope === 'division' && event.assignedDivision === accountOrRole;
     }
     return event.visibleTo.includes(accountOrRole);
   }
   if (accountOrRole.role === 'admin') return true;
-  if (
-    accountOrRole.role === 'accounting' &&
-    canAccountManageAssignEvent(accountOrRole, event)
-  ) {
-    return true;
-  }
   if (event.eventType !== 'assign') return false;
   if (event.assignScope === 'division') {
     return Boolean(event.assignedDivision && event.assignedDivision === accountOrRole.role);
@@ -2977,59 +2960,42 @@ export function mergeAssignsIntoVisitMap(
   return nextVisit;
 }
 
-export function getPendingAssignNotifications(
+export type AssignNotificationCategory = 'new_assign' | 'isi_jam_pulang';
+
+export interface AssignNotificationItem {
+  key: string;
+  event: CalendarEvent;
+  occurrenceDate: string;
+  category: AssignNotificationCategory;
+  canDismiss: boolean;
+  /** For Admin view: PICs who still haven't submitted Jam Pulang */
+  pendingPics?: string[];
+  /** For Admin view: merged divisions if a multi-division assign is collapsed */
+  groupedDivisions?: OperationalRoleId[];
+}
+
+export function getPendingAssignNotificationItems(
   calendarEvents: CalendarEvent[],
   account: Pick<AccountProfile, 'role' | 'picName' | 'name' | 'email'> | null,
-  currentUid?: string
-): CalendarEvent[] {
-  if (!account) return [];
+  currentUid?: string,
+  todayOverride?: string
+): AssignNotificationItem[] {
+  if (!account || account.role === 'admin') return [];
   const myPicUpper = getAccountPicUpper(account);
   const myEmail = (account.email || '').trim().toLowerCase();
-  const todayWib = todayIso();
+  const todayWib = todayOverride || todayIso();
 
-  return calendarEvents
-    .filter((evt) => {
-      if (evt.eventType !== 'assign') return false;
-      if (evt.assignStatus === 'cancelled') return false;
-      const isRec = normalizeCalendarRecurrenceFreq(evt.repeatFreq) !== 'none';
-      if (!isRec && evt.assignStatus === 'completed') return false;
+  const items: AssignNotificationItem[] = [];
 
-      let targetOccDate = evt.date;
-      if (isRec) {
-        const occs = expandCalendarEventsForRange(
-          [evt],
-          evt.date,
-          shiftIsoDays(todayWib, 14)
-        );
-        const activeOcc = occs.find((o) => {
-          const eff = getEffectiveAssignResponse(evt, myPicUpper, o.occurrenceDate);
-          return eff.status === 'assigned';
-        });
-        if (!activeOcc) return false;
-        targetOccDate = activeOcc.occurrenceDate;
-      }
+  for (const evt of calendarEvents) {
+    if (evt.eventType !== 'assign') continue;
+    if (evt.assignStatus === 'cancelled') continue;
+    const isRec = normalizeCalendarRecurrenceFreq(evt.repeatFreq) !== 'none';
+    if (!isRec && evt.assignStatus === 'completed') continue;
 
-      const dismissedBy = evt.dismissedBy || [];
-      if (
-        currentUid &&
-        (dismissedBy.includes(`${currentUid}|${targetOccDate}`) ||
-          (!isRec && dismissedBy.includes(currentUid)))
-      ) {
-        return false;
-      }
-
-      if (evt.assignScope === 'division') {
-        if (account.role === 'admin') return false;
-        if (!evt.assignedDivision || evt.assignedDivision !== account.role) return false;
-        const eff = getEffectiveAssignResponse(evt, myPicUpper, targetOccDate);
-        if (eff.status === 'cancelled' || eff.status === 'completed') return false;
-        return true;
-      }
-
-      if (!isRec && evt.notificationDismissed) return false;
-      const eff = getEffectiveAssignResponse(evt, myPicUpper, targetOccDate);
-      if (eff.status === 'cancelled' || eff.status === 'completed') return false;
-
+    if (evt.assignScope === 'division') {
+      if (!evt.assignedDivision || evt.assignedDivision !== account.role) continue;
+    } else {
       const evtPicUpper = (
         evt.assignedPicUpper ||
         (evt.assignedPic || '').trim().toUpperCase()
@@ -3037,13 +3003,261 @@ export function getPendingAssignNotifications(
       const evtEmail = (evt.assignedEmail || '').trim().toLowerCase();
       const matchesPic = Boolean(myPicUpper && evtPicUpper && evtPicUpper === myPicUpper);
       const matchesEmail = Boolean(myEmail && evtEmail && evtEmail === myEmail);
-      return matchesPic || matchesEmail;
-    })
-    .sort((a, b) => {
-      const aTime = a.createdAtIso || `${a.date}T${a.startTime || '00:00'}:00.000Z`;
-      const bTime = b.createdAtIso || `${b.date}T${b.startTime || '00:00'}:00.000Z`;
-      return bTime.localeCompare(aTime) || b.id.localeCompare(a.id);
+      if (!matchesPic && !matchesEmail) continue;
+    }
+
+    const dismissedBy = evt.dismissedBy || [];
+
+    if (!isRec) {
+      const occDate = evt.date;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(occDate)) continue;
+      const eff = getEffectiveAssignResponse(evt, myPicUpper, occDate);
+      if (eff.status === 'cancelled' || eff.status === 'completed') continue;
+
+      const isOverdueReturnTime = occDate < todayWib;
+      if (isOverdueReturnTime) {
+        // Past assign date & still no return time: always show as locked "Isi Jam Pulang" warning
+        items.push({
+          key: `overdue_${evt.id}_${occDate}`,
+          event: evt,
+          occurrenceDate: occDate,
+          category: 'isi_jam_pulang',
+          canDismiss: false,
+        });
+      } else {
+        // Same day or future date: dismissible "Penugasan Baru" notice
+        const isDismissedByUid = Boolean(
+          currentUid &&
+            (dismissedBy.includes(currentUid) || dismissedBy.includes(`${currentUid}|${occDate}`))
+        );
+        if (evt.assignScope === 'division') {
+          if (isDismissedByUid) continue;
+        } else {
+          if (evt.notificationDismissed || isDismissedByUid) continue;
+        }
+        items.push({
+          key: `new_${evt.id}_${occDate}`,
+          event: evt,
+          occurrenceDate: occDate,
+          category: 'new_assign',
+          canDismiss: true,
+        });
+      }
+      continue;
+    }
+
+    // Recurring assign
+    const occs = expandCalendarEventsForRange([evt], evt.date, shiftIsoDays(todayWib, 14));
+    const overdueOccs = occs.filter((o) => {
+      if (o.occurrenceDate >= todayWib) return false;
+      const eff = getEffectiveAssignResponse(evt, myPicUpper, o.occurrenceDate);
+      return eff.status === 'assigned';
     });
+    for (const o of overdueOccs) {
+      items.push({
+        key: `overdue_${evt.id}_${o.occurrenceDate}`,
+        event: evt,
+        occurrenceDate: o.occurrenceDate,
+        category: 'isi_jam_pulang',
+        canDismiss: false,
+      });
+    }
+
+    const nextUpcomingOcc = occs.find((o) => {
+      if (o.occurrenceDate < todayWib) return false;
+      const eff = getEffectiveAssignResponse(evt, myPicUpper, o.occurrenceDate);
+      return eff.status === 'assigned';
+    });
+    if (nextUpcomingOcc) {
+      const occDate = nextUpcomingOcc.occurrenceDate;
+      const isDismissed = Boolean(
+        currentUid && dismissedBy.includes(`${currentUid}|${occDate}`)
+      );
+      if (!isDismissed) {
+        items.push({
+          key: `new_${evt.id}_${occDate}`,
+          event: evt,
+          occurrenceDate: occDate,
+          category: 'new_assign',
+          canDismiss: true,
+        });
+      }
+    }
+  }
+
+  return items.sort((a, b) => {
+    const rank = (cat: AssignNotificationCategory) => (cat === 'isi_jam_pulang' ? 0 : 1);
+    const catDiff = rank(a.category) - rank(b.category);
+    if (catDiff !== 0) return catDiff;
+    const aTime =
+      a.event.createdAtIso || `${a.occurrenceDate}T${a.event.startTime || '00:00'}:00.000Z`;
+    const bTime =
+      b.event.createdAtIso || `${b.occurrenceDate}T${b.event.startTime || '00:00'}:00.000Z`;
+    return (
+      bTime.localeCompare(aTime) ||
+      b.occurrenceDate.localeCompare(a.occurrenceDate) ||
+      b.event.id.localeCompare(a.event.id)
+    );
+  });
+}
+
+export function getAdminOverdueReturnTimeNotifications(
+  calendarEvents: CalendarEvent[],
+  roleConfigs: Record<OperationalRoleId, RoleConfig>,
+  managedAccounts: AccountProfile[],
+  todayOverride?: string
+): AssignNotificationItem[] {
+  const todayWib = todayOverride || todayIso();
+  const yesterdayWib = shiftIsoDays(todayWib, -1);
+  const allRoles: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+
+  const picsByRole: Record<OperationalRoleId, AssignablePicOption[]> = {
+    stock_accounting: resolveAllAssignablePics(roleConfigs, managedAccounts, ['stock_accounting']),
+    gl: resolveAllAssignablePics(roleConfigs, managedAccounts, ['gl']),
+    accounting: resolveAllAssignablePics(roleConfigs, managedAccounts, ['accounting']),
+  };
+
+  type AdminDivBucket = {
+    occurrenceDate: string;
+    events: CalendarEvent[];
+    divisions: Set<OperationalRoleId>;
+    pendingPics: Set<string>;
+  };
+
+  const singleItems: AssignNotificationItem[] = [];
+  const divBucketsBySig = new Map<string, AdminDivBucket[]>();
+  const orderedDivBuckets: AdminDivBucket[] = [];
+
+  for (const evt of calendarEvents) {
+    if (evt.eventType !== 'assign') continue;
+    if (evt.assignStatus === 'cancelled') continue;
+    const isRec = normalizeCalendarRecurrenceFreq(evt.repeatFreq) !== 'none';
+    if (!isRec && evt.assignStatus === 'completed') continue;
+
+    const pastDates: string[] = [];
+    if (!isRec) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(evt.date) && evt.date < todayWib) {
+        pastDates.push(evt.date);
+      }
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(evt.date) && evt.date <= yesterdayWib) {
+      const occs = expandCalendarEventsForRange([evt], evt.date, yesterdayWib);
+      for (const o of occs) {
+        if (o.occurrenceDate < todayWib) {
+          pastDates.push(o.occurrenceDate);
+        }
+      }
+    }
+
+    for (const occDate of pastDates) {
+      if (evt.assignScope === 'division') {
+        const divRole = (evt.assignedDivision || evt.assignedRole) as
+          | OperationalRoleId
+          | undefined;
+        if (!divRole || !allRoles.includes(divRole)) continue;
+        const divPics = picsByRole[divRole] || [];
+        let pendingForDiv: string[] = [];
+        if (divPics.length > 0) {
+          pendingForDiv = divPics
+            .filter((p) => getEffectiveAssignResponse(evt, p.picUpper, occDate).status === 'assigned')
+            .map((p) => p.pic);
+          if (pendingForDiv.length === 0) continue;
+        } else {
+          const eff = getEffectiveAssignResponse(evt, undefined, occDate);
+          if (eff.status !== 'assigned') continue;
+        }
+
+        const sig = [
+          occDate,
+          (evt.startTime || '').trim(),
+          (evt.title || '').trim().toUpperCase(),
+          (evt.assignedOutlet || '').trim().toUpperCase(),
+          (evt.notes || '').trim().toUpperCase(),
+          evt.repeatFreq || 'none',
+          String(evt.repeatInterval || 1),
+          evt.repeatUntil || '',
+          (evt.repeatWeekdays || []).join(','),
+        ].join('|');
+
+        const sigBuckets = divBucketsBySig.get(sig) || [];
+        let targetBucket = sigBuckets.find((b) => !b.divisions.has(divRole));
+        if (!targetBucket) {
+          targetBucket = {
+            occurrenceDate: occDate,
+            events: [],
+            divisions: new Set<OperationalRoleId>(),
+            pendingPics: new Set<string>(),
+          };
+          sigBuckets.push(targetBucket);
+          divBucketsBySig.set(sig, sigBuckets);
+          orderedDivBuckets.push(targetBucket);
+        }
+        targetBucket.events.push(evt);
+        targetBucket.divisions.add(divRole);
+        for (const p of pendingForDiv) {
+          targetBucket.pendingPics.add(p);
+        }
+      } else {
+        const picUpper = (
+          evt.assignedPicUpper ||
+          (evt.assignedPic || '').trim().toUpperCase()
+        ).trim();
+        const eff = getEffectiveAssignResponse(evt, picUpper || undefined, occDate);
+        if (eff.status !== 'assigned') continue;
+        const displayPic = (evt.assignedPic || picUpper || 'PIC').trim();
+        singleItems.push({
+          key: `admin_overdue_${evt.id}_${occDate}`,
+          event: evt,
+          occurrenceDate: occDate,
+          category: 'isi_jam_pulang',
+          canDismiss: false,
+          pendingPics: [displayPic],
+        });
+      }
+    }
+  }
+
+  const groupedDivItems: AssignNotificationItem[] = orderedDivBuckets.map((bucket) => {
+    const sortedEvents = [...bucket.events].sort((a, b) => {
+      const aRole = (a.assignedDivision || a.assignedRole || 'stock_accounting') as OperationalRoleId;
+      const bRole = (b.assignedDivision || b.assignedRole || 'stock_accounting') as OperationalRoleId;
+      return allRoles.indexOf(aRole) - allRoles.indexOf(bRole);
+    });
+    const groupedDivisions = allRoles.filter((r) => bucket.divisions.has(r));
+    const primary = sortedEvents[0];
+    const pendingPics = Array.from(bucket.pendingPics).sort((a, b) => a.localeCompare(b));
+    return {
+      key: `admin_overdue_div_${sortedEvents.map((e) => e.id).sort().join('_')}_${bucket.occurrenceDate}`,
+      event: primary,
+      occurrenceDate: bucket.occurrenceDate,
+      category: 'isi_jam_pulang',
+      canDismiss: false,
+      pendingPics,
+      ...(groupedDivisions.length > 0 ? { groupedDivisions } : {}),
+    };
+  });
+
+  return [...singleItems, ...groupedDivItems].sort((a, b) => {
+    return (
+      b.occurrenceDate.localeCompare(a.occurrenceDate) ||
+      (b.event.startTime || '').localeCompare(a.event.startTime || '') ||
+      a.event.title.localeCompare(b.event.title) ||
+      a.key.localeCompare(b.key)
+    );
+  });
+}
+
+export function getPendingAssignNotifications(
+  calendarEvents: CalendarEvent[],
+  account: Pick<AccountProfile, 'role' | 'picName' | 'name' | 'email'> | null,
+  currentUid?: string,
+  todayOverride?: string
+): CalendarEvent[] {
+  return getPendingAssignNotificationItems(
+    calendarEvents,
+    account,
+    currentUid,
+    todayOverride
+  ).map((item) => item.event);
 }
 
 export interface ExpandedPersonalReminderOccurrence {

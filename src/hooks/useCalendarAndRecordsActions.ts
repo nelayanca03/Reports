@@ -90,7 +90,7 @@ export function useCalendarAndRecordsActions({
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
       }
       if (!canAccountManageCalendarAssigns(currentAccount)) {
-        throw new Error('Hanya Admin atau Accounting yang dapat membuat assign pada kalender.');
+        throw new Error('Hanya Admin yang dapat membuat assign pada kalender.');
       }
       const cleanTitle = input.title.trim().toUpperCase().slice(0, 120);
       if (!cleanTitle) {
@@ -116,9 +116,7 @@ export function useCalendarAndRecordsActions({
 
       const allowedRoles = getAssignableRolesForAccount(currentAccount);
       if (!allowedRoles.includes(assignedRole)) {
-        throw new Error(
-          'Akun Accounting hanya dapat mengatur assign untuk divisi Stock Accounting atau GL.'
-        );
+        throw new Error('Hanya Admin yang dapat mengatur assign PIC / Divisi pada kalender.');
       }
 
       const cleanPic =
@@ -235,13 +233,11 @@ export function useCalendarAndRecordsActions({
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
       }
       if (!canAccountManageCalendarAssigns(currentAccount)) {
-        throw new Error('Hanya Admin atau Accounting yang dapat mengubah assign kalender.');
+        throw new Error('Hanya Admin yang dapat mengubah assign kalender.');
       }
       const existingEvt = calendarEvents.find((e) => e.id === eventId);
       if (existingEvt && !canAccountManageAssignEvent(currentAccount, existingEvt)) {
-        throw new Error(
-          'Akun Accounting hanya dapat mengubah assign untuk divisi Stock Accounting atau GL.'
-        );
+        throw new Error('Hanya Admin yang dapat mengubah assign kalender.');
       }
       const cleanTitle = input.title.trim().toUpperCase().slice(0, 120);
       if (!cleanTitle) {
@@ -267,9 +263,7 @@ export function useCalendarAndRecordsActions({
 
       const allowedRoles = getAssignableRolesForAccount(currentAccount);
       if (!allowedRoles.includes(assignedRole)) {
-        throw new Error(
-          'Akun Accounting hanya dapat mengatur assign untuk divisi Stock Accounting atau GL.'
-        );
+        throw new Error('Hanya Admin yang dapat mengatur assign PIC / Divisi pada kalender.');
       }
 
       const cleanPic =
@@ -374,13 +368,11 @@ export function useCalendarAndRecordsActions({
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
       }
       if (!canAccountManageCalendarAssigns(currentAccount)) {
-        throw new Error('Hanya Admin atau Accounting yang dapat menghapus assign kalender.');
+        throw new Error('Hanya Admin yang dapat menghapus assign kalender.');
       }
       const existingEvt = calendarEvents.find((e) => e.id === eventId);
       if (existingEvt && !canAccountManageAssignEvent(currentAccount, existingEvt)) {
-        throw new Error(
-          'Akun Accounting hanya dapat menghapus assign untuk divisi Stock Accounting atau GL.'
-        );
+        throw new Error('Hanya Admin yang dapat menghapus assign kalender.');
       }
       const evtPath = `calendarEvents/${eventId}`;
       try {
@@ -400,14 +392,12 @@ export function useCalendarAndRecordsActions({
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
       }
       if (!canAccountManageCalendarAssigns(currentAccount)) {
-        throw new Error('Hanya Admin atau Accounting yang dapat mengunggah data assign.');
+        throw new Error('Hanya Admin yang dapat mengunggah data assign.');
       }
       if (!rows.length) return 0;
       const allowedRoles = getAssignableRolesForAccount(currentAccount);
       if (rows.some((r) => !allowedRoles.includes(r.assignedRole))) {
-        throw new Error(
-          'Akun Accounting hanya dapat mengunggah assign untuk divisi Stock Accounting atau GL.'
-        );
+        throw new Error('Hanya Admin yang dapat mengunggah data assign.');
       }
 
       const createdByName =
@@ -661,7 +651,7 @@ export function useCalendarAndRecordsActions({
   );
 
   const dismissAssignNotification = useCallback(
-    async (eventId: string) => {
+    async (eventId: string, occurrenceDate?: string) => {
       const uid = auth.currentUser?.uid;
       if (!uid || !currentAccount) {
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
@@ -671,20 +661,34 @@ export function useCalendarAndRecordsActions({
       const evt = calendarEvents.find((e) => e.id === cleanId);
       const isDivisionAssign = evt?.assignScope === 'division';
       const isRecurring = evt ? normalizeCalendarRecurrenceFreq(evt.repeatFreq) !== 'none' : false;
+      const today = todayIso();
+      const targetOccDate =
+        occurrenceDate && /^\d{4}-\d{2}-\d{2}$/.test(occurrenceDate.trim())
+          ? occurrenceDate.trim()
+          : evt?.date || '';
+      if (targetOccDate && targetOccDate < today) {
+        // Past-due assign requires "Isi Jam Pulang" and cannot be dismissed
+        return;
+      }
       const evtPath = `calendarEvents/${cleanId}`;
       try {
         if (isRecurring && evt) {
-          const myPicUpper = getAccountPicUpper(currentAccount);
-          const occs = expandCalendarEventsForRange(
-            [evt],
-            evt.date,
-            shiftIsoDays(todayIso(), 14)
-          );
-          const activeOcc = occs.find((o) => {
-            const eff = getEffectiveAssignResponse(evt, myPicUpper, o.occurrenceDate);
-            return eff.status === 'assigned';
-          });
-          const occToken = activeOcc ? `${uid}|${activeOcc.occurrenceDate}` : uid;
+          let resolvedOccDate = targetOccDate;
+          if (!resolvedOccDate || resolvedOccDate < today) {
+            const myPicUpper = getAccountPicUpper(currentAccount);
+            const occs = expandCalendarEventsForRange(
+              [evt],
+              today,
+              shiftIsoDays(today, 30)
+            );
+            const activeOcc = occs.find((o) => {
+              const eff = getEffectiveAssignResponse(evt, myPicUpper, o.occurrenceDate);
+              return eff.status === 'assigned';
+            });
+            if (!activeOcc) return;
+            resolvedOccDate = activeOcc.occurrenceDate;
+          }
+          const occToken = `${uid}|${resolvedOccDate}`;
           await updateDoc(doc(db, 'calendarEvents', cleanId), {
             dismissedBy: arrayUnion(occToken),
             updatedAt: serverTimestamp(),

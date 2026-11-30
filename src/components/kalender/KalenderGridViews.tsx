@@ -257,6 +257,7 @@ export function KalenderGridViews({
                       <button
                         key={item.key}
                         type="button"
+                        title={formatGridItemTitle(item)}
                         onClick={(e) => {
                           e.stopPropagation();
                           onSelectItem(item);
@@ -407,6 +408,7 @@ export function KalenderGridViews({
                                 <button
                                   key={item.key}
                                   type="button"
+                                  title={formatGridItemTitle(item)}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     onSelectItem(item);

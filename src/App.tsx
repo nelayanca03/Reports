@@ -38,7 +38,8 @@ import {
   buildRecapTable,
   buildVisitTable,
   currentMonthKey,
-  getPendingAssignNotifications,
+  getAdminOverdueReturnTimeNotifications,
+  getPendingAssignNotificationItems,
   getPeopleMap,
   getPersonList,
   mergeWorkspaceStates,
@@ -283,11 +284,9 @@ export default function App() {
   const pendingLeaveApprovalCount = isLeaveApprover
     ? leaveRequests.filter((r) => r.status === 'pending').length
     : 0;
-  const pendingAssignNotifications = getPendingAssignNotifications(
-    calendarEvents,
-    currentAccount,
-    firebaseUser?.uid
-  );
+  const pendingAssignNotifications = isAdmin
+    ? getAdminOverdueReturnTimeNotifications(calendarEvents, roleConfigs, managedAccounts)
+    : getPendingAssignNotificationItems(calendarEvents, currentAccount, firebaseUser?.uid);
 
   const handleChangePerson = (person: string) => {
     setSelectedPerson(person);
@@ -412,11 +411,12 @@ export default function App() {
     <div className="flex min-h-screen bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-100">
       <AssignNotificationBanner
         notifications={pendingAssignNotifications}
+        isAdmin={isAdmin}
         onDismiss={dismissAssignNotification}
-        onOpenEvent={(evt) => {
+        onOpenEvent={(evt, occurrenceDate) => {
           setCalendarFocusAssign((prev) => ({
             eventId: evt.id,
-            date: evt.date,
+            date: occurrenceDate || evt.date,
             seq: (prev?.seq || 0) + 1,
           }));
           setActiveView('calendar');

@@ -83,6 +83,28 @@ export function formatTimeAmPm(timeHm: string): string {
   return minutes === '00' ? `${hour12} ${period}` : `${hour12}:${minutes} ${period}`;
 }
 
+export function isAllDivisions(divisions: OperationalRoleId[]): boolean {
+  return ALL_DEPARTMENTS.every((d) => divisions.includes(d));
+}
+
+export function formatAssignDivisionTargetShort(divisions: OperationalRoleId[]): string {
+  if (divisions.length === 0) return '';
+  if (isAllDivisions(divisions)) return 'SEMUA DIVISI';
+  return ALL_DEPARTMENTS.filter((d) => divisions.includes(d))
+    .map((d) => (ROLE_LABELS[d] || d).toUpperCase())
+    .join(', ');
+}
+
+export function formatAssignDivisionTargetDetail(divisions: OperationalRoleId[]): string {
+  if (divisions.length === 0) return '—';
+  if (isAllDivisions(divisions)) {
+    return `Semua Divisi (${ALL_DEPARTMENTS.map((d) => ROLE_LABELS[d] || d).join(', ')})`;
+  }
+  return ALL_DEPARTMENTS.filter((d) => divisions.includes(d))
+    .map((d) => ROLE_LABELS[d] || d)
+    .join(', ');
+}
+
 export function formatGridItemTitle(item: CalendarGridItem): string {
   if (item.kind === 'leave') {
     const tag = LEAVE_SHORT_LABELS[item.leave.leaveType] || 'CUTI';
@@ -96,7 +118,14 @@ export function formatGridItemTitle(item: CalendarGridItem): string {
   }
   if (item.kind === 'personal') return item.title;
   const outlet = (item.event.assignedOutlet || '').trim();
-  return outlet ? `${outlet}-${item.title}` : item.title;
+  const baseTitle = outlet ? `${outlet}-${item.title}` : item.title;
+  if (item.groupedDivisions && item.groupedDivisions.length > 1) {
+    const targetShort = formatAssignDivisionTargetShort(item.groupedDivisions);
+    if (targetShort) {
+      return `${baseTitle} (${targetShort})`;
+    }
+  }
+  return baseTitle;
 }
 
 export function formatGridItemChipLabel(item: CalendarGridItem): string {
@@ -125,6 +154,8 @@ export type CalendarGridItem =
       title: string;
       isRecurring: boolean;
       event: CalendarEvent;
+      groupedEvents?: CalendarEvent[];
+      groupedDivisions?: OperationalRoleId[];
     }
   | {
       kind: 'personal';
@@ -170,6 +201,118 @@ export const WEEKDAY_DOW_MAP: Array<{ label: string; dow: number }> = [
 export const WEEKDAY_UPPER = ['MIN', 'SEN', 'SEL', 'RAB', 'KAM', 'JUM', 'SAB'];
 
 export const ALL_DEPARTMENTS: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+
+function getDivisionAssignGroupSignature(event: CalendarEvent, occurrenceDate: string): string {
+  return [
+    occurrenceDate,
+    (event.startTime || '').trim(),
+    (event.title || '').trim().toUpperCase(),
+    (event.assignedOutlet || '').trim().toUpperCase(),
+    (event.notes || '').trim().toUpperCase(),
+    event.assignStatus || 'assigned',
+    event.repeatFreq || 'none',
+    String(event.repeatInterval || 1),
+    event.repeatUntil || '',
+    (event.repeatWeekdays || []).join(','),
+  ].join('|');
+}
+
+export function groupCalendarAssignOccurrences(
+  occurrences: Array<{
+    event: CalendarEvent;
+    occurrenceDate: string;
+    isRecurring: boolean;
+  }>
+): Array<Extract<CalendarGridItem, { kind: 'assign' }>> {
+  type DivisionBucket = {
+    occurrenceDate: string;
+    isRecurring: boolean;
+    events: CalendarEvent[];
+    divisions: Set<OperationalRoleId>;
+  };
+
+  const orderedEntries: Array<
+    | { kind: 'single'; item: Extract<CalendarGridItem, { kind: 'assign' }> }
+    | { kind: 'bucket'; bucket: DivisionBucket }
+  > = [];
+  const bucketsBySig = new Map<string, DivisionBucket[]>();
+
+  for (const occ of occurrences) {
+    const isDivAssign =
+      occ.event.eventType === 'assign' && occ.event.assignScope === 'division';
+    const divRole = (occ.event.assignedDivision || occ.event.assignedRole) as
+      | OperationalRoleId
+      | undefined;
+
+    if (!isDivAssign || !divRole || !ALL_DEPARTMENTS.includes(divRole)) {
+      orderedEntries.push({
+        kind: 'single',
+        item: {
+          kind: 'assign',
+          key: `assign_${occ.event.id}_${occ.occurrenceDate}`,
+          occurrenceDate: occ.occurrenceDate,
+          startTime: occ.event.startTime,
+          title: occ.event.title,
+          isRecurring: occ.isRecurring,
+          event: occ.event,
+        },
+      });
+      continue;
+    }
+
+    const sig = getDivisionAssignGroupSignature(occ.event, occ.occurrenceDate);
+    const sigBuckets = bucketsBySig.get(sig) || [];
+    let targetBucket = sigBuckets.find((b) => !b.divisions.has(divRole));
+    if (!targetBucket) {
+      targetBucket = {
+        occurrenceDate: occ.occurrenceDate,
+        isRecurring: occ.isRecurring,
+        events: [],
+        divisions: new Set<OperationalRoleId>(),
+      };
+      sigBuckets.push(targetBucket);
+      bucketsBySig.set(sig, sigBuckets);
+      orderedEntries.push({ kind: 'bucket', bucket: targetBucket });
+    }
+    targetBucket.events.push(occ.event);
+    targetBucket.divisions.add(divRole);
+  }
+
+  return orderedEntries.map((entry) => {
+    if (entry.kind === 'single') return entry.item;
+    const { bucket } = entry;
+    const sortedEvents = [...bucket.events].sort((a, b) => {
+      const aRole = (a.assignedDivision || a.assignedRole || 'stock_accounting') as OperationalRoleId;
+      const bRole = (b.assignedDivision || b.assignedRole || 'stock_accounting') as OperationalRoleId;
+      return ALL_DEPARTMENTS.indexOf(aRole) - ALL_DEPARTMENTS.indexOf(bRole);
+    });
+    const groupedDivisions = ALL_DEPARTMENTS.filter((d) => bucket.divisions.has(d));
+    const primary = sortedEvents[0];
+    const isGrouped = sortedEvents.length > 1;
+    return {
+      kind: 'assign',
+      key: isGrouped
+        ? `assign_group_${sortedEvents.map((e) => e.id).sort().join('_')}_${bucket.occurrenceDate}`
+        : `assign_${primary.id}_${bucket.occurrenceDate}`,
+      occurrenceDate: bucket.occurrenceDate,
+      startTime: primary.startTime,
+      title: primary.title,
+      isRecurring: bucket.isRecurring,
+      event: primary,
+      ...(isGrouped ? { groupedEvents: sortedEvents, groupedDivisions } : {}),
+    };
+  });
+}
+
+export function countGroupedAssignEvents(events: CalendarEvent[]): number {
+  return groupCalendarAssignOccurrences(
+    events.map((event) => ({
+      event,
+      occurrenceDate: event.date,
+      isRecurring: false,
+    }))
+  ).length;
+}
 
 export function getMondayOfWeek(isoDate: string): string {
   const d = parseUtcDate(isoDate);

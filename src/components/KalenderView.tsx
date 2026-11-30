@@ -1,4 +1,5 @@
 import {
+  Bell,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -56,6 +57,7 @@ import { KalenderDetailModal } from './kalender/KalenderDetailModal';
 import { KalenderFormModal } from './kalender/KalenderFormModal';
 import { KalenderGridViews } from './kalender/KalenderGridViews';
 import {
+  ALL_DEPARTMENTS,
   ASSIGN_TITLE_PRESETS,
   AssignTitleDropdownValue,
   AssignTitlePreset,
@@ -65,10 +67,13 @@ import {
   CalendarViewMode,
   PersonalReminderFormPayload,
   buildMonthGridDays,
+  countGroupedAssignEvents,
   formatAdjustmentTargetShort,
+  formatAssignDivisionTargetDetail,
   formatMonthTitle,
   formatWeekTitle,
   getMondayOfWeek,
+  groupCalendarAssignOccurrences,
 } from './kalender/calendarUtils';
 
 export type { CalendarEventFormPayload, PersonalReminderFormPayload };
@@ -202,6 +207,7 @@ export function KalenderView({
     canManageAssigns ? 'assign' : 'personal'
   );
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingGroupEvents, setEditingGroupEvents] = useState<CalendarEvent[]>([]);
   const [formTitle, setFormTitle] = useState('STOCK OPNAME');
   const [formTitlePreset, setFormTitlePreset] = useState<AssignTitleDropdownValue>('STOCK OPNAME');
   const [formDate, setFormDate] = useState(today);
@@ -227,20 +233,51 @@ export function KalenderView({
   // Jump to focused assign when opened from top notification banner
   if (focusAssign && focusAssign.seq !== prevFocusSeq) {
     setPrevFocusSeq(focusAssign.seq);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(focusAssign.date)) {
-      setCursorDate(focusAssign.date);
-    }
     const target = events.find((e) => e.id === focusAssign.eventId);
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(focusAssign.date)
+      ? focusAssign.date
+      : target?.date || '';
+    if (targetDate) {
+      setCursorDate(targetDate);
+    }
     if (target) {
-      setSelectedItem({
-        kind: 'assign',
-        key: `assign_${target.id}_${target.date}`,
-        occurrenceDate: target.date,
-        startTime: target.startTime,
-        title: target.title,
-        isRecurring: normalizeCalendarRecurrenceFreq(target.repeatFreq) !== 'none',
-        event: target,
-      });
+      const effectiveDate = targetDate || target.date;
+      if (canManageAssigns) {
+        const dayAssignOccs = expandCalendarEventsForRange(
+          events.filter((e) => e.eventType === 'assign'),
+          effectiveDate,
+          effectiveDate
+        );
+        const groupedForDay = groupCalendarAssignOccurrences(dayAssignOccs);
+        const matchedGroup = groupedForDay.find(
+          (item) =>
+            item.event.id === target.id ||
+            Boolean(item.groupedEvents?.some((ev) => ev.id === target.id))
+        );
+        if (matchedGroup) {
+          setSelectedItem(matchedGroup);
+        } else {
+          setSelectedItem({
+            kind: 'assign',
+            key: `assign_${target.id}_${effectiveDate}`,
+            occurrenceDate: effectiveDate,
+            startTime: target.startTime,
+            title: target.title,
+            isRecurring: normalizeCalendarRecurrenceFreq(target.repeatFreq) !== 'none',
+            event: target,
+          });
+        }
+      } else {
+        setSelectedItem({
+          kind: 'assign',
+          key: `assign_${target.id}_${effectiveDate}`,
+          occurrenceDate: effectiveDate,
+          startTime: target.startTime,
+          title: target.title,
+          isRecurring: normalizeCalendarRecurrenceFreq(target.repeatFreq) !== 'none',
+          event: target,
+        });
+      }
     }
   }
 
@@ -375,16 +412,23 @@ export function KalenderView({
         visibleRange.start,
         visibleRange.end
       );
-      for (const occ of expandedAssigns) {
-        pushItem({
-          kind: 'assign',
-          key: `assign_${occ.event.id}_${occ.occurrenceDate}`,
-          occurrenceDate: occ.occurrenceDate,
-          startTime: occ.event.startTime,
-          title: occ.event.title,
-          isRecurring: occ.isRecurring,
-          event: occ.event,
-        });
+      if (canManageAssigns) {
+        const groupedItems = groupCalendarAssignOccurrences(expandedAssigns);
+        for (const item of groupedItems) {
+          pushItem(item);
+        }
+      } else {
+        for (const occ of expandedAssigns) {
+          pushItem({
+            kind: 'assign',
+            key: `assign_${occ.event.id}_${occ.occurrenceDate}`,
+            occurrenceDate: occ.occurrenceDate,
+            startTime: occ.event.startTime,
+            title: occ.event.title,
+            isRecurring: occ.isRecurring,
+            event: occ.event,
+          });
+        }
       }
     }
 
@@ -482,6 +526,27 @@ export function KalenderView({
       };
     }
     if (selectedItem.kind === 'assign') {
+      if (selectedItem.groupedEvents && selectedItem.groupedEvents.length > 1) {
+        const latestGroup = selectedItem.groupedEvents
+          .map((ge) => events.find((e) => e.id === ge.id))
+          .filter((e): e is CalendarEvent => Boolean(e));
+        if (latestGroup.length === 0) return null;
+        const primary = latestGroup[0];
+        const isRec = normalizeCalendarRecurrenceFreq(primary.repeatFreq) !== 'none';
+        const latestDivisions = ALL_DEPARTMENTS.filter((d) =>
+          latestGroup.some((e) => (e.assignedDivision || e.assignedRole) === d)
+        );
+        return {
+          ...selectedItem,
+          occurrenceDate: isRec ? selectedItem.occurrenceDate : primary.date,
+          startTime: primary.startTime,
+          title: primary.title,
+          isRecurring: isRec,
+          event: primary,
+          groupedEvents: latestGroup.length > 1 ? latestGroup : undefined,
+          groupedDivisions: latestDivisions.length > 1 ? latestDivisions : undefined,
+        };
+      }
       const latest = events.find((e) => e.id === selectedItem.event.id);
       if (!latest) return null;
       const isRec = normalizeCalendarRecurrenceFreq(latest.repeatFreq) !== 'none';
@@ -541,6 +606,7 @@ export function KalenderView({
     setDayPopup(null);
     setFormMode(modeToOpen);
     setEditingId(null);
+    setEditingGroupEvents([]);
     setFormDate(targetDate);
     setFormStartTime(
       prefillTime && CALENDAR_TIME_SLOTS.includes(prefillTime) ? prefillTime : '09:00'
@@ -581,11 +647,14 @@ export function KalenderView({
     setFormOpen(true);
   };
 
-  const openEditAssignModal = (evt: CalendarEvent) => {
-    if (!canAccountManageAssignEvent(account, evt)) return;
+  const openEditAssignModal = (evt: CalendarEvent, groupedEvents?: CalendarEvent[]) => {
+    const sourceGroup =
+      groupedEvents && groupedEvents.length > 1 ? groupedEvents : [evt];
+    if (!sourceGroup.every((ev) => canAccountManageAssignEvent(account, ev))) return;
     setSelectedItem(null);
     setFormMode('assign');
     setEditingId(evt.id);
+    setEditingGroupEvents(sourceGroup);
     const preset = resolveTitlePreset(evt.title);
     setFormTitlePreset(preset);
     setFormTitle(evt.title);
@@ -596,7 +665,12 @@ export function KalenderView({
     const roleId: OperationalRoleId =
       evt.assignedDivision || evt.assignedRole || 'stock_accounting';
     setFormAssignScope(isDiv ? 'division' : 'pic');
-    setFormAssignedDivisions([roleId]);
+    const groupDivisions = isDiv
+      ? ALL_DEPARTMENTS.filter((d) =>
+          sourceGroup.some((ev) => (ev.assignedDivision || ev.assignedRole) === d)
+        )
+      : [roleId];
+    setFormAssignedDivisions(groupDivisions.length > 0 ? groupDivisions : [roleId]);
     const picUpper = (
       evt.assignedPicUpper ||
       (evt.assignedPic || '').trim().toUpperCase()
@@ -628,6 +702,7 @@ export function KalenderView({
     setSelectedItem(null);
     setFormMode('personal');
     setEditingId(rem.id);
+    setEditingGroupEvents([]);
     setFormTitlePreset('custom');
     setFormTitle(rem.title);
     setFormDate(rem.date);
@@ -789,6 +864,15 @@ export function KalenderView({
     try {
       if (formMode === 'assign') {
         const existingEvt = editingId ? events.find((ev) => ev.id === editingId) : undefined;
+        const sourceGroup: CalendarEvent[] = editingId
+          ? editingGroupEvents.length > 0
+            ? editingGroupEvents
+                .map((ge) => events.find((ev) => ev.id === ge.id) || ge)
+            : existingEvt
+              ? [existingEvt]
+              : []
+          : [];
+
         if (formAssignScope === 'division') {
           if (formAssignedDivisions.length === 0) {
             setFormError('Pilih minimal 1 divisi tujuan penugasan.');
@@ -798,13 +882,15 @@ export function KalenderView({
 
           const buildDivPayload = (
             divRole: OperationalRoleId,
-            forUpdate: boolean
+            forUpdate: boolean,
+            baseEvt?: CalendarEvent
           ): CalendarEventFormPayload => {
+            const refEvt = baseEvt || existingEvt;
             const targetChanged =
               forUpdate &&
-              existingEvt &&
-              (existingEvt.assignScope !== 'division' ||
-                existingEvt.assignedDivision !== divRole);
+              refEvt &&
+              (refEvt.assignScope !== 'division' ||
+                (refEvt.assignedDivision || refEvt.assignedRole) !== divRole);
             return {
               title: effectiveTitle,
               date: formDate,
@@ -817,30 +903,69 @@ export function KalenderView({
               assignedOutlet: formAssignedOutlet.trim(),
               notes: formNotes.trim(),
               ...recurrenceFields,
-              ...(forUpdate && existingEvt
+              ...(forUpdate && refEvt
                 ? {
-                    assignStatus: existingEvt.assignStatus,
-                    returnTime: existingEvt.returnTime,
-                    cancelReason: existingEvt.cancelReason,
+                    assignStatus: refEvt.assignStatus,
+                    returnTime: refEvt.returnTime,
+                    cancelReason: refEvt.cancelReason,
                     notificationDismissed: targetChanged
                       ? false
-                      : existingEvt.notificationDismissed,
+                      : refEvt.notificationDismissed,
                     resetDismissedBy: Boolean(targetChanged),
                   }
                 : {}),
             };
           };
 
-          const divLabels = formAssignedDivisions
-            .map((d) => ROLE_LABELS[d] || d)
-            .join(', ');
+          const divLabels = formatAssignDivisionTargetDetail(formAssignedDivisions);
 
           if (editingId) {
-            const [firstDiv, ...extraDivs] = formAssignedDivisions;
-            await onUpdateEvent(editingId, buildDivPayload(firstDiv, true));
-            for (const extraDiv of extraDivs) {
-              await onCreateEvent(buildDivPayload(extraDiv, false));
+            const consumedIds = new Set<string>();
+            const desiredDivSet = new Set<OperationalRoleId>(formAssignedDivisions);
+
+            // First pass: update existing docs that already match a selected division
+            const remainingDivs: OperationalRoleId[] = [];
+            for (const divRole of formAssignedDivisions) {
+              const exactMatch = sourceGroup.find(
+                (ev) =>
+                  !consumedIds.has(ev.id) &&
+                  ev.assignScope === 'division' &&
+                  (ev.assignedDivision || ev.assignedRole) === divRole
+              );
+              if (exactMatch) {
+                await onUpdateEvent(exactMatch.id, buildDivPayload(divRole, true, exactMatch));
+                consumedIds.add(exactMatch.id);
+              } else {
+                remainingDivs.push(divRole);
+              }
             }
+
+            // Second pass: reuse any leftover source docs (e.g., division switched or scope changed from PIC) or create new docs
+            const reusableDocs = sourceGroup.filter(
+              (ev) =>
+                !consumedIds.has(ev.id) &&
+                (ev.assignScope !== 'division' ||
+                  !desiredDivSet.has(
+                    (ev.assignedDivision || ev.assignedRole) as OperationalRoleId
+                  ))
+            );
+            for (const divRole of remainingDivs) {
+              const reusable = reusableDocs.shift();
+              if (reusable) {
+                await onUpdateEvent(reusable.id, buildDivPayload(divRole, true, reusable));
+                consumedIds.add(reusable.id);
+              } else {
+                await onCreateEvent(buildDivPayload(divRole, false));
+              }
+            }
+
+            // Third pass: delete any unchecked division docs from the original group
+            for (const leftover of sourceGroup) {
+              if (!consumedIds.has(leftover.id)) {
+                await onDeleteEvent(leftover.id);
+              }
+            }
+
             setFeedback({
               type: 'ok',
               message: `Assign Divisi "${effectiveTitle}" (${divLabels}) berhasil diperbarui.`,
@@ -910,6 +1035,11 @@ export function KalenderView({
             for (const extraPic of extraPics) {
               await onCreateEvent(buildPicPayload(extraPic, false));
             }
+            for (const extraOld of sourceGroup) {
+              if (extraOld.id !== editingId) {
+                await onDeleteEvent(extraOld.id);
+              }
+            }
             setFeedback({
               type: 'ok',
               message: `Assign "${effectiveTitle}" untuk ${picNamesLabel} berhasil diperbarui.`,
@@ -949,6 +1079,7 @@ export function KalenderView({
       }
 
       setCursorDate(formDate);
+      setEditingGroupEvents([]);
       setFormOpen(false);
     } catch (err) {
       setFormError(formatFriendlyFirestoreError(err, 'Gagal menyimpan jadwal.'));
@@ -988,32 +1119,36 @@ export function KalenderView({
           message: `Reminder "${reminder.title}" pada ${fmtDateSlash(occurrenceDate)} dihapus.`,
         });
       } else {
-        const { event, occurrenceDate } = liveSelectedItem;
-        const nextExcluded = Array.from(
-          new Set([...(event.excludedDates || []), occurrenceDate])
-        ).sort();
-        await onUpdateEvent(event.id, {
-          title: event.title,
-          date: event.date,
-          startTime: event.startTime,
-          assignScope: event.assignScope,
-          assignedDivision: event.assignedDivision,
-          assignedPic: event.assignedPic || '',
-          assignedRole: event.assignedRole || 'stock_accounting',
-          assignedEmail: event.assignedEmail,
-          assignedOutlet: event.assignedOutlet,
-          notes: event.notes,
-          assignStatus: event.assignStatus,
-          returnTime: event.returnTime,
-          cancelReason: event.cancelReason,
-          notificationDismissed: event.notificationDismissed,
-          visibleTo: event.visibleTo,
-          repeatFreq: event.repeatFreq,
-          repeatInterval: event.repeatInterval,
-          repeatUntil: event.repeatUntil,
-          repeatWeekdays: event.repeatWeekdays,
-          excludedDates: nextExcluded,
-        });
+        const { event, occurrenceDate, groupedEvents } = liveSelectedItem;
+        const targetEvents =
+          groupedEvents && groupedEvents.length > 0 ? groupedEvents : [event];
+        for (const ev of targetEvents) {
+          const nextExcluded = Array.from(
+            new Set([...(ev.excludedDates || []), occurrenceDate])
+          ).sort();
+          await onUpdateEvent(ev.id, {
+            title: ev.title,
+            date: ev.date,
+            startTime: ev.startTime,
+            assignScope: ev.assignScope,
+            assignedDivision: ev.assignedDivision,
+            assignedPic: ev.assignedPic || '',
+            assignedRole: ev.assignedRole || 'stock_accounting',
+            assignedEmail: ev.assignedEmail,
+            assignedOutlet: ev.assignedOutlet,
+            notes: ev.notes,
+            assignStatus: ev.assignStatus,
+            returnTime: ev.returnTime,
+            cancelReason: ev.cancelReason,
+            notificationDismissed: ev.notificationDismissed,
+            visibleTo: ev.visibleTo,
+            repeatFreq: ev.repeatFreq,
+            repeatInterval: ev.repeatInterval,
+            repeatUntil: ev.repeatUntil,
+            repeatWeekdays: ev.repeatWeekdays,
+            excludedDates: nextExcluded,
+          });
+        }
         setFeedback({
           type: 'ok',
           message: `Assign "${event.title}" pada ${fmtDateSlash(occurrenceDate)} dihapus.`,
@@ -1043,7 +1178,13 @@ export function KalenderView({
     setDeleteBusy(true);
     try {
       if (liveSelectedItem.kind === 'assign') {
-        await onDeleteEvent(liveSelectedItem.event.id);
+        const targetEvents =
+          liveSelectedItem.groupedEvents && liveSelectedItem.groupedEvents.length > 0
+            ? liveSelectedItem.groupedEvents
+            : [liveSelectedItem.event];
+        for (const ev of targetEvents) {
+          await onDeleteEvent(ev.id);
+        }
         setFeedback({
           type: 'ok',
           message: `Assign "${liveSelectedItem.title}" berhasil dihapus.`,
@@ -1128,13 +1269,26 @@ export function KalenderView({
 
   const canManageSelectedAssign =
     liveSelectedItem?.kind === 'assign'
-      ? canAccountManageAssignEvent(account, liveSelectedItem.event)
+      ? liveSelectedItem.groupedEvents && liveSelectedItem.groupedEvents.length > 1
+        ? liveSelectedItem.groupedEvents.every((ev) => canAccountManageAssignEvent(account, ev))
+        : canAccountManageAssignEvent(account, liveSelectedItem.event)
       : isAdmin;
 
   const canRespondToSelectedAssign =
     liveSelectedItem?.kind === 'assign'
-      ? canManageSelectedAssign || canUserViewCalendarEvent(liveSelectedItem.event, account)
+      ? canManageSelectedAssign ||
+        (liveSelectedItem.groupedEvents && liveSelectedItem.groupedEvents.length > 1
+          ? liveSelectedItem.groupedEvents.some((ev) => canUserViewCalendarEvent(ev, account))
+          : canUserViewCalendarEvent(liveSelectedItem.event, account))
       : false;
+
+  const displayedAssignCount = useMemo(
+    () =>
+      canManageAssigns
+        ? countGroupedAssignEvents(visibleAssignEvents)
+        : visibleAssignEvents.length,
+    [canManageAssigns, visibleAssignEvents]
+  );
 
   return (
     <div className="flex min-h-[calc(100vh-5.5rem)] flex-1 flex-col gap-3">
@@ -1280,6 +1434,15 @@ export function KalenderView({
               })}
             </div>
 
+            <button
+              type="button"
+              onClick={() => openCreateModal(cursorDate, undefined, 'personal')}
+              className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-semibold text-violet-800 transition-colors hover:bg-violet-100 dark:border-violet-800/80 dark:bg-violet-950/60 dark:text-violet-200 dark:hover:bg-violet-900/60"
+            >
+              <Bell className="h-3.5 w-3.5 shrink-0" />
+              <span>Reminder Personal</span>
+            </button>
+
             {canManageAssigns && (
               <>
                 <button
@@ -1335,7 +1498,7 @@ export function KalenderView({
             </span>
           </div>
           <span className="font-mono tabular-nums">
-            {visibleAssignEvents.length} assign · {personalReminders.length} reminder ·{' '}
+            {displayedAssignCount} assign · {personalReminders.length} reminder ·{' '}
             {approvedLeaves.length} cuti
           </span>
         </div>
@@ -1392,6 +1555,7 @@ export function KalenderView({
         selectedItem={liveSelectedItem}
         isAdmin={canManageSelectedAssign}
         viewerPicUpper={viewerPicUpper}
+        viewerRole={account.role !== 'admin' ? account.role : undefined}
         canRespondToAssign={canRespondToSelectedAssign}
         confirmDeleteOpen={confirmDeleteOpen}
         deleteBusy={deleteBusy}

@@ -109,6 +109,7 @@ export function KalenderDayPopup({
               <button
                 key={item.key}
                 type="button"
+                title={formatGridItemTitle(item)}
                 onClick={() => onSelectItem(item)}
                 className={`flex w-full items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-xs transition-colors ${
                   isHolidayAdjustment

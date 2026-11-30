@@ -12,14 +12,23 @@ import {
 } from '../src/utils/assignImportExport';
 import { buildXlsxWorkbook } from '../src/utils/exportXlsx';
 import {
+  countGroupedAssignEvents,
+  formatAssignDivisionTargetDetail,
+  formatGridItemChipLabel,
+  formatGridItemTitle,
+  groupCalendarAssignOccurrences,
+} from '../src/components/kalender/calendarUtils';
+import {
   CALENDAR_TIME_SLOTS,
   DEFAULT_ROLE_CONFIGS,
   calcVisitLeaderboard,
   canAccountManageAssignEvent,
   canAccountManageCalendarAssigns,
   canUserViewCalendarEvent,
+  getAdminOverdueReturnTimeNotifications,
   getAssignableRolesForAccount,
   getEffectiveAssignResponse,
+  getPendingAssignNotificationItems,
   getPendingAssignNotifications,
   mergeAssignsIntoVisitMap,
   resolveAllAssignablePics,
@@ -177,7 +186,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
       makeAssign({ id: 'other_pic', assignedPic: 'Habel', assignedPicUpper: 'HABEL', assignedEmail: 'habel@company.com' }),
     ];
 
-    const pending = getPendingAssignNotifications(events, peterAcc);
+    const pending = getPendingAssignNotifications(events, peterAcc, 'uid_peter', '2026-11-26');
     assert.deepEqual(
       pending.map((e) => e.id),
       ['newest', 'mid', 'old']
@@ -359,9 +368,18 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
       dismissedBy: ['uid_peter'],
       picResponses: {},
     });
-    assert.equal(getPendingAssignNotifications([activeDivAssign], peterAcc, 'uid_peter').length, 0);
-    assert.equal(getPendingAssignNotifications([activeDivAssign], habelAcc, 'uid_habel').length, 1);
-    assert.equal(getPendingAssignNotifications([activeDivAssign], glAcc, 'uid_gl').length, 0);
+    assert.equal(
+      getPendingAssignNotifications([activeDivAssign], peterAcc, 'uid_peter', '2026-11-26').length,
+      0
+    );
+    assert.equal(
+      getPendingAssignNotifications([activeDivAssign], habelAcc, 'uid_habel', '2026-11-26').length,
+      1
+    );
+    assert.equal(
+      getPendingAssignNotifications([activeDivAssign], glAcc, 'uid_gl', '2026-11-26').length,
+      0
+    );
 
     // Visit map expands division assign across all PICs in division respecting per-PIC responses
     const outlets = [
@@ -445,7 +463,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     );
   });
 
-  it('allows accounting users to view and manage calendar assigns for stock_accounting and gl like admin', () => {
+  it('restricts calendar assign management strictly to admin role while operational roles only view own assigns', () => {
     const accountingAcc: AccountProfile = {
       id: 'acc_user',
       email: 'accounting@company.com',
@@ -456,7 +474,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     };
 
     assert.equal(canAccountManageCalendarAssigns(adminAcc), true);
-    assert.equal(canAccountManageCalendarAssigns(accountingAcc), true);
+    assert.equal(canAccountManageCalendarAssigns(accountingAcc), false);
     assert.equal(canAccountManageCalendarAssigns(peterAcc), false);
 
     assert.deepEqual(getAssignableRolesForAccount(adminAcc), [
@@ -464,10 +482,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
       'gl',
       'accounting',
     ]);
-    assert.deepEqual(getAssignableRolesForAccount(accountingAcc), [
-      'stock_accounting',
-      'gl',
-    ]);
+    assert.deepEqual(getAssignableRolesForAccount(accountingAcc), []);
     assert.deepEqual(getAssignableRolesForAccount(peterAcc), []);
 
     const saPicAssign = makeAssign({
@@ -494,13 +509,17 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
       assignedPicUpper: '',
     });
 
-    assert.equal(canAccountManageAssignEvent(accountingAcc, saPicAssign), true);
-    assert.equal(canAccountManageAssignEvent(accountingAcc, glDivAssign), true);
+    assert.equal(canAccountManageAssignEvent(adminAcc, saPicAssign), true);
+    assert.equal(canAccountManageAssignEvent(adminAcc, glDivAssign), true);
+    assert.equal(canAccountManageAssignEvent(adminAcc, accDivAssign), true);
+    assert.equal(canAccountManageAssignEvent(accountingAcc, saPicAssign), false);
+    assert.equal(canAccountManageAssignEvent(accountingAcc, glDivAssign), false);
     assert.equal(canAccountManageAssignEvent(accountingAcc, accDivAssign), false);
 
-    assert.equal(canUserViewCalendarEvent(saPicAssign, accountingAcc), true);
-    assert.equal(canUserViewCalendarEvent(glDivAssign, accountingAcc), true);
+    assert.equal(canUserViewCalendarEvent(saPicAssign, accountingAcc), false);
+    assert.equal(canUserViewCalendarEvent(glDivAssign, accountingAcc), false);
     assert.equal(canUserViewCalendarEvent(accDivAssign, accountingAcc), true);
+    assert.equal(canUserViewCalendarEvent(saPicAssign, adminAcc), true);
 
     const roleConfigsWithAll = {
       ...DEFAULT_ROLE_CONFIGS,
@@ -513,14 +532,14 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
         outlets: [{ person: 'SARI', code: 'DLS' }],
       },
     };
-    const assignableForAccounting = resolveAllAssignablePics(
+    const assignableForAdmin = resolveAllAssignablePics(
       roleConfigsWithAll,
       [],
-      getAssignableRolesForAccount(accountingAcc)
+      getAssignableRolesForAccount(adminAcc)
     );
-    assert.ok(assignableForAccounting.some((p) => p.roleId === 'stock_accounting'));
-    assert.ok(assignableForAccounting.some((p) => p.roleId === 'gl'));
-    assert.ok(!assignableForAccounting.some((p) => p.roleId === 'accounting'));
+    assert.ok(assignableForAdmin.some((p) => p.roleId === 'stock_accounting'));
+    assert.ok(assignableForAdmin.some((p) => p.roleId === 'gl'));
+    assert.ok(assignableForAdmin.some((p) => p.roleId === 'accounting'));
   });
 
   it('tracks recurring assign status, returnTime, and visit map independently per occurrenceDate', () => {
@@ -569,5 +588,253 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.equal(visitMap['PETER|2026-11-13'], undefined);
     assert.equal(visitMap['PETER|2026-11-20']?.entries?.[0]?.t, '');
   });
+
+  it('collapses all-division assigns into 1 consolidated SEMUA DIVISI calendar item for Admin without merging PIC or same-division duplicates', () => {
+    const saMeeting = makeAssign({
+      id: 'div_sa',
+      title: 'MEETING',
+      date: '2026-11-30',
+      startTime: '09:00',
+      assignScope: 'division',
+      assignedDivision: 'stock_accounting',
+      assignedRole: 'stock_accounting',
+      assignedPic: '',
+      assignedPicUpper: '',
+      assignedEmail: '',
+      assignedOutlet: 'NCBC',
+      notes: 'EVALUASI BULANAN',
+    });
+    const glMeeting = makeAssign({
+      ...saMeeting,
+      id: 'div_gl',
+      assignedDivision: 'gl',
+      assignedRole: 'gl',
+    });
+    const accMeeting = makeAssign({
+      ...saMeeting,
+      id: 'div_acc',
+      assignedDivision: 'accounting',
+      assignedRole: 'accounting',
+    });
+    // Another separate meeting for stock_accounting at the same slot must not be dropped
+    const saSecondMeeting = makeAssign({
+      ...saMeeting,
+      id: 'div_sa_2',
+    });
+    // PIC assigns at the same slot must remain separate
+    const picA = makeAssign({
+      id: 'pic_a',
+      title: 'CEK ASSET',
+      date: '2026-11-30',
+      startTime: '09:00',
+      assignScope: 'pic',
+      assignedRole: 'stock_accounting',
+      assignedPic: 'PETER',
+      assignedPicUpper: 'PETER',
+      assignedOutlet: 'NCBC',
+    });
+    const picB = makeAssign({
+      ...picA,
+      id: 'pic_b',
+      assignedPic: 'HABEL',
+      assignedPicUpper: 'HABEL',
+    });
+
+    const groupedAll = groupCalendarAssignOccurrences([
+      { event: glMeeting, occurrenceDate: '2026-11-30', isRecurring: false },
+      { event: accMeeting, occurrenceDate: '2026-11-30', isRecurring: false },
+      { event: saMeeting, occurrenceDate: '2026-11-30', isRecurring: false },
+    ]);
+    assert.equal(groupedAll.length, 1);
+    assert.deepEqual(groupedAll[0].groupedDivisions, ['stock_accounting', 'gl', 'accounting']);
+    assert.equal(groupedAll[0].groupedEvents?.length, 3);
+    assert.equal(formatGridItemTitle(groupedAll[0]), 'NCBC-MEETING (SEMUA DIVISI)');
+    assert.equal(formatGridItemChipLabel(groupedAll[0]), '9 am NCBC-MEETING (SEMUA DIVISI)');
+    assert.equal(
+      formatAssignDivisionTargetDetail(groupedAll[0].groupedDivisions || []),
+      'Semua Divisi (Stock Accounting, GL, Accounting)'
+    );
+    assert.equal(countGroupedAssignEvents([saMeeting, glMeeting, accMeeting]), 1);
+
+    // 2 divisions (Stock Accounting + GL) collapse into 1 item with explicit division names
+    const groupedTwo = groupCalendarAssignOccurrences([
+      { event: saMeeting, occurrenceDate: '2026-11-30', isRecurring: false },
+      { event: glMeeting, occurrenceDate: '2026-11-30', isRecurring: false },
+    ]);
+    assert.equal(groupedTwo.length, 1);
+    assert.equal(formatGridItemTitle(groupedTwo[0]), 'NCBC-MEETING (STOCK ACCOUNTING, GL)');
+
+    // Same-division duplicate stays in a separate bucket, and PIC assigns stay ungrouped
+    const mixed = groupCalendarAssignOccurrences([
+      { event: saMeeting, occurrenceDate: '2026-11-30', isRecurring: false },
+      { event: glMeeting, occurrenceDate: '2026-11-30', isRecurring: false },
+      { event: accMeeting, occurrenceDate: '2026-11-30', isRecurring: false },
+      { event: saSecondMeeting, occurrenceDate: '2026-11-30', isRecurring: false },
+      { event: picA, occurrenceDate: '2026-11-30', isRecurring: false },
+      { event: picB, occurrenceDate: '2026-11-30', isRecurring: false },
+    ]);
+    assert.equal(mixed.length, 4);
+    assert.equal(mixed[0].groupedEvents?.length, 3);
+    assert.equal(mixed[1].groupedEvents, undefined);
+    assert.equal(mixed[1].event.id, 'div_sa_2');
+    assert.equal(formatGridItemTitle(mixed[2]), 'NCBC-CEK ASSET');
+    assert.equal(formatGridItemTitle(mixed[3]), 'NCBC-CEK ASSET');
+  });
+
+  it('allows Tutup while assign date >= today and locks with Isi Jam Pulang warning once date has passed even if dismissed earlier', () => {
+    const nov30Assign = makeAssign({
+      id: 'asg_nov30',
+      title: 'STOCK OPNAME',
+      date: '2026-11-30',
+      startTime: '09:00',
+      assignedPic: 'Peter',
+      assignedPicUpper: 'PETER',
+      assignedOutlet: 'NCBC',
+      assignStatus: 'assigned',
+      notificationDismissed: false,
+    });
+
+    // Day 25 (future assign): canDismiss = true, category = new_assign
+    const day25 = getPendingAssignNotificationItems([nov30Assign], peterAcc, 'uid_peter', '2026-11-25');
+    assert.equal(day25.length, 1);
+    assert.equal(day25[0].category, 'new_assign');
+    assert.equal(day25[0].canDismiss, true);
+
+    // Same day (Nov 30): still dismissible
+    const day30 = getPendingAssignNotificationItems([nov30Assign], peterAcc, 'uid_peter', '2026-11-30');
+    assert.equal(day30.length, 1);
+    assert.equal(day30[0].category, 'new_assign');
+    assert.equal(day30[0].canDismiss, true);
+
+    // Dismissed while still future/same day -> stays hidden on Nov 25 and Nov 30
+    const dismissedAssign = { ...nov30Assign, notificationDismissed: true };
+    assert.equal(
+      getPendingAssignNotificationItems([dismissedAssign], peterAcc, 'uid_peter', '2026-11-25').length,
+      0
+    );
+    assert.equal(
+      getPendingAssignNotificationItems([dismissedAssign], peterAcc, 'uid_peter', '2026-11-30').length,
+      0
+    );
+
+    // Day after (Dec 1): reappears as mandatory "isi_jam_pulang" with canDismiss = false even though previously dismissed!
+    const dec1 = getPendingAssignNotificationItems([dismissedAssign], peterAcc, 'uid_peter', '2026-12-01');
+    assert.equal(dec1.length, 1);
+    assert.equal(dec1[0].category, 'isi_jam_pulang');
+    assert.equal(dec1[0].canDismiss, false);
+    assert.equal(dec1[0].occurrenceDate, '2026-11-30');
+
+    // Once user submits Jam Pulang (completed) or cancels, warning clears completely
+    const completedAssign = { ...dismissedAssign, assignStatus: 'completed' as const, returnTime: '15:00' };
+    const cancelledAssign = { ...dismissedAssign, assignStatus: 'cancelled' as const, cancelReason: 'IZIN' };
+    assert.equal(
+      getPendingAssignNotificationItems([completedAssign], peterAcc, 'uid_peter', '2026-12-01').length,
+      0
+    );
+    assert.equal(
+      getPendingAssignNotificationItems([cancelledAssign], peterAcc, 'uid_peter', '2026-12-01').length,
+      0
+    );
+  });
+
+  it('surfaces overdue Isi Jam Pulang warnings to Admin and consolidates all-division assigns into 1 reminder row', () => {
+    const overduePic = makeAssign({
+      id: 'pic_past',
+      title: 'STOCK OPNAME',
+      date: '2026-11-20',
+      startTime: '09:00',
+      assignedPic: 'PETER',
+      assignedPicUpper: 'PETER',
+      assignedOutlet: 'NCBC',
+      assignStatus: 'assigned',
+    });
+    const completedPic = makeAssign({
+      id: 'pic_done',
+      title: 'AUDIT',
+      date: '2026-11-20',
+      startTime: '10:00',
+      assignedPic: 'HABEL',
+      assignedPicUpper: 'HABEL',
+      assignStatus: 'completed',
+      returnTime: '14:00',
+    });
+    const todayPic = makeAssign({
+      id: 'pic_today',
+      title: 'KUNJUNGAN HARI INI',
+      date: '2026-11-25',
+      startTime: '09:00',
+      assignedPic: 'PETER',
+      assignedPicUpper: 'PETER',
+      assignStatus: 'assigned',
+    });
+    const saDiv = makeAssign({
+      id: 'div_sa_past',
+      title: 'MEETING',
+      date: '2026-11-22',
+      startTime: '09:00',
+      assignScope: 'division',
+      assignedDivision: 'stock_accounting',
+      assignedRole: 'stock_accounting',
+      assignedPic: '',
+      assignedPicUpper: '',
+      assignedOutlet: 'NCBC',
+      picResponses: {
+        PETER: { status: 'completed', returnTime: '12:00', cancelReason: '' },
+      },
+    });
+    const glDiv = makeAssign({
+      ...saDiv,
+      id: 'div_gl_past',
+      assignedDivision: 'gl',
+      assignedRole: 'gl',
+      picResponses: {},
+    });
+    const accDiv = makeAssign({
+      ...saDiv,
+      id: 'div_acc_past',
+      assignedDivision: 'accounting',
+      assignedRole: 'accounting',
+      picResponses: {},
+    });
+
+    const roleConfigsWithPics = {
+      ...DEFAULT_ROLE_CONFIGS,
+      stock_accounting: {
+        ...DEFAULT_ROLE_CONFIGS.stock_accounting,
+        outlets: [
+          { person: 'PETER', code: 'NCBC' },
+          { person: 'HABEL', code: 'DLS' },
+        ],
+      },
+      gl: {
+        ...DEFAULT_ROLE_CONFIGS.gl,
+        outlets: [{ person: 'RINA', code: 'NCBC' }],
+      },
+      accounting: {
+        ...DEFAULT_ROLE_CONFIGS.accounting,
+        outlets: [{ person: 'SARI', code: 'NCBC' }],
+      },
+    };
+
+    const adminWarnings = getAdminOverdueReturnTimeNotifications(
+      [overduePic, completedPic, todayPic, saDiv, glDiv, accDiv],
+      roleConfigsWithPics,
+      [],
+      '2026-11-25'
+    );
+
+    // Only 2 overdue items: consolidated all-division meeting (Nov 22) + overdue PIC (Nov 20)
+    assert.equal(adminWarnings.length, 2);
+    assert.equal(adminWarnings[0].occurrenceDate, '2026-11-22');
+    assert.deepEqual(adminWarnings[0].groupedDivisions, ['stock_accounting', 'gl', 'accounting']);
+    // PETER already submitted jam pulang on saDiv, so pendingPics lists HABEL, RINA, SARI only
+    assert.deepEqual(adminWarnings[0].pendingPics, ['HABEL', 'RINA', 'SARI']);
+    assert.equal(adminWarnings[0].canDismiss, false);
+
+    assert.equal(adminWarnings[1].occurrenceDate, '2026-11-20');
+    assert.deepEqual(adminWarnings[1].pendingPics, ['PETER']);
+    assert.equal(adminWarnings[1].canDismiss, false);
+  });
 });
+
 

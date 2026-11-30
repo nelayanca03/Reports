@@ -266,8 +266,7 @@ export function useWorkspaceListeners({
 
     const canAccessAllRecords =
       currentAccount.role === 'admin' || currentAccount.role === 'accounting';
-    const isAdminViewer =
-      currentAccount.role === 'admin' || currentAccount.role === 'accounting';
+    const isAdminViewer = currentAccount.role === 'admin';
     const myPicUpper = getAccountPicUpper(currentAccount);
     const myEmail = (currentAccount.email || auth.currentUser?.email || '').trim().toLowerCase();
 
