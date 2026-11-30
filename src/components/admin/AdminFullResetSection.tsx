@@ -279,7 +279,7 @@ export function AdminFullResetSection({
             <li>Seluruh entri Input Harian (Stock Accounting, GL, Accounting) di semua bulan</li>
             <li>Seluruh catatan Kunjungan Outlet di semua divisi dan semua bulan</li>
             <li>Seluruh Data Tersimpan &amp; Kode Referensi SA/GL (penomoran dimulai ulang dari 0001)</li>
-            <li>Seluruh riwayat Log Aktivitas Input user</li>
+            <li>Seluruh riwayat Pengajuan Cuti / Off &amp; Log Aktivitas Input user</li>
           </ul>
         </div>
 
@@ -325,7 +325,7 @@ export function AdminFullResetSection({
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>Ringkasan Data yang Berhasil Dibersihkan</span>
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5">
             <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/40">
               <div className="text-[11px] text-slate-500 dark:text-slate-400">Data Bulanan</div>
               <div className="mt-0.5 text-base font-semibold text-slate-900 tabular-nums dark:text-slate-100">
@@ -348,6 +348,12 @@ export function AdminFullResetSection({
               <div className="text-[11px] text-slate-500 dark:text-slate-400">Log Aktivitas</div>
               <div className="mt-0.5 text-base font-semibold text-slate-900 tabular-nums dark:text-slate-100">
                 {lastSummary.inputLogsDeleted}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/40">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">Pengajuan Cuti/Off</div>
+              <div className="mt-0.5 text-base font-semibold text-slate-900 tabular-nums dark:text-slate-100">
+                {lastSummary.leaveRequestsDeleted ?? 0}
               </div>
             </div>
           </div>
@@ -490,7 +496,7 @@ export function AdminFullResetSection({
                   className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-red-600 focus:ring-red-600"
                 />
                 <span>
-                  Saya memahami bahwa seluruh data input harian, kunjungan, data tersimpan, kode referensi, dan log aktivitas user dari semua divisi &amp; semua bulan akan dihapus permanen dan tidak dapat dikembalikan.
+                  Saya memahami bahwa seluruh data input harian, kunjungan, data tersimpan, kode referensi, pengajuan cuti/off, dan log aktivitas user dari semua divisi &amp; semua bulan akan dihapus permanen dan tidak dapat dikembalikan.
                 </span>
               </label>
 

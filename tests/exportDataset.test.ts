@@ -235,7 +235,7 @@ describe('exportDataset star schema, parity invariants, CSV presets, and ZIP bui
     });
 
     assert.equal(ds.workingDaysCount, 4); // 2026-11-02..2026-11-05 (<= today)
-    assert.equal(ds.orderedTables.length, 9);
+    assert.equal(ds.orderedTables.length, 12);
 
     const taskRows = ds.tables.fact_task_harian.rows;
     const picRows = ds.tables.fact_pic_harian.rows;
@@ -322,7 +322,7 @@ describe('exportDataset star schema, parity invariants, CSV presets, and ZIP bui
     assert.equal(logRows[1].nilai_lama, '2026-11-02');
     assert.equal(logRows[1].catatan_baru, 'Susulan');
 
-    // Verify Priority 2 tables: fact_saved_record, dim_kalender, dim_akun
+    // Verify Priority 2 tables: fact_saved_record, dim_kalender, dim_akun, plus new fact_cuti_off, fact_assign_kalender, dim_day_adjustment
     assert.equal(ds.tables.fact_saved_record.rows.length, 1);
     assert.equal(ds.tables.fact_saved_record.rows[0].ref_code, 'SA26110001');
     assert.equal(ds.tables.dim_kalender.rows.length, 2); // daily interval=2 in 2026-11-02..2026-11-05 -> Nov 2, Nov 4
@@ -336,6 +336,9 @@ describe('exportDataset star schema, parity invariants, CSV presets, and ZIP bui
       'active',
     ]);
     assert.equal(ds.tables.dim_akun.rows[0].active, 1);
+    assert.ok(Array.isArray(ds.tables.fact_cuti_off.rows));
+    assert.ok(Array.isArray(ds.tables.fact_assign_kalender.rows));
+    assert.ok(Array.isArray(ds.tables.dim_day_adjustment.rows));
   });
 
   it('formats Excel Indonesia CSV with UTF-8 BOM, semicolon delimiter, and comma decimal without mangling negatives', () => {
@@ -414,7 +417,7 @@ describe('exportDataset star schema, parity invariants, CSV presets, and ZIP bui
   });
 });
 
-describe('Priority 3 data accuracy fixes', () => {
+describe('Priority 3 data accuracy fixes & expanded 18 export reports', () => {
   it('captures empty-outlet visits as (tanpa outlet) in bulanan_visit_category', () => {
     const f = makeFixture();
     const monthOpt = buildMonthOptions(f.availableDays)[0];
@@ -442,6 +445,69 @@ describe('Priority 3 data accuracy fixes', () => {
     );
     assert.ok(noOutletRow, 'Empty-outlet visit should appear under (tanpa outlet)');
     assert.equal(noOutletRow.cells[report.columns.length - 1], 1);
+  });
+
+  it('builds all 8 new operational & cross-module reports cleanly', () => {
+    const f = makeFixture();
+    const monthOpt = buildMonthOptions(f.availableDays)[0];
+    const newReportIds = [
+      'harian_belum_input',
+      'harian_backfill_rapel',
+      'mingguan_outlet_health',
+      'bulanan_matrix_kalender',
+      'bulanan_sla_task',
+      'bulanan_cuti_adjustment',
+      'bulanan_assign_realisasi',
+      'bulanan_saved_records',
+    ] as const;
+
+    for (const reportId of newReportIds) {
+      const built = buildExportReport({
+        reportId,
+        roleFilter: 'ALL',
+        roleConfigs: f.roleConfigs,
+        allWorkspaces: f.allWorkspaces,
+        inputLogs: f.inputLogs,
+        savedRecords: f.savedRecords,
+        calendarEvents: f.calendarEvents,
+        leaveRequests: [
+          {
+            id: 'lv_1',
+            requesterUid: 'u1',
+            requesterEmail: 'peter@company.com',
+            requesterName: 'PETER',
+            requesterPic: 'PETER',
+            requesterRole: 'stock_accounting',
+            leaveType: 'cuti',
+            dateFrom: '2026-11-04',
+            dateTo: '2026-11-04',
+            workingDaysCount: 1,
+            reason: 'URUSAN KELUARGA',
+            status: 'approved',
+            reviewedByUid: 'u_carina',
+            reviewedByEmail: 'carina@gmail.com',
+            reviewedByName: 'CARINA',
+            reviewNote: 'APPROVED',
+            reviewedAtIso: '2026-11-01T04:00:00.000Z',
+            createdAtIso: '2026-11-01T02:00:00.000Z',
+            updatedAtIso: '2026-11-01T04:00:00.000Z',
+          },
+        ],
+        availableDays: f.availableDays,
+        today: f.today,
+        targetDay: '2026-11-02',
+        dateMode: 'single',
+        rangeFrom: f.availableDays[0],
+        rangeTo: f.today,
+        monthOption: monthOpt,
+        picFilter: 'ALL',
+        outletFilter: 'ALL',
+        statusFilter: 'ALL',
+        searchQuery: '',
+      });
+      assert.ok(built.columns.length > 0, `Report ${reportId} must have columns`);
+      assert.ok(built.filename.endsWith('.xlsx'), `Report ${reportId} must produce .xlsx filename`);
+    }
   });
 
   it('formats fmtDateTimeWithSeconds strictly in WIB (UTC+7) matching toWibIsoDate', () => {

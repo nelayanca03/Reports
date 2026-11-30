@@ -35,10 +35,6 @@ if (fs.existsSync(appletConfigPath)) {
       {
         firestore: [
           {
-            database: '(default)',
-            rules: 'firestore.rules',
-          },
-          {
             database: dbId,
             rules: 'firestore.rules',
           },

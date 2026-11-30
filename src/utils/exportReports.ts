@@ -1,49 +1,69 @@
 import {
+  CalendarEvent,
   InputLogEntry,
+  LeaveRequest,
   OperationalRoleId,
   OutletStoreState,
   RoleConfig,
+  SavedRecord,
 } from '../types/outlet';
 import {
   DAY_ADJUSTMENT_TYPE_LABELS,
+  LEAVE_STATUS_LABELS,
+  LEAVE_TYPE_LABELS,
   OPERATIONAL_ROLES,
   ROLE_LABELS,
   buildMonthsWorkingDays,
   calcRecap,
   calcTask,
   calcVisitLeaderboard,
+  diffWorkingDays,
   escapeCsvCell,
+  expandCalendarEventsForRange,
   fmtDate,
   fmtDateLong,
   fmtDateTimeWithSeconds,
   fmtMonth,
   fmtWeek,
+  formatTaskScheduleLabel,
   getActiveTasksForDay,
   getAdjustmentForPersonDay,
+  getEffectiveAssignResponse,
   getPeopleMap,
   getPersonList,
   getSelectableMonths,
   getTaskInputType,
+  getTaskTolerance,
   getVisitEntries,
   isSunday,
   isTaskActiveOnDay,
   parseUtcDate,
   toIsoUtc,
+  toWibIsoDate,
+  toWibTimeString,
 } from './outletLogic';
 
 export type ExportPeriod = 'harian' | 'mingguan' | 'bulanan';
 
 export type ExportReportId =
   | 'harian_pending'
+  | 'harian_belum_input'
   | 'harian_pic_summary'
   | 'harian_detail'
+  | 'harian_backfill_rapel'
   | 'harian_audit_log'
   | 'mingguan_matrix'
+  | 'mingguan_outlet_health'
   | 'mingguan_visit'
   | 'mingguan_leaderboard'
   | 'bulanan_kpi'
   | 'bulanan_all_tasks'
-  | 'bulanan_visit_category';
+  | 'bulanan_matrix_kalender'
+  | 'bulanan_sla_task'
+  | 'bulanan_visit_category'
+  | 'bulanan_cuti_adjustment'
+  | 'bulanan_assign_realisasi'
+  | 'bulanan_saved_records';
 
 export interface ExportReportOption {
   id: ExportReportId;
@@ -62,6 +82,13 @@ export const EXPORT_REPORT_OPTIONS: ExportReportOption[] = [
     supportsStatusFilter: false,
   },
   {
+    id: 'harian_belum_input',
+    period: 'harian',
+    label: 'Slot Belum Input Murni (Blank Slots)',
+    description: 'Khusus slot tugas yang sama sekali belum pernah diisi lengkap dengan streak hari pending berturut-turut.',
+    supportsStatusFilter: false,
+  },
+  {
     id: 'harian_pic_summary',
     period: 'harian',
     label: 'Ringkasan Kepatuhan PIC Harian',
@@ -76,6 +103,13 @@ export const EXPORT_REPORT_OPTIONS: ExportReportOption[] = [
     supportsStatusFilter: true,
   },
   {
+    id: 'harian_backfill_rapel',
+    period: 'harian',
+    label: 'Audit Input Rapel (Backfill & Jam WIB)',
+    description: 'Daftar tugas yang diinput menyusul (rapel/backfill) lengkap dengan jam input WIB dan jeda hari kerja.',
+    supportsStatusFilter: true,
+  },
+  {
     id: 'harian_audit_log',
     period: 'harian',
     label: 'Log Aktivitas Penginputan Harian',
@@ -87,6 +121,13 @@ export const EXPORT_REPORT_OPTIONS: ExportReportOption[] = [
     period: 'mingguan',
     label: 'Matriks Status Mingguan (Outlet × Hari)',
     description: 'Tabel status Senin–Sabtu per outlet dan tugas untuk melihat pola keterlambatan mingguan.',
+    supportsStatusFilter: true,
+  },
+  {
+    id: 'mingguan_outlet_health',
+    period: 'mingguan',
+    label: 'Skor Kesehatan & Kepatuhan Outlet Mingguan',
+    description: 'Ringkasan kesehatan per outlet: % kepatuhan, total pending, rata-rata (+/-), kunjungan, dan status risiko.',
     supportsStatusFilter: true,
   },
   {
@@ -118,10 +159,45 @@ export const EXPORT_REPORT_OPTIONS: ExportReportOption[] = [
     supportsStatusFilter: true,
   },
   {
+    id: 'bulanan_matrix_kalender',
+    period: 'bulanan',
+    label: 'Matriks Kalender Bulanan (Outlet × Tanggal Kerja)',
+    description: 'Tabel matriks seluruh hari kerja dalam 1 bulan per outlet & tugas untuk melihat riwayat harian secara utuh.',
+    supportsStatusFilter: true,
+  },
+  {
+    id: 'bulanan_sla_task',
+    period: 'bulanan',
+    label: 'Analisis SLA & Bottleneck per Jenis Tugas',
+    description: 'Evaluasi tingkat kepatuhan (% SLA), rata-rata keterlambatan, jumlah rapel, dan top outlet pending per tugas.',
+    supportsStatusFilter: false,
+  },
+  {
     id: 'bulanan_visit_category',
     period: 'bulanan',
     label: 'Frekuensi Kunjungan (Outlet × Kategori)',
     description: 'Jumlah kunjungan per outlet dipecah per kategori (Stock Opname, Asset, Discrepancy, Inventory, Meeting, Custom).',
+    supportsStatusFilter: false,
+  },
+  {
+    id: 'bulanan_cuti_adjustment',
+    period: 'bulanan',
+    label: 'Rekap Cuti/Off, Izin, Sakit & Adjustment Hari Kerja',
+    description: 'Daftar pengajuan Cuti/Off dan Adjustment Hari Kerja beserta status approval, approver, dan pengurang hari efektif KPI.',
+    supportsStatusFilter: false,
+  },
+  {
+    id: 'bulanan_assign_realisasi',
+    period: 'bulanan',
+    label: 'Audit Penugasan (Assign Kalender) vs Realisasi Kunjungan',
+    description: 'Evaluasi kepatuhan penugasan kalender (Assign PIC & Divisi), jam berangkat–pulang, alasan batal, dan sinkronisasi Kunjungan.',
+    supportsStatusFilter: true,
+  },
+  {
+    id: 'bulanan_saved_records',
+    period: 'bulanan',
+    label: 'Rekap Dokumen Update Daily (Kode Referensi SA/GL)',
+    description: 'Daftar seluruh dokumen Update Daily tersimpan beserta nomor referensi atomik SA/GL, PIC, outlet, dan ringkasan item.',
     supportsStatusFilter: false,
   },
 ];
@@ -163,8 +239,10 @@ const VISIT_CATEGORY_LIST = [
 
 export function classifyVisitCategory(rawNote: string): string {
   const clean = rawNote.trim();
+  const upper = clean.toUpperCase();
   for (const cat of VISIT_CATEGORY_LIST) {
-    if (clean === cat || clean.startsWith(`${cat} — `)) {
+    const catUpper = cat.toUpperCase();
+    if (upper === catUpper || upper.startsWith(`${catUpper} — `) || upper.startsWith(`${catUpper} - `)) {
       return cat;
     }
   }
@@ -251,6 +329,9 @@ export interface BuildExportReportParams {
   roleConfigs: Record<OperationalRoleId, RoleConfig>;
   allWorkspaces: Record<OperationalRoleId, OutletStoreState>;
   inputLogs: InputLogEntry[];
+  leaveRequests?: LeaveRequest[];
+  calendarEvents?: CalendarEvent[];
+  savedRecords?: SavedRecord[];
   availableDays?: string[];
   today: string;
   targetDay: string;
@@ -297,6 +378,9 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
     roleConfigs,
     allWorkspaces,
     inputLogs,
+    leaveRequests = [],
+    calendarEvents = [],
+    savedRecords = [],
     availableDays,
     today,
     targetDay,
@@ -1051,6 +1135,679 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
         }
       }
     }
+  } else if (reportId === 'harian_belum_input') {
+    columns = [
+      'Role',
+      'Tanggal Kerja',
+      'PIC',
+      'Outlet',
+      'Tugas Belum Pernah Diisi',
+      'Jadwal Tugas',
+      'Target Rumus',
+      'Streak Pending (Hari)',
+      'Kunjungan PIC Hari Itu',
+      'Keterangan',
+    ];
+    subtitle = `Slot Belum Input Murni · ${harianLabel}`;
+    filename = `slot-belum-input-${roleSlug}-${harianFileSlug}.xlsx`;
+
+    for (const dayItem of harianDays) {
+      const daysUpToCurrent = calendarDays.filter((d) => !isSunday(d) && d <= dayItem);
+      for (const rId of targetRoleIds) {
+        const cfg = roleConfigs[rId];
+        const ws = allWorkspaces[rId];
+        if (!calendarDays.includes(dayItem)) continue;
+
+        for (const { code: outlet, person } of cfg.outlets) {
+          if (picFilter !== 'ALL' && person !== picFilter) continue;
+          if (outletFilter !== 'ALL' && outlet !== outletFilter) continue;
+          if (getAdjustmentForPersonDay(cfg.dayAdjustments, person, dayItem)) continue;
+
+          const v = ws.visit[`${person}|${dayItem}`];
+          const visitInfo = v?.ok
+            ? `YA (${Math.max(1, getVisitEntries(v).length)}x)`
+            : 'TIDAK';
+
+          for (const t of getActiveTasksForDay(cfg.tasks, dayItem)) {
+            const c = calcTask(ws, calendarDays, cfg.tasks, outlet, dayItem, t.key, today);
+            if (c.d) continue; // Only purely blank / never inputted slots
+
+            // Compute streak of consecutive pending working days up to dayItem
+            let streak = 0;
+            for (const d of daysUpToCurrent) {
+              if (getAdjustmentForPersonDay(cfg.dayAdjustments, person, d)) continue;
+              if (!isTaskActiveOnDay(t, d)) continue;
+              const check = calcTask(ws, calendarDays, cfg.tasks, outlet, d, t.key, today);
+              streak = check.pend ? streak + 1 : 0;
+            }
+
+            const inputType = getTaskInputType(t);
+            const rumusLabel =
+              inputType === 'month'
+                ? fmtMonth(c.rumus)
+                : inputType === 'week'
+                  ? c.rumus
+                    ? fmtWeek(c.rumus)
+                    : '—'
+                  : c.rumus
+                    ? fmtDateLong(c.rumus)
+                    : '—';
+
+            rawRows.push({
+              key: `${dayItem}|${rId}|${outlet}|${t.key}`,
+              status: 'PENDING',
+              cells: [
+                cfg.label,
+                fmtDateLong(dayItem),
+                person,
+                outlet,
+                t.label,
+                formatTaskScheduleLabel(t),
+                rumusLabel,
+                streak,
+                visitInfo,
+                c.n || '-',
+              ],
+            });
+          }
+        }
+      }
+    }
+  } else if (reportId === 'harian_backfill_rapel') {
+    columns = [
+      'Role',
+      'Tanggal Kerja',
+      'PIC',
+      'Outlet',
+      'Tugas',
+      'Tgl Update Diisi',
+      'Tgl Input (WIB)',
+      'Jam Input (WIB)',
+      'Jeda Input (Hari Kerja)',
+      'Penalti Backfill (Hari)',
+      'Status Akhir',
+      'Diinput Oleh',
+      'Keterangan',
+    ];
+    subtitle = `Audit Input Rapel / Backfill · ${harianLabel}`;
+    filename = `audit-backfill-rapel-${roleSlug}-${harianFileSlug}.xlsx`;
+
+    for (const dayItem of harianDays) {
+      for (const rId of targetRoleIds) {
+        const cfg = roleConfigs[rId];
+        const ws = allWorkspaces[rId];
+        if (!calendarDays.includes(dayItem)) continue;
+
+        for (const { code: outlet, person } of cfg.outlets) {
+          if (picFilter !== 'ALL' && person !== picFilter) continue;
+          if (outletFilter !== 'ALL' && outlet !== outletFilter) continue;
+
+          for (const t of getActiveTasksForDay(cfg.tasks, dayItem)) {
+            const c = calcTask(ws, calendarDays, cfg.tasks, outlet, dayItem, t.key, today);
+            if (c.source !== 'own' || !c.ts) continue;
+            const tsDateWib = toWibIsoDate(c.ts);
+            const jedaHari =
+              c.sourceDay && tsDateWib ? diffWorkingDays(tsDateWib, c.sourceDay) : 0;
+            const backfillDays = c.backfillDays || 0;
+            if (jedaHari <= 0 && backfillDays <= 0) continue;
+
+            const inputType = getTaskInputType(t);
+            const displayD = c.d
+              ? inputType === 'month'
+                ? fmtMonth(c.d)
+                : inputType === 'week'
+                  ? fmtWeek(c.d)
+                  : fmtDateLong(c.d)
+              : '-';
+
+            rawRows.push({
+              key: `${dayItem}|${rId}|${outlet}|${t.key}`,
+              status: c.pend ? 'PENDING' : 'UPDATE',
+              cells: [
+                cfg.label,
+                fmtDateLong(dayItem),
+                person,
+                outlet,
+                t.label,
+                displayD,
+                tsDateWib ? fmtDateLong(tsDateWib) : '-',
+                toWibTimeString(c.ts) || '-',
+                jedaHari,
+                backfillDays,
+                c.pend ? 'PENDING' : 'UPDATE',
+                c.byAdmin ? 'ADMIN' : 'PIC / USER',
+                c.n || '-',
+              ],
+            });
+          }
+        }
+      }
+    }
+  } else if (reportId === 'mingguan_outlet_health') {
+    const wDays = weekOption?.days || [];
+    columns = [
+      'Role',
+      'Minggu',
+      'Outlet',
+      'PIC',
+      'Total Slot Tugas',
+      'Slot Update',
+      'Slot Pending',
+      'Slot Belum Input',
+      'Kepatuhan (%)',
+      'Rata-rata (+/-)',
+      'Kunjungan ke Outlet',
+      'Total Durasi Kunjungan',
+      'Status Kesehatan',
+    ];
+    subtitle = weekOption ? weekOption.label : 'Minggu tidak tersedia';
+    filename = `kesehatan-outlet-mingguan-${roleSlug}-${weekOption?.startDay || today}.xlsx`;
+
+    for (const rId of targetRoleIds) {
+      const cfg = roleConfigs[rId];
+      const ws = allWorkspaces[rId];
+      const activeWeekDays = wDays.filter((d) => calendarDays.includes(d));
+
+      for (const { code: outlet, person } of cfg.outlets) {
+        if (picFilter !== 'ALL' && person !== picFilter) continue;
+        if (outletFilter !== 'ALL' && outlet !== outletFilter) continue;
+
+        let totalSlots = 0;
+        let upd = 0;
+        let pend = 0;
+        let blank = 0;
+        let pmSum = 0;
+
+        for (const d of activeWeekDays) {
+          if (getAdjustmentForPersonDay(cfg.dayAdjustments, person, d)) continue;
+          for (const t of getActiveTasksForDay(cfg.tasks, d)) {
+            const c = calcTask(ws, calendarDays, cfg.tasks, outlet, d, t.key, today);
+            totalSlots++;
+            pmSum += c.pm;
+            if (c.pend) pend++;
+            else upd++;
+            if (!c.d) blank++;
+          }
+        }
+
+        let outletVisits = 0;
+        let totalVisitMins = 0;
+        for (const d of wDays) {
+          const v = ws.visit[`${person}|${d}`];
+          if (!v?.ok) continue;
+          for (const entry of getVisitEntries(v)) {
+            if (entry.outlet === outlet) {
+              outletVisits++;
+              const [fh, fm] = (entry.f || '').split(':').map(Number);
+              const [th, tm] = (entry.t || '').split(':').map(Number);
+              if (![fh, fm, th, tm].some((n) => Number.isNaN(n))) {
+                const diff = th * 60 + tm - (fh * 60 + fm);
+                if (diff > 0) totalVisitMins += diff;
+              }
+            }
+          }
+        }
+
+        const compliance = totalSlots > 0 ? Math.round((upd / totalSlots) * 100) : 100;
+        const avgDelay = totalSlots > 0 ? pmSum / totalSlots : 0;
+        const healthStatus =
+          compliance >= 85 && blank === 0
+            ? 'SEHAT'
+            : compliance >= 60
+              ? 'WASPADA'
+              : 'KRITIS';
+
+        rawRows.push({
+          key: `${rId}|${outlet}`,
+          status: pend > 0 ? 'PENDING' : 'UPDATE',
+          cells: [
+            cfg.label,
+            weekOption?.label || '-',
+            outlet,
+            person,
+            totalSlots,
+            upd,
+            pend,
+            blank,
+            `${compliance}%`,
+            avgDelay.toFixed(2),
+            `${outletVisits}x`,
+            `${totalVisitMins} mnt`,
+            healthStatus,
+          ],
+        });
+      }
+    }
+  } else if (reportId === 'bulanan_matrix_kalender') {
+    const mDays = hasCustomRange
+      ? calendarDays.filter((d) => !isSunday(d) && d >= effRangeFrom && d <= effRangeTo)
+      : (monthOption?.days || []).filter((d) => d <= today);
+    const periodLabel = hasCustomRange ? harianLabel : monthOption?.label || '-';
+    columns = [
+      'Role',
+      'PIC',
+      'Outlet',
+      'Tugas',
+      ...mDays.map((d) => d.slice(5)), // MM-DD compact headers
+      'Total Update',
+      'Total Pending',
+      'Kepatuhan (%)',
+      'Avg (+/-)',
+    ];
+    subtitle = `Matriks Kalender (${mDays.length} Hari Kerja) · ${periodLabel}`;
+    filename = `matriks-kalender-bulanan-${roleSlug}-${hasCustomRange ? harianFileSlug : monthOption?.key || today}.xlsx`;
+
+    for (const rId of targetRoleIds) {
+      const cfg = roleConfigs[rId];
+      const ws = allWorkspaces[rId];
+
+      for (const { code: outlet, person } of cfg.outlets) {
+        if (picFilter !== 'ALL' && person !== picFilter) continue;
+        if (outletFilter !== 'ALL' && outlet !== outletFilter) continue;
+
+        for (const t of cfg.tasks) {
+          let upd = 0;
+          let pend = 0;
+          let pmSum = 0;
+          let activeCount = 0;
+
+          const dayCells = mDays.map((d) => {
+            if (!calendarDays.includes(d) || !isTaskActiveOnDay(t, d)) return '—';
+            const adj = getAdjustmentForPersonDay(cfg.dayAdjustments, person, d);
+            if (adj) return 'CUTI/OFF';
+            const c = calcTask(ws, calendarDays, cfg.tasks, outlet, d, t.key, today);
+            activeCount++;
+            pmSum += c.pm;
+            if (c.pend) {
+              pend++;
+              return c.d ? `P (${c.pm})` : 'BLANK';
+            }
+            upd++;
+            return `OK (${c.pm >= 0 ? `+${c.pm}` : c.pm})`;
+          });
+
+          if (activeCount === 0) continue;
+          const pct = Math.round((upd / activeCount) * 100);
+          const avg = (pmSum / activeCount).toFixed(2);
+
+          rawRows.push({
+            key: `${rId}|${outlet}|${t.key}`,
+            status: pend > 0 ? 'PENDING' : 'UPDATE',
+            cells: [
+              cfg.label,
+              person,
+              outlet,
+              t.shortLabel || t.label,
+              ...dayCells,
+              upd,
+              pend,
+              `${pct}%`,
+              avg,
+            ],
+          });
+        }
+      }
+    }
+  } else if (reportId === 'bulanan_sla_task') {
+    const mDays = hasCustomRange
+      ? calendarDays.filter((d) => !isSunday(d) && d >= effRangeFrom && d <= effRangeTo)
+      : (monthOption?.days || []).filter((d) => d <= today);
+    const periodLabel = hasCustomRange ? harianLabel : monthOption?.label || '-';
+    columns = [
+      'Role',
+      'Periode',
+      'Kode Tugas',
+      'Nama Tugas',
+      'Tipe Input',
+      'Rumus & Toleransi',
+      'Jadwal',
+      'Total Observasi',
+      'Total Update',
+      'Total Pending',
+      'Total Belum Input',
+      '% SLA Terpenuhi',
+      'Rata-rata (+/-)',
+      'Total Rapel (Backfill)',
+      'Top Outlet Pending',
+    ];
+    subtitle = `Analisis SLA per Jenis Tugas · ${periodLabel}`;
+    filename = `analisis-sla-tugas-${roleSlug}-${hasCustomRange ? harianFileSlug : monthOption?.key || today}.xlsx`;
+
+    for (const rId of targetRoleIds) {
+      const cfg = roleConfigs[rId];
+      const ws = allWorkspaces[rId];
+      const evalDays = mDays.filter((d) => calendarDays.includes(d) && d <= today);
+      const scopedOutlets = cfg.outlets.filter(
+        (o) =>
+          (picFilter === 'ALL' || o.person === picFilter) &&
+          (outletFilter === 'ALL' || o.code === outletFilter)
+      );
+
+      for (const t of cfg.tasks) {
+        let totalObs = 0;
+        let upd = 0;
+        let pend = 0;
+        let blank = 0;
+        let backfillCount = 0;
+        let pmSum = 0;
+        const outletPendingMap = new Map<string, number>();
+
+        for (const { code: outlet, person } of scopedOutlets) {
+          for (const d of evalDays) {
+            if (getAdjustmentForPersonDay(cfg.dayAdjustments, person, d)) continue;
+            if (!isTaskActiveOnDay(t, d)) continue;
+            const c = calcTask(ws, calendarDays, cfg.tasks, outlet, d, t.key, today);
+            totalObs++;
+            pmSum += c.pm;
+            if (c.pend) {
+              pend++;
+              outletPendingMap.set(outlet, (outletPendingMap.get(outlet) || 0) + 1);
+            } else {
+              upd++;
+            }
+            if (!c.d) blank++;
+            if ((c.backfillDays || 0) > 0) backfillCount++;
+          }
+        }
+
+        const slaPct = totalObs > 0 ? Math.round((upd / totalObs) * 100) : 100;
+        const avgPm = totalObs > 0 ? (pmSum / totalObs).toFixed(2) : '0.00';
+        const topOutlets =
+          Array.from(outletPendingMap.entries())
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 3)
+            .map(([o, cnt]) => `${o} (${cnt}hr)`)
+            .join(', ') || '-';
+
+        rawRows.push({
+          key: `${rId}|${t.key}`,
+          status: pend > 0 ? 'PENDING' : 'UPDATE',
+          cells: [
+            cfg.label,
+            periodLabel,
+            t.key,
+            t.label,
+            getTaskInputType(t).toUpperCase(),
+            `${t.formulaType} (Tol: ${getTaskTolerance(t)})`,
+            formatTaskScheduleLabel(t),
+            totalObs,
+            upd,
+            pend,
+            blank,
+            `${slaPct}%`,
+            avgPm,
+            backfillCount,
+            topOutlets,
+          ],
+        });
+      }
+    }
+  } else if (reportId === 'bulanan_cuti_adjustment') {
+    const mDays = hasCustomRange
+      ? calendarDays.filter((d) => !isSunday(d) && d >= effRangeFrom && d <= effRangeTo)
+      : monthOption?.days || [];
+    const startBound = hasCustomRange ? effRangeFrom : mDays[0] || '';
+    const endBound = hasCustomRange ? effRangeTo : mDays[mDays.length - 1] || '';
+    const periodLabel = hasCustomRange ? harianLabel : monthOption?.label || '-';
+
+    columns = [
+      'Sumber Data',
+      'Divisi / Role',
+      'PIC',
+      'Jenis Cuti / Adjustment',
+      'Dari Tanggal',
+      'Sampai Tanggal',
+      'Hari Kerja Terdampak',
+      'Status Approval',
+      'Mengurangi Hari Efektif KPI',
+      'Disetujui / Direview Oleh',
+      'Alasan / Keterangan',
+    ];
+    subtitle = `Rekap Cuti/Off & Adjustment Hari Kerja · ${periodLabel}`;
+    filename = `rekap-cuti-adjustment-${roleSlug}-${hasCustomRange ? harianFileSlug : monthOption?.key || today}.xlsx`;
+
+    // 1. From LeaveRequests collection
+    for (const lr of leaveRequests) {
+      if (roleFilter !== 'ALL' && lr.requesterRole !== roleFilter) continue;
+      const pic = (lr.requesterPic || lr.requesterName || '').trim().toUpperCase();
+      if (picFilter !== 'ALL' && pic !== picFilter) continue;
+      if (startBound && lr.dateTo < startBound) continue;
+      if (endBound && lr.dateFrom > endBound) continue;
+
+      rawRows.push({
+        key: `lr_${lr.id}`,
+        status: lr.status === 'approved' ? 'UPDATE' : 'PENDING',
+        cells: [
+          'PENGAJUAN CUTI/OFF',
+          ROLE_LABELS[lr.requesterRole] || lr.requesterRole,
+          pic,
+          LEAVE_TYPE_LABELS[lr.leaveType] || lr.leaveType,
+          fmtDateLong(lr.dateFrom),
+          fmtDateLong(lr.dateTo),
+          lr.workingDaysCount,
+          LEAVE_STATUS_LABELS[lr.status] || lr.status,
+          lr.status === 'approved' ? `YA (-${lr.workingDaysCount} HARI)` : 'TIDAK (0 HARI)',
+          lr.reviewedByName || lr.reviewedByEmail || '-',
+          lr.reason || '-',
+        ],
+      });
+    }
+
+    // 2. From manual Master Day Adjustments (excluding auto-merged leave_ entries to avoid double listing)
+    const seenManualAdj = new Set<string>();
+    for (const rId of targetRoleIds) {
+      const cfg = roleConfigs[rId];
+      for (const adj of cfg.dayAdjustments || []) {
+        if (adj.id.startsWith('leave_')) continue;
+        const dedupKey = `${adj.type}|${adj.scope}|${adj.pic || 'ALL'}|${adj.dateFrom}|${adj.dateTo}`;
+        if (seenManualAdj.has(dedupKey)) continue;
+        if (picFilter !== 'ALL' && adj.scope === 'person' && adj.pic !== picFilter) continue;
+        if (startBound && adj.dateTo < startBound) continue;
+        if (endBound && adj.dateFrom > endBound) continue;
+        seenManualAdj.add(dedupKey);
+
+        const affectedDays = calendarDays.filter(
+          (d) => !isSunday(d) && d >= adj.dateFrom && d <= adj.dateTo
+        ).length;
+
+        rawRows.push({
+          key: `adj_${rId}_${adj.id}`,
+          status: 'UPDATE',
+          cells: [
+            'MASTER ADJUSTMENT',
+            roleFilter === 'ALL' ? 'SEMUA DIVISI' : cfg.label,
+            adj.scope === 'person' ? adj.pic || '-' : 'SEMUA PIC',
+            DAY_ADJUSTMENT_TYPE_LABELS[adj.type] || adj.type,
+            fmtDateLong(adj.dateFrom),
+            fmtDateLong(adj.dateTo),
+            affectedDays,
+            'AKTIF (MASTER)',
+            `YA (-${affectedDays} HARI)`,
+            'ADMIN',
+            adj.note || '-',
+          ],
+        });
+      }
+    }
+  } else if (reportId === 'bulanan_assign_realisasi') {
+    const mDays = hasCustomRange
+      ? calendarDays.filter((d) => !isSunday(d) && d >= effRangeFrom && d <= effRangeTo)
+      : monthOption?.days || [];
+    const startBound = hasCustomRange ? effRangeFrom : mDays[0] || today;
+    const endBound = hasCustomRange ? effRangeTo : mDays[mDays.length - 1] || today;
+    const periodLabel = hasCustomRange ? harianLabel : monthOption?.label || '-';
+
+    columns = [
+      'Tanggal Assign',
+      'Jam Berangkat',
+      'Target Scope',
+      'Divisi',
+      'PIC Tujuan',
+      'Outlet Tujuan',
+      'Judul Tugas',
+      'Status Assign',
+      'Jam Pulang',
+      'Durasi',
+      'Tercatat di Kunjungan',
+      'Catatan / Alasan Batal',
+      'Dibuat Oleh',
+    ];
+    subtitle = `Audit Penugasan Kalender vs Realisasi · ${periodLabel}`;
+    filename = `audit-assign-realisasi-${roleSlug}-${hasCustomRange ? harianFileSlug : monthOption?.key || today}.xlsx`;
+
+    const expanded =
+      startBound && endBound && startBound <= endBound
+        ? expandCalendarEventsForRange(calendarEvents, startBound, endBound)
+        : [];
+
+    for (const occ of expanded) {
+      const evt = occ.event;
+      if (evt.eventType !== 'assign') continue;
+      const d = occ.occurrenceDate;
+      const scope = evt.assignScope || 'pic';
+      const outlet = (evt.assignedOutlet || '').trim();
+      if (outletFilter !== 'ALL' && outlet !== outletFilter) continue;
+
+      if (scope === 'division') {
+        const divRole = (evt.assignedDivision || evt.assignedRole || 'stock_accounting') as OperationalRoleId;
+        if (roleFilter !== 'ALL' && divRole !== roleFilter) continue;
+        const divCfg = roleConfigs[divRole];
+        const divWs = allWorkspaces[divRole];
+        const divPics = divCfg ? getPersonList(divCfg.outlets) : [];
+        const targetPics = divPics.length > 0 ? divPics : ['(DIVISI)'];
+
+        for (const pic of targetPics) {
+          if (picFilter !== 'ALL' && pic !== picFilter) continue;
+          const eff = getEffectiveAssignResponse(evt, pic);
+          const v = divWs?.visit?.[`${pic}|${d}`];
+          const entries = v?.ok ? getVisitEntries(v) : [];
+          const hasVisit = v?.ok
+            ? outlet
+              ? entries.some((e) => (e.outlet || '').toUpperCase() === outlet.toUpperCase())
+              : true
+            : false;
+          const statusLabel =
+            eff.status === 'completed'
+              ? 'SELESAI'
+              : eff.status === 'cancelled'
+                ? 'BATAL PERGI'
+                : 'BELUM PULANG (PENDING)';
+
+          rawRows.push({
+            key: `${evt.id}|${d}|${pic}`,
+            status: eff.status === 'completed' ? 'UPDATE' : 'PENDING',
+            cells: [
+              fmtDateLong(d),
+              evt.startTime,
+              'ASSIGN DIVISI',
+              divCfg?.label || divRole,
+              pic,
+              outlet || '-',
+              evt.title,
+              statusLabel,
+              eff.returnTime || '-',
+              calcDurationText(evt.startTime, eff.returnTime || ''),
+              hasVisit ? 'YA' : 'BELUM',
+              eff.cancelReason ? `[BATAL] ${eff.cancelReason}` : evt.notes || '-',
+              evt.createdByName || evt.createdByEmail,
+            ],
+          });
+        }
+      } else {
+        const assignRole = (evt.assignedRole || 'stock_accounting') as OperationalRoleId;
+        if (roleFilter !== 'ALL' && assignRole !== roleFilter) continue;
+        const pic = (evt.assignedPicUpper || evt.assignedPic || '').trim().toUpperCase();
+        if (picFilter !== 'ALL' && pic !== picFilter) continue;
+        const cfg = roleConfigs[assignRole];
+        const ws = allWorkspaces[assignRole];
+        const eff = getEffectiveAssignResponse(evt, pic);
+        const v = pic ? ws?.visit?.[`${pic}|${d}`] : undefined;
+        const entries = v?.ok ? getVisitEntries(v) : [];
+        const hasVisit = v?.ok
+          ? outlet
+            ? entries.some((e) => (e.outlet || '').toUpperCase() === outlet.toUpperCase())
+            : true
+          : false;
+        const statusLabel =
+          eff.status === 'completed'
+            ? 'SELESAI'
+            : eff.status === 'cancelled'
+              ? 'BATAL PERGI'
+              : 'BELUM PULANG (PENDING)';
+
+        rawRows.push({
+          key: `${evt.id}|${d}|${pic}`,
+          status: eff.status === 'completed' ? 'UPDATE' : 'PENDING',
+          cells: [
+            fmtDateLong(d),
+            evt.startTime,
+            'ASSIGN PIC',
+            cfg?.label || assignRole,
+            pic || '-',
+            outlet || '-',
+            evt.title,
+            statusLabel,
+            eff.returnTime || '-',
+            calcDurationText(evt.startTime, eff.returnTime || ''),
+            hasVisit ? 'YA' : 'BELUM',
+            eff.cancelReason ? `[BATAL] ${eff.cancelReason}` : evt.notes || '-',
+            evt.createdByName || evt.createdByEmail,
+          ],
+        });
+      }
+    }
+  } else if (reportId === 'bulanan_saved_records') {
+    const mDays = hasCustomRange
+      ? calendarDays.filter((d) => !isSunday(d) && d >= effRangeFrom && d <= effRangeTo)
+      : monthOption?.days || [];
+    const startBound = hasCustomRange ? effRangeFrom : mDays[0] || '';
+    const endBound = hasCustomRange ? effRangeTo : mDays[mDays.length - 1] || '';
+    const periodLabel = hasCustomRange ? harianLabel : monthOption?.label || '-';
+
+    columns = [
+      'Kode Referensi',
+      'Prefix',
+      'Periode YYMM',
+      'Departemen',
+      'Tanggal Kerja',
+      'PIC',
+      'Outlet',
+      'Ringkasan Item',
+      'Catatan Detail',
+      'Dibuat Oleh',
+      'Waktu Simpan (WIB)',
+    ];
+    subtitle = `Dokumen Update Daily Tersimpan · ${periodLabel}`;
+    filename = `dokumen-update-daily-${roleSlug}-${hasCustomRange ? harianFileSlug : monthOption?.key || today}.xlsx`;
+
+    const sortedRecords = [...savedRecords].sort(
+      (a, b) => b.date.localeCompare(a.date) || b.refCode.localeCompare(a.refCode)
+    );
+    for (const rec of sortedRecords) {
+      if (roleFilter !== 'ALL' && rec.department !== roleFilter) continue;
+      if (picFilter !== 'ALL' && rec.pic.toUpperCase() !== picFilter.toUpperCase()) continue;
+      if (outletFilter !== 'ALL' && rec.outlet.toUpperCase() !== outletFilter.toUpperCase()) continue;
+      if (startBound && rec.date < startBound) continue;
+      if (endBound && rec.date > endBound) continue;
+
+      rawRows.push({
+        key: rec.id,
+        status: 'UPDATE',
+        cells: [
+          rec.refCode,
+          rec.prefix,
+          rec.yymm,
+          ROLE_LABELS[rec.department] || rec.department,
+          fmtDateLong(rec.date),
+          rec.pic,
+          rec.outlet,
+          rec.summary || '-',
+          rec.notes || '-',
+          rec.createdByName || rec.createdByEmail,
+          rec.updatedAtIso ? fmtDateTimeWithSeconds(rec.updatedAtIso) : '-',
+        ],
+      });
+    }
   }
 
   const filteredRows = applyRowFilters(
@@ -1086,4 +1843,37 @@ export function reportTableToCsv(
   ];
   const csv = lines.join('\n');
   return bom ? `\uFEFF${csv}` : csv;
+}
+
+export function reportTableToTsv(columns: string[], rows: PreviewRow[]): string {
+  const clean = (v: string | number) =>
+    String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim();
+  const header = columns.map(clean).join('\t');
+  const body = rows.map((r) => r.cells.map(clean).join('\t'));
+  return [header, ...body].join('\n');
+}
+
+export function reportTableToJson(
+  columns: string[],
+  rows: PreviewRow[],
+  meta?: { reportId?: string; subtitle?: string }
+): string {
+  const objects = rows.map((r) => {
+    const obj: Record<string, string | number> = {};
+    columns.forEach((col, idx) => {
+      obj[col] = r.cells[idx] ?? '';
+    });
+    return obj;
+  });
+  return JSON.stringify(
+    {
+      ...(meta || {}),
+      generatedAtIso: new Date().toISOString(),
+      rowCount: rows.length,
+      columns,
+      rows: objects,
+    },
+    null,
+    2
+  );
 }

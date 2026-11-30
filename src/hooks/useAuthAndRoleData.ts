@@ -19,12 +19,15 @@ import {
   RoleConfig,
 } from '../types/outlet';
 import {
+  DEFAULT_LEAVE_APPROVER_NAMES,
   DEFAULT_ROLE_CONFIGS,
   DEFAULT_START,
   LEGACY_STORAGE_KEY,
   buildOutletsByPicMap,
   currentMonthKey,
   getSelectableMonths,
+  isAccountLeaveApprover,
+  mergeApprovedLeavesIntoDayAdjustments,
   todayIso,
 } from '../utils/outletLogic';
 import { useAdminManagementActions } from './useAdminManagementActions';
@@ -243,6 +246,44 @@ export function useAuthAndRoleData() {
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, saWsPath);
     }
+
+    const flowPath = 'appSettings/leaveApprovalFlow';
+    const flowRef = doc(db, 'appSettings', 'leaveApprovalFlow');
+    try {
+      const flowSnap = await getDoc(flowRef);
+      if (!flowSnap.exists()) {
+        const defaultEmails = new Set<string>([BOOTSTRAPPED_ADMIN_EMAIL]);
+        try {
+          const dirSnapForFlow = await getDoc(dirRef);
+          if (dirSnapForFlow.exists()) {
+            const accMap = (dirSnapForFlow.data().accounts || {}) as Record<
+              string,
+              { email?: string; name?: string; picName?: string; active?: boolean }
+            >;
+            for (const acc of Object.values(accMap)) {
+              if (!acc?.active) continue;
+              const em = (acc.email || '').trim().toLowerCase();
+              const nm = (acc.name || '').trim().toUpperCase();
+              const pn = (acc.picName || '').trim().toUpperCase();
+              if (em && (nm.includes('CARINA') || pn.includes('CARINA') || em.startsWith('carina'))) {
+                defaultEmails.add(em);
+              }
+            }
+          }
+        } catch {
+          // ignore secondary lookup issues
+        }
+        await setDoc(flowRef, {
+          approverEmails: Array.from(defaultEmails).sort(),
+          approverNames: [...DEFAULT_LEAVE_APPROVER_NAMES],
+          updatedAt: serverTimestamp(),
+          updatedBy: user.uid,
+          updatedByName: displayName.toUpperCase().slice(0, 80),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, flowPath);
+    }
   }, []);
 
   useEffect(() => {
@@ -324,6 +365,8 @@ export function useAuthAndRoleData() {
     personalReminders,
     calendarBanners,
     savedRecords,
+    leaveApprovalFlow,
+    leaveRequests,
     firebaseStorage,
   } = useWorkspaceListeners({
     authStatus,
@@ -334,6 +377,32 @@ export function useAuthAndRoleData() {
     roleConfigs,
     setRoleConfigs,
   });
+
+  const isLeaveApprover = useMemo(
+    () => isAccountLeaveApprover(currentAccount, leaveApprovalFlow),
+    [currentAccount, leaveApprovalFlow]
+  );
+
+  const effectiveRoleConfigs = useMemo<Record<OperationalRoleId, RoleConfig>>(() => {
+    const roles: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+    const merged = {} as Record<OperationalRoleId, RoleConfig>;
+    for (const rId of roles) {
+      const base = roleConfigs[rId] || DEFAULT_ROLE_CONFIGS[rId];
+      merged[rId] = {
+        ...base,
+        dayAdjustments: mergeApprovedLeavesIntoDayAdjustments(
+          rId,
+          base.dayAdjustments,
+          leaveRequests,
+          base.outlets
+        ),
+      };
+    }
+    return merged;
+  }, [roleConfigs, leaveRequests]);
+
+  const effectiveActiveConfig =
+    effectiveRoleConfigs[effectiveRoleId] || DEFAULT_ROLE_CONFIGS[effectiveRoleId];
 
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
@@ -385,7 +454,7 @@ export function useAuthAndRoleData() {
     currentAccount,
     effectiveRoleId,
     isAdminAccount,
-    activeConfig,
+    activeConfig: effectiveActiveConfig,
     workspaceData,
     days,
     canAccessMonthForWrite,
@@ -393,6 +462,8 @@ export function useAuthAndRoleData() {
 
   const {
     saveRoleConfig,
+    saveMasterOutletsAllRoles,
+    saveLeaveApprovalFlow,
     saveOpenUntilMonthAllRoles,
     togglePastMonthAllRoles,
     saveDayAdjustmentAllRoles,
@@ -427,11 +498,16 @@ export function useAuthAndRoleData() {
     createSavedRecord,
     updateSavedRecord,
     deleteSavedRecord,
+    createLeaveRequest,
+    reviewLeaveRequest,
+    cancelOwnLeaveRequest,
+    deleteLeaveRequest,
   } = useCalendarAndRecordsActions({
     currentAccount,
     effectiveRoleId,
     activeOutlets: activeConfig.outlets,
     calendarEvents,
+    leaveApprovalFlow,
   });
 
   return {
@@ -444,8 +520,9 @@ export function useAuthAndRoleData() {
     activeMonth: resolvedActiveMonth,
     setActiveMonth,
     selectableMonths,
-    roleConfigs,
-    activeConfig,
+    rawRoleConfigs: roleConfigs,
+    roleConfigs: effectiveRoleConfigs,
+    activeConfig: effectiveActiveConfig,
     days,
     store: workspaceData,
     allWorkspaces: adminAllWorkspaces,
@@ -456,6 +533,9 @@ export function useAuthAndRoleData() {
     personalReminders,
     calendarBanners,
     savedRecords,
+    leaveApprovalFlow,
+    leaveRequests,
+    isLeaveApprover,
     firebaseStorage,
     theme,
     toggleTheme,
@@ -467,6 +547,8 @@ export function useAuthAndRoleData() {
     updateVisit,
     saveVisitDay,
     saveRoleConfig,
+    saveMasterOutletsAllRoles,
+    saveLeaveApprovalFlow,
     saveOpenUntilMonthAllRoles,
     togglePastMonthAllRoles,
     saveDayAdjustmentAllRoles,
@@ -492,5 +574,9 @@ export function useAuthAndRoleData() {
     createSavedRecord,
     updateSavedRecord,
     deleteSavedRecord,
+    createLeaveRequest,
+    reviewLeaveRequest,
+    cancelOwnLeaveRequest,
+    deleteLeaveRequest,
   };
 }

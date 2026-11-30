@@ -144,7 +144,7 @@ describe('workspace helpers: PIC, visits, records, and locking', () => {
     assert.equal(filtered[0]?.refCode, 'SA26110001');
   });
 
-  it('merges monthly workspace slices and enforces day locking for non-admins', () => {
+  it('merges monthly workspace slices and enforces strict today-only day locking for non-admins', () => {
     const merged = mergeWorkspaceStates(
       { ent: { NKPM: { '2026-11-19|ham': { d: '2026-11-18', n: '', ts: 't1' } } }, visit: {} },
       { ent: { NKPM: { '2026-11-25|ham': { d: '2026-11-24', n: '', ts: 't2' } } }, visit: {} }
@@ -152,9 +152,13 @@ describe('workspace helpers: PIC, visits, records, and locking', () => {
     const store: OutletStoreState = { ...merged, start: '2026-11-01' };
     const days = ['2026-11-19', '2026-11-24', '2026-11-25'];
 
-    // Non-admin cannot edit past day once a newer day already has an entry, nor future days
+    // Non-admin can only edit today (2026-11-25); past filled (2026-11-19), past unfilled (2026-11-24), and future days are locked
     assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-19', '2026-11-25', false), false);
+    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-24', '2026-11-25', false), false);
     assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-25', '2026-11-25', false), true);
+    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-26', '2026-11-25', false), false);
+    // Admin can edit any past or today date
     assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-19', '2026-11-25', true), true);
+    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-24', '2026-11-25', true), true);
   });
 });

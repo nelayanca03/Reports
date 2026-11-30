@@ -99,7 +99,7 @@ export function AdminDayAdjustmentsSection({
       ...(adjScope === 'person' ? { pic: effectivePic.trim().toUpperCase() } : {}),
       dateFrom: normFrom,
       dateTo: normTo,
-      ...(note.trim() ? { note: note.trim().slice(0, 100) } : {}),
+      ...(note.trim() ? { note: note.trim().toUpperCase().slice(0, 100) } : {}),
     };
 
     if (adjScope === 'all') {
@@ -210,9 +210,9 @@ export function AdminDayAdjustmentsSection({
                 type="text"
                 required
                 value={adjPic}
-                onChange={(e) => setAdjPic(e.target.value)}
-                placeholder="Nama PIC (contoh: PETER)"
-                className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                onChange={(e) => setAdjPic(e.target.value.toUpperCase())}
+                placeholder="NAMA PIC (CONTOH: PETER)"
+                className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               />
             )}
           </div>
@@ -263,9 +263,9 @@ export function AdminDayAdjustmentsSection({
             type="text"
             maxLength={100}
             value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Contoh: Cuti tahunan, Off pengganti lembur, Libur Hari Raya..."
-            className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            onChange={(e) => setNote(e.target.value.toUpperCase())}
+            placeholder="CONTOH: CUTI TAHUNAN, OFF PENGGANTI LEMBUR, LIBUR HARI RAYA..."
+            className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           />
         </div>
 

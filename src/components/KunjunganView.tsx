@@ -46,6 +46,7 @@ interface KunjunganViewProps {
       notificationDismissed?: boolean;
       targetPic?: string;
       forceGlobal?: boolean;
+      occurrenceDate?: string;
     }
   ) => Promise<void>;
   onJumpToInput: (person: string, outlet: string, day: string) => void;
@@ -236,7 +237,7 @@ export function KunjunganView({
           ? {
               ...row,
               ...patch,
-              n: (patch.n !== undefined ? patch.n : row.n).slice(0, 100),
+              n: (patch.n !== undefined ? patch.n : row.n).toUpperCase().slice(0, 100),
             }
           : row
       )
@@ -289,6 +290,7 @@ export function KunjunganView({
         cancelReason: '',
         notificationDismissed: true,
         targetPic: activePerson,
+        occurrenceDate: activeDay,
       });
       setSavedNotice(`Jam pulang assign (${entry.outlet}) tersimpan: ${rawTime} WIB.`);
     } catch (err) {
@@ -307,9 +309,10 @@ export function KunjunganView({
       await onUpdateAssignResponse(entry.assignEventId, {
         assignStatus: 'cancelled',
         returnTime: '',
-        cancelReason: 'Tidak jadi pergi',
+        cancelReason: 'TIDAK JADI PERGI',
         notificationDismissed: true,
         targetPic: activePerson,
+        occurrenceDate: activeDay,
       });
       setSavedNotice(`Assign (${entry.outlet}) ditandai tidak jadi pergi (0 kunjungan).`);
     } catch (err) {

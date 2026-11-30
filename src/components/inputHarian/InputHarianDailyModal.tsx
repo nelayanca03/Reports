@@ -203,7 +203,9 @@ export function InputHarianDailyModal({
                       ? `Hari Minggu — Libur Input (${fmtDateLong(selectedDay)})`
                       : selectedDayIsFuture
                         ? `Akses Ditutup (${fmtDateLong(selectedDay)})`
-                        : `Sudah Terisi (${fmtDateLong(selectedDay)})`}
+                        : selectedDayAlreadyFilled
+                          ? `Sudah Terisi (${fmtDateLong(selectedDay)})`
+                          : `Tanggal Lampau Terkunci (${fmtDateLong(selectedDay)})`}
                   </span>
                   <span className="mx-1.5 text-slate-400 dark:text-slate-600" aria-hidden="true">
                     ·
@@ -215,7 +217,7 @@ export function InputHarianDailyModal({
                         ? 'Tanggal H+1 dari hari ini dan seterusnya tetap dikunci.'
                         : selectedDayAlreadyFilled
                           ? `Data ${activeOutlet} untuk tanggal ini sudah terisi sebelumnya sehingga dikunci.`
-                          : 'Tanggal ini hanya baca.'}
+                          : 'Penginputan user hanya dibuka pada tanggal hari ini. Hubungi Admin jika perlu mengisi tanggal lampau.'}
                   </span>
                 </div>
               </div>

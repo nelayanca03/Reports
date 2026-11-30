@@ -1,13 +1,21 @@
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
+  ArrowUpDown,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Copy,
   Database,
   Download,
   Eye,
+  FileCode,
   FileJson,
+  FileSpreadsheet,
+  FileText,
   RotateCcw,
   Search,
   Trash2,
@@ -21,11 +29,13 @@ import {
   CalendarEvent,
   FullUserResetSummary,
   InputLogEntry,
+  LeaveRequest,
   OperationalRoleId,
   OutletStoreState,
   RoleConfig,
   SavedRecord,
 } from '../types/outlet';
+import { CSV_PRESET_OPTIONS } from '../utils/exportDataset';
 import {
   EXPORT_REPORT_OPTIONS,
   ExportPeriod,
@@ -33,8 +43,11 @@ import {
   buildExportReport,
   buildMonthOptions,
   buildWeekOptions,
+  reportTableToCsv,
+  reportTableToJson,
+  reportTableToTsv,
 } from '../utils/exportReports';
-import { downloadXlsxWorkbook } from '../utils/exportXlsx';
+import { XlsxSheetInput, downloadXlsxWorkbook } from '../utils/exportXlsx';
 import { fetchAllInputLogs } from '../utils/fetchAllInputLogs';
 import { ML_MODULE_DEFINITIONS, MlModuleId } from '../utils/mlInsights';
 import {
@@ -53,6 +66,7 @@ import {
   yesterdayIso,
 } from '../utils/outletLogic';
 import { AdminDatasetPanel } from './AdminDatasetPanel';
+import { AdminPivotBuilderPanel } from './AdminPivotBuilderPanel';
 import { AdminFullResetSection } from './admin/AdminFullResetSection';
 import { ConfirmModal } from './ConfirmModal';
 import { MlInsightsPanel } from './MlInsightsPanel';
@@ -66,6 +80,7 @@ interface AdminExportToolsProps {
   inputLogs: InputLogEntry[];
   savedRecords?: SavedRecord[];
   calendarEvents?: CalendarEvent[];
+  leaveRequests?: LeaveRequest[];
   managedAccounts?: AccountProfile[];
   days: string[];
   activeMonth: string;
@@ -101,7 +116,7 @@ type DirectoryEntry =
     }
   | {
       id: string;
-      kind: 'dataset' | 'backup' | 'reset' | 'reset_all';
+      kind: 'pivot' | 'dataset' | 'executive_bundle' | 'backup' | 'reset' | 'reset_all';
       category: string;
       label: string;
       description: string;
@@ -112,8 +127,6 @@ interface DirectoryCategory {
   title: string;
   items: DirectoryEntry[];
 }
-
-const PREVIEW_PAGE_SIZE = 15;
 
 function buildReportDirectoryRows(activeMonthLabel: string, roleLabel: string): DirectoryCategory[][] {
   const toReportItem = (category: string, id: ExportReportId): DirectoryEntry => {
@@ -147,8 +160,10 @@ function buildReportDirectoryRows(activeMonthLabel: string, roleLabel: string): 
       title: 'Laporan Harian',
       items: [
         toReportItem('Laporan Harian', 'harian_pending'),
+        toReportItem('Laporan Harian', 'harian_belum_input'),
         toReportItem('Laporan Harian', 'harian_pic_summary'),
         toReportItem('Laporan Harian', 'harian_detail'),
+        toReportItem('Laporan Harian', 'harian_backfill_rapel'),
         toReportItem('Laporan Harian', 'harian_audit_log'),
       ],
     },
@@ -157,6 +172,7 @@ function buildReportDirectoryRows(activeMonthLabel: string, roleLabel: string): 
       title: 'Laporan Mingguan',
       items: [
         toReportItem('Laporan Mingguan', 'mingguan_matrix'),
+        toReportItem('Laporan Mingguan', 'mingguan_outlet_health'),
         toReportItem('Laporan Mingguan', 'mingguan_visit'),
         toReportItem('Laporan Mingguan', 'mingguan_leaderboard'),
       ],
@@ -167,7 +183,12 @@ function buildReportDirectoryRows(activeMonthLabel: string, roleLabel: string): 
       items: [
         toReportItem('Laporan Bulanan', 'bulanan_kpi'),
         toReportItem('Laporan Bulanan', 'bulanan_all_tasks'),
+        toReportItem('Laporan Bulanan', 'bulanan_matrix_kalender'),
+        toReportItem('Laporan Bulanan', 'bulanan_sla_task'),
         toReportItem('Laporan Bulanan', 'bulanan_visit_category'),
+        toReportItem('Laporan Bulanan', 'bulanan_cuti_adjustment'),
+        toReportItem('Laporan Bulanan', 'bulanan_assign_realisasi'),
+        toReportItem('Laporan Bulanan', 'bulanan_saved_records'),
       ],
     },
     {
@@ -175,12 +196,28 @@ function buildReportDirectoryRows(activeMonthLabel: string, roleLabel: string): 
       title: 'Dataset & Cadangan',
       items: [
         {
+          id: 'tool:pivot',
+          kind: 'pivot',
+          category: 'Dataset & Cadangan',
+          label: 'Studio Olah Data & Pivot Kustom',
+          description:
+            'Matriks Pivot 2D (Baris × Kolom), Group-By Multi-Metrik, & Filter Kondisi kustom dari seluruh tabel data.',
+        },
+        {
           id: 'tool:dataset',
           kind: 'dataset',
           category: 'Dataset & Cadangan',
-          label: 'Dataset Mentah Multi-Sheet (XLSX)',
+          label: 'Dataset Star-Schema (12 Tabel)',
           description:
-            'Ekspor 9 tabel fakta & dimensi (Star Schema) siap olah untuk Excel, Power BI, Looker Studio, atau Python.',
+            'Unduh Workbook XLSX Multi-Sheet, Paket ZIP CSV, JSON, atau Salin TSV untuk Excel, Power BI, Looker Studio, atau Python.',
+        },
+        {
+          id: 'tool:executive_bundle',
+          kind: 'executive_bundle',
+          category: 'Dataset & Cadangan',
+          label: 'Unduh Paket Eksekutif (.xlsx 7 Sheet)',
+          description:
+            '1-Klik bundel KPI PIC, Semua Tugas, Matriks Kalender, Analisis SLA Tugas, Frekuensi Kunjungan, Cuti & Assign Kalender.',
         },
         {
           id: 'tool:backup',
@@ -256,6 +293,7 @@ export function AdminExportTools({
   inputLogs,
   savedRecords = [],
   calendarEvents = [],
+  leaveRequests = [],
   managedAccounts = [],
   days,
   activeMonth,
@@ -359,6 +397,10 @@ export function AdminExportTools({
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'UPDATE' | 'PENDING'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [previewPage, setPreviewPage] = useState<number>(1);
+  const [previewPageSize, setPreviewPageSize] = useState<number>(15);
+  const [sortColIdx, setSortColIdx] = useState<number | null>(null);
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [copiedReportTsv, setCopiedReportTsv] = useState<boolean>(false);
   const [prevConfigRoleId, setPrevConfigRoleId] = useState<OperationalRoleId>(config.roleId);
   const [prevActiveMonth, setPrevActiveMonth] = useState<string>(activeMonth);
 
@@ -435,6 +477,7 @@ export function AdminExportTools({
 
   const handleOpenEntry = (entry: DirectoryEntry) => {
     setFeedback(null);
+    setSortColIdx(null);
     if (entry.kind === 'report') {
       setPeriod(entry.period);
       setReportId(entry.reportId);
@@ -500,6 +543,9 @@ export function AdminExportTools({
       roleConfigs,
       allWorkspaces,
       inputLogs: effectiveInputLogs,
+      leaveRequests,
+      calendarEvents,
+      savedRecords,
       availableDays: scopedDays,
       today,
       targetDay: effectiveTargetDay,
@@ -520,6 +566,9 @@ export function AdminExportTools({
     roleConfigs,
     allWorkspaces,
     effectiveInputLogs,
+    leaveRequests,
+    calendarEvents,
+    savedRecords,
     scopedDays,
     today,
     effectiveTargetDay,
@@ -534,38 +583,191 @@ export function AdminExportTools({
     searchQuery,
   ]);
 
-  const totalPreviewPages = Math.max(1, Math.ceil(report.rows.length / PREVIEW_PAGE_SIZE));
+  const sortedReportRows = useMemo(() => {
+    if (sortColIdx === null || sortColIdx < 0 || sortColIdx >= report.columns.length) {
+      return report.rows;
+    }
+    const idx = sortColIdx;
+    return [...report.rows].sort((a, b) => {
+      const va = a.cells[idx];
+      const vb = b.cells[idx];
+      if (typeof va === 'number' && typeof vb === 'number') {
+        return sortDir === 'asc' ? va - vb : vb - va;
+      }
+      const sa = String(va ?? '');
+      const sb = String(vb ?? '');
+      return sortDir === 'asc'
+        ? sa.localeCompare(sb, 'id', { numeric: true })
+        : sb.localeCompare(sa, 'id', { numeric: true });
+    });
+  }, [report.rows, report.columns.length, sortColIdx, sortDir]);
+
+  const reportSummaryStats = useMemo(() => {
+    let updateCount = 0;
+    let pendingCount = 0;
+    for (const r of sortedReportRows) {
+      if (r.status === 'UPDATE') updateCount += 1;
+      else if (r.status === 'PENDING') pendingCount += 1;
+    }
+    const total = sortedReportRows.length;
+    return {
+      total,
+      updateCount,
+      pendingCount,
+      hasStatusCounts: updateCount > 0 || pendingCount > 0,
+      updatePct: total > 0 ? Math.round((updateCount / total) * 100) : 0,
+      pendingPct: total > 0 ? Math.round((pendingCount / total) * 100) : 0,
+    };
+  }, [sortedReportRows]);
+
+  const effectivePageSize = previewPageSize <= 0 ? Math.max(1, sortedReportRows.length) : previewPageSize;
+  const totalPreviewPages = Math.max(1, Math.ceil(sortedReportRows.length / effectivePageSize));
   const safePreviewPage = Math.min(previewPage, totalPreviewPages);
-  const previewStart = report.rows.length === 0 ? 0 : (safePreviewPage - 1) * PREVIEW_PAGE_SIZE;
-  const previewEnd = Math.min(previewStart + PREVIEW_PAGE_SIZE, report.rows.length);
-  const previewRows = report.rows.slice(previewStart, previewEnd);
+  const previewStart = sortedReportRows.length === 0 ? 0 : (safePreviewPage - 1) * effectivePageSize;
+  const previewEnd = Math.min(previewStart + effectivePageSize, sortedReportRows.length);
+  const previewRows = sortedReportRows.slice(previewStart, previewEnd);
 
   const hasSubFilters =
     effectivePicFilter !== 'ALL' ||
     effectiveOutletFilter !== 'ALL' ||
     statusFilter !== 'ALL' ||
-    Boolean(searchQuery.trim());
+    Boolean(searchQuery.trim()) ||
+    sortColIdx !== null;
 
   const handleResetFilters = () => {
     setPicFilter('ALL');
     setOutletFilter('ALL');
     setStatusFilter('ALL');
     setSearchQuery('');
+    setSortColIdx(null);
+    setPreviewPage(1);
+  };
+
+  const handleToggleSortCol = (colIdx: number) => {
+    if (sortColIdx === colIdx) {
+      if (sortDir === 'asc') {
+        setSortDir('desc');
+      } else {
+        setSortColIdx(null);
+      }
+    } else {
+      setSortColIdx(colIdx);
+      setSortDir('asc');
+    }
     setPreviewPage(1);
   };
 
   const handleDownloadPreviewXlsx = () => {
-    if (report.rows.length === 0) return;
+    if (sortedReportRows.length === 0) return;
     downloadXlsxWorkbook(report.filename, [
       {
         name: activeReportMeta.label,
         columns: report.columns,
-        rows: report.rows.map((r) => r.cells),
+        rows: sortedReportRows.map((r) => r.cells),
       },
     ]);
     setFeedback({
       type: 'ok',
-      message: `${activeReportMeta.label} (${report.rows.length} baris) berhasil diunduh ke XLSX.`,
+      message: `${activeReportMeta.label} (${sortedReportRows.length} baris) berhasil diunduh ke XLSX.`,
+    });
+  };
+
+  const handleDownloadPreviewCsv = (presetKey: 'excel_id' | 'standard') => {
+    if (sortedReportRows.length === 0) return;
+    const preset = CSV_PRESET_OPTIONS[presetKey];
+    const presetLabel =
+      presetKey === 'excel_id' ? 'Excel Indonesia (;)' : 'CSV Standar (,)';
+    const csvContent = reportTableToCsv(report.columns, sortedReportRows, {
+      delimiter: preset.delimiter,
+      bom: preset.bom,
+    });
+    const csvFilename = report.filename.replace(/\.xlsx$/i, '') + '.csv';
+    downloadTextFile(csvFilename, csvContent, 'text/csv;charset=utf-8');
+    setFeedback({
+      type: 'ok',
+      message: `${activeReportMeta.label} (${sortedReportRows.length} baris) berhasil diunduh ke CSV (${presetLabel}).`,
+    });
+  };
+
+  const handleDownloadPreviewJson = () => {
+    if (sortedReportRows.length === 0) return;
+    const jsonContent = reportTableToJson(report.columns, sortedReportRows, {
+      reportId,
+      subtitle: report.subtitle,
+    });
+    const jsonFilename = report.filename.replace(/\.xlsx$/i, '') + '.json';
+    downloadTextFile(jsonFilename, jsonContent, 'application/json;charset=utf-8');
+    setFeedback({
+      type: 'ok',
+      message: `${activeReportMeta.label} (${sortedReportRows.length} baris) berhasil diunduh ke JSON.`,
+    });
+  };
+
+  const handleCopyPreviewTsv = async () => {
+    if (sortedReportRows.length === 0) return;
+    const tsvContent = reportTableToTsv(report.columns, sortedReportRows);
+    try {
+      await navigator.clipboard.writeText(tsvContent);
+      setCopiedReportTsv(true);
+      setTimeout(() => setCopiedReportTsv(false), 2500);
+      setFeedback({
+        type: 'ok',
+        message: `${activeReportMeta.label} (${sortedReportRows.length} baris) disalin ke clipboard (siap paste ke Excel / Google Sheets / WhatsApp).`,
+      });
+    } catch {
+      setFeedback({
+        type: 'err',
+        message: 'Gagal menyalin tabel ke clipboard.',
+      });
+    }
+  };
+
+  const handleDownloadExecutiveBundleXlsx = () => {
+    const bundleReportIds: { id: ExportReportId; sheetName: string }[] = [
+      { id: 'bulanan_kpi', sheetName: 'Scorecard KPI PIC' },
+      { id: 'bulanan_all_tasks', sheetName: 'Rekap Semua Tugas' },
+      { id: 'bulanan_matrix_kalender', sheetName: 'Matriks Kalender' },
+      { id: 'bulanan_sla_task', sheetName: 'Analisis SLA Tugas' },
+      { id: 'bulanan_visit_category', sheetName: 'Frekuensi Kunjungan' },
+      { id: 'bulanan_cuti_adjustment', sheetName: 'Cuti & Adjustment' },
+      { id: 'bulanan_assign_realisasi', sheetName: 'Audit Assign Kalender' },
+    ];
+
+    const sheets: XlsxSheetInput[] = bundleReportIds.map(({ id, sheetName }) => {
+      const built = buildExportReport({
+        reportId: id,
+        roleFilter: 'ALL',
+        roleConfigs,
+        allWorkspaces,
+        inputLogs: effectiveInputLogs,
+        leaveRequests,
+        calendarEvents,
+        savedRecords,
+        availableDays: scopedDays,
+        today,
+        targetDay: effectiveTargetDay,
+        dateMode: 'single',
+        rangeFrom,
+        rangeTo,
+        weekOption: activeWeekOption,
+        monthOption: activeMonthOption,
+        picFilter: 'ALL',
+        outletFilter: 'ALL',
+        statusFilter: 'ALL',
+        searchQuery: '',
+      });
+      return {
+        name: sheetName,
+        columns: built.columns,
+        rows: built.rows.map((r) => r.cells),
+      };
+    });
+
+    const mKey = activeMonthOption?.key || activeMonth;
+    downloadXlsxWorkbook(`paket-eksekutif-semua-divisi-${mKey}.xlsx`, sheets);
+    setFeedback({
+      type: 'ok',
+      message: `Paket Eksekutif Lengkap (${sheets.length} sheet: KPI PIC, Rekap Tugas, Matriks Kalender, SLA Tugas, Kunjungan, Cuti & Assign) periode ${mKey} berhasil diunduh ke XLSX.`,
     });
   };
 
@@ -623,7 +825,7 @@ export function AdminExportTools({
       {/* DIRECTORY INDEX VIEW */}
       {!selectedEntry && (
         <section className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          {/* Top Header + Search Bar (inspired by clean ERP Reports Directory) */}
+          {/* Top Header + Search Bar */}
           <div className="flex flex-col gap-3 border-b border-slate-200 px-6 py-5 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
             <div>
               <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
@@ -656,6 +858,28 @@ export function AdminExportTools({
               )}
             </div>
           </div>
+
+          {feedback && (
+            <div className="px-6 pt-4">
+              <div
+                role="status"
+                className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm ${
+                  feedback.type === 'ok'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300'
+                    : 'border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300'
+                }`}
+              >
+                <span>{feedback.message}</span>
+                <button
+                  type="button"
+                  onClick={() => setFeedback(null)}
+                  className="text-xs font-medium underline"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Categorized Multi-Column Directory */}
           <div className="px-6 py-6">
@@ -788,9 +1012,30 @@ export function AdminExportTools({
               {/* Filter Controls */}
               <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/35">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    Filter Laporan
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Filter & Ganti Cepat Laporan
+                    </span>
+                    <select
+                      aria-label="Ganti cepat jenis laporan"
+                      value={reportId}
+                      onChange={(e) => {
+                        const nextId = e.target.value as ExportReportId;
+                        const foundEntry = allEntries.find(
+                          (item) => item.kind === 'report' && item.reportId === nextId
+                        );
+                        if (foundEntry) handleOpenEntry(foundEntry);
+                      }}
+                      className="min-h-[30px] rounded-md border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-blue-700 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-blue-400"
+                    >
+                      {EXPORT_REPORT_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          [{opt.period.toUpperCase()}] {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
                   <div className="flex flex-wrap items-center gap-3">
                     {period === 'bulanan' && (
                       <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900">
@@ -831,7 +1076,7 @@ export function AdminExportTools({
                         className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline dark:text-blue-400"
                       >
                         <RotateCcw className="h-3 w-3" />
-                        <span>Reset Filter</span>
+                        <span>Reset Filter & Urutan</span>
                       </button>
                     )}
                   </div>
@@ -1061,48 +1306,125 @@ export function AdminExportTools({
                 </div>
               </div>
 
-              {/* Live Preview Header & Download */}
+              {/* Live Preview Header, Quick Summary Bar & Multi-Format Export */}
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <Eye className="h-4 w-4 text-blue-700 dark:text-blue-400" />
                   <div>
                     <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Pratinjau Data
+                      Pratinjau Data (Klik header kolom untuk mengurutkan)
                     </h2>
-                    <p className="text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                      {report.subtitle} · {report.rows.length} baris · {report.columns.length} kolom
-                    </p>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                      <span>{report.subtitle}</span>
+                      <span>·</span>
+                      <span className="font-semibold text-slate-700 dark:text-slate-200">
+                        {reportSummaryStats.total} baris × {report.columns.length} kolom
+                      </span>
+                      {reportSummaryStats.hasStatusCounts && (
+                        <>
+                          <span>·</span>
+                          <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                            UPDATE: {reportSummaryStats.updateCount} ({reportSummaryStats.updatePct}%)
+                          </span>
+                          <span>·</span>
+                          <span className="font-semibold text-red-600 dark:text-red-400">
+                            PENDING: {reportSummaryStats.pendingCount} ({reportSummaryStats.pendingPct}%)
+                          </span>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5">
-                  {reportId === 'harian_audit_log' && serverLogs === null && (
-                    <button
-                      type="button"
-                      disabled={serverLogsLoading}
-                      onClick={() => void handleLoadAllLogs()}
-                      className="inline-flex min-h-[38px] items-center whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                    >
-                      {serverLogsLoading
-                        ? `Memuat log (${serverLogsProgress})...`
-                        : 'Muat Seluruh Log Server'}
-                    </button>
-                  )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {(reportId === 'harian_audit_log' || reportId === 'harian_backfill_rapel') &&
+                    serverLogs === null && (
+                      <button
+                        type="button"
+                        disabled={serverLogsLoading}
+                        onClick={() => void handleLoadAllLogs()}
+                        className="inline-flex min-h-[36px] items-center whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                      >
+                        {serverLogsLoading
+                          ? `Memuat log (${serverLogsProgress})...`
+                          : 'Muat Seluruh Log Server'}
+                      </button>
+                    )}
+
+                  <select
+                    aria-label="Baris per halaman"
+                    value={previewPageSize}
+                    onChange={(e) => {
+                      setPreviewPageSize(Number(e.target.value));
+                      setPreviewPage(1);
+                    }}
+                    className="min-h-[36px] rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <option value={15}>15 baris / hal</option>
+                    <option value={50}>50 baris / hal</option>
+                    <option value={100}>100 baris / hal</option>
+                    <option value={0}>Tampilkan Semua</option>
+                  </select>
+
                   <button
                     type="button"
-                    disabled={report.rows.length === 0}
+                    disabled={sortedReportRows.length === 0}
                     onClick={handleDownloadPreviewXlsx}
-                    className="inline-flex min-h-[40px] items-center gap-2 whitespace-nowrap rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:bg-blue-600 dark:hover:bg-blue-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:bg-blue-600 dark:hover:bg-blue-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
                   >
-                    <Download className="h-4 w-4 shrink-0" />
-                    <span>Unduh XLSX ({report.rows.length} baris)</span>
+                    <Download className="h-3.5 w-3.5 shrink-0" />
+                    <span>Unduh XLSX ({sortedReportRows.length})</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={sortedReportRows.length === 0}
+                    onClick={() => handleDownloadPreviewCsv('excel_id')}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    <FileText className="h-3.5 w-3.5 shrink-0" />
+                    <span>CSV (;)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={sortedReportRows.length === 0}
+                    onClick={() => handleDownloadPreviewCsv('standard')}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    <FileText className="h-3.5 w-3.5 shrink-0" />
+                    <span>CSV (,)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={sortedReportRows.length === 0}
+                    onClick={handleDownloadPreviewJson}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    <FileCode className="h-3.5 w-3.5 shrink-0" />
+                    <span>JSON</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={sortedReportRows.length === 0}
+                    onClick={() => void handleCopyPreviewTsv()}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    {copiedReportTsv ? (
+                      <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>{copiedReportTsv ? 'Tersalin!' : 'Salin Tabel'}</span>
                   </button>
                 </div>
               </div>
 
               {/* Preview Table */}
               <div className="mt-3 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800">
-                {report.rows.length === 0 ? (
+                {sortedReportRows.length === 0 ? (
                   <div className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
                     Tidak ada data yang sesuai dengan filter saat ini.
                   </div>
@@ -1111,11 +1433,29 @@ export function AdminExportTools({
                     <table className="w-full min-w-[760px] border-collapse text-left text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 bg-slate-50/90 font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
-                          {report.columns.map((col, cIdx) => (
-                            <th key={`${col}-${cIdx}`} className="px-3.5 py-2.5 whitespace-nowrap">
-                              {col}
-                            </th>
-                          ))}
+                          {report.columns.map((col, cIdx) => {
+                            const isSorted = sortColIdx === cIdx;
+                            return (
+                              <th key={`${col}-${cIdx}`} className="px-3.5 py-2.5 whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleSortCol(cIdx)}
+                                  className="inline-flex items-center gap-1 font-semibold hover:text-blue-700 dark:hover:text-blue-400"
+                                >
+                                  <span>{col}</span>
+                                  {isSorted ? (
+                                    sortDir === 'asc' ? (
+                                      <ArrowUp className="h-3 w-3 text-blue-700 dark:text-blue-400" />
+                                    ) : (
+                                      <ArrowDown className="h-3 w-3 text-blue-700 dark:text-blue-400" />
+                                    )
+                                  ) : (
+                                    <ArrowUpDown className="h-3 w-3 opacity-35" />
+                                  )}
+                                </button>
+                              </th>
+                            );
+                          })}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1155,7 +1495,7 @@ export function AdminExportTools({
                 {totalPreviewPages > 1 && (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/50 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-800/20">
                     <span className="text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                      Preview baris {previewStart + 1}–{previewEnd} dari {report.rows.length} (Hal {safePreviewPage}/{totalPreviewPages})
+                      Preview baris {previewStart + 1}–{previewEnd} dari {sortedReportRows.length} (Hal {safePreviewPage}/{totalPreviewPages})
                     </span>
                     <div className="flex items-center gap-1.5">
                       <button
@@ -1183,7 +1523,24 @@ export function AdminExportTools({
             </section>
           )}
 
-          {/* 2. FOCUSED ML MODULE VIEW */}
+          {/* 2. STUDIO OLAH DATA & PIVOT KUSTOM VIEW */}
+          {selectedEntry.kind === 'pivot' && (
+            <AdminPivotBuilderPanel
+              activeRoleId={config.roleId}
+              activeMonth={activeMonth}
+              roleConfigs={roleConfigs}
+              allWorkspaces={allWorkspaces}
+              inputLogs={effectiveInputLogs}
+              savedRecords={savedRecords}
+              calendarEvents={calendarEvents}
+              leaveRequests={leaveRequests}
+              managedAccounts={managedAccounts}
+              selectableMonths={selectableMonths}
+              days={days}
+            />
+          )}
+
+          {/* 3. FOCUSED ML MODULE VIEW */}
           {selectedEntry.kind === 'ml' && (
             <MlInsightsPanel
               key={selectedEntry.mlModuleId}
@@ -1203,7 +1560,7 @@ export function AdminExportTools({
             />
           )}
 
-          {/* 3. RAW DATASET VIEW */}
+          {/* 4. RAW DATASET VIEW */}
           {selectedEntry.kind === 'dataset' && (
             <AdminDatasetPanel
               activeRoleId={config.roleId}
@@ -1213,6 +1570,7 @@ export function AdminExportTools({
               inputLogs={effectiveInputLogs}
               savedRecords={savedRecords}
               calendarEvents={calendarEvents}
+              leaveRequests={leaveRequests}
               managedAccounts={managedAccounts}
               selectableMonths={selectableMonths}
               days={days}
@@ -1224,7 +1582,55 @@ export function AdminExportTools({
             />
           )}
 
-          {/* 4. BACKUP JSON VIEW */}
+          {/* 4b. EXECUTIVE BUNDLE 7-SHEET XLSX VIEW */}
+          {selectedEntry.kind === 'executive_bundle' && (
+            <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="max-w-2xl">
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                    Unduh Paket Eksekutif (.xlsx 7 Sheet)
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                    Bundel lengkap 7 laporan utama seluruh divisi dalam satu file Microsoft Excel (.xlsx): Scorecard KPI PIC, Rekap Semua Tugas, Matriks Kalender Bulanan, Analisis SLA Tugas, Frekuensi Kunjungan per Kategori, Rekap Cuti & Adjustment Hari Kerja, serta Audit Assign Kalender vs Realisasi Kunjungan.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-end gap-3">
+                  <div>
+                    <label
+                      htmlFor="exec-bundle-month"
+                      className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400"
+                    >
+                      Pilih Periode Bulan
+                    </label>
+                    <select
+                      id="exec-bundle-month"
+                      value={effectiveMonthKey}
+                      onChange={(e) => setSelectedMonthKey(e.target.value)}
+                      className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    >
+                      {monthOptions.map((m) => (
+                        <option key={m.key} value={m.key}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadExecutiveBundleXlsx}
+                    className="inline-flex min-h-[40px] items-center gap-2 whitespace-nowrap rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+                  >
+                    <FileSpreadsheet className="h-4 w-4 shrink-0" />
+                    <span>Unduh Paket Eksekutif (.xlsx 7 Sheet)</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* 5. BACKUP JSON VIEW */}
           {selectedEntry.kind === 'backup' && (
             <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -1263,7 +1669,7 @@ export function AdminExportTools({
             </section>
           )}
 
-          {/* 5. RESET DATA BULAN VIEW */}
+          {/* 6. RESET DATA BULAN VIEW */}
           {selectedEntry.kind === 'reset' && (
             <>
               <section className="rounded-xl border border-red-200 bg-white p-5 dark:border-red-900/60 dark:bg-slate-900">
@@ -1306,7 +1712,7 @@ export function AdminExportTools({
             </>
           )}
 
-          {/* 6. RESET SEMUA DATA INPUT USER (PASSWORD PROTECTED) */}
+          {/* 7. RESET SEMUA DATA INPUT USER (PASSWORD PROTECTED) */}
           {selectedEntry.kind === 'reset_all' && onSaveResetPassword && onResetAllUserInputData && (
             <AdminFullResetSection
               isPrimaryAdmin={isPrimaryAdmin}
@@ -1339,7 +1745,7 @@ export function AdminExportTools({
           <Database className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
           <div>
             <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Ekspor Laporan, Cadangan JSON & Reset Bulan (Khusus Admin)
+              Pusat Olah Data, Pivot, Ekspor Laporan & Cadangan JSON (Khusus Admin)
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400">
               {totalEntriesCount} entri harian · {totalVisitsCount} kunjungan tercatat · Periode {fmtDate(days[0])} – {fmtDateLong(days[days.length - 1])}

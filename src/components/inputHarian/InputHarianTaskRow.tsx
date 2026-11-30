@@ -322,14 +322,14 @@ export function InputHarianTaskRow({
           disabled={!canEditDay}
           aria-label={`Keterangan ${def.label}`}
           value={displayN}
-          placeholder={canEditDay ? 'Keterangan (maks. 100 huruf)' : 'Terkunci'}
+          placeholder={canEditDay ? 'KETERANGAN (MAKS. 100 HURUF)' : 'Terkunci'}
           onChange={(e) =>
             onSetDraft(def.key, calc.d, calc.n, {
-              n: e.target.value.slice(0, 100),
+              n: e.target.value.toUpperCase().slice(0, 100),
               cleared: false,
             })
           }
-          className="min-h-[38px] w-full min-w-[160px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:disabled:border-slate-700/70 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500"
+          className="min-h-[38px] w-full min-w-[160px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs uppercase text-slate-900 placeholder:text-slate-400 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:disabled:border-slate-700/70 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500"
         />
       </td>
     </tr>

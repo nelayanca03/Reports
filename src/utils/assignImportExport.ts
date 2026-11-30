@@ -678,10 +678,13 @@ export function parseAssignImportRows(
       (isWildcardPic && Boolean(parsedRoleFromCol)) ||
       (!parsedRoleFromCol && Boolean(parsedRoleFromPic));
 
-    const title = (rawTitle || (rawOutlet ? `Kunjungan ${rawOutlet}` : 'Assign Kunjungan')).slice(
-      0,
-      120
-    );
+    const cleanOutletUpper = rawOutlet.toUpperCase().slice(0, 40);
+    const title = (
+      rawTitle || (cleanOutletUpper ? `KUNJUNGAN ${cleanOutletUpper}` : 'ASSIGN KUNJUNGAN')
+    )
+      .toUpperCase()
+      .slice(0, 120);
+    const cleanNotesUpper = rawNotes.toUpperCase().slice(0, 500);
 
     if (isDivisionRow) {
       const targetDivision = parsedRoleFromCol || parsedRoleFromPic;
@@ -703,9 +706,9 @@ export function parseAssignImportRows(
         assignedPicUpper: '',
         assignedRole: targetDivision,
         assignedEmail: '',
-        assignedOutlet: rawOutlet.slice(0, 40),
+        assignedOutlet: cleanOutletUpper,
         title,
-        notes: rawNotes.slice(0, 500),
+        notes: cleanNotesUpper,
       });
       return;
     }
@@ -728,13 +731,13 @@ export function parseAssignImportRows(
       startTime,
       assignScope: 'pic',
       assignedDivision: '',
-      assignedPic: (matchedPic?.pic || rawPic).slice(0, 60),
-      assignedPicUpper: (matchedPic?.picUpper || picUpper).slice(0, 60),
+      assignedPic: (matchedPic?.pic || rawPic).toUpperCase().slice(0, 60),
+      assignedPicUpper: (matchedPic?.picUpper || picUpper).toUpperCase().slice(0, 60),
       assignedRole: parsedRole,
       assignedEmail: (matchedPic?.email || '').slice(0, 120),
-      assignedOutlet: rawOutlet.slice(0, 40),
+      assignedOutlet: cleanOutletUpper,
       title,
-      notes: rawNotes.slice(0, 500),
+      notes: cleanNotesUpper,
     });
   });
 

@@ -19,6 +19,7 @@ import {
   canAccountManageCalendarAssigns,
   canUserViewCalendarEvent,
   getAssignableRolesForAccount,
+  getEffectiveAssignResponse,
   getPendingAssignNotifications,
   mergeAssignsIntoVisitMap,
   resolveAllAssignablePics,
@@ -211,7 +212,8 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.equal(parsedCsv.errors.length, 0);
     assert.equal(parsedCsv.validRows.length, 1);
     assert.equal(parsedCsv.validRows[0].assignScope, 'pic');
-    assert.equal(parsedCsv.validRows[0].title, 'Cek SO, Harian');
+    assert.equal(parsedCsv.validRows[0].title, 'CEK SO, HARIAN');
+    assert.equal(parsedCsv.validRows[0].notes, 'PRIORITAS');
 
     // Division assign row in CSV (PIC = SEMUA or blank + Divisi filled)
     const divCsv =
@@ -295,7 +297,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.equal(parsedSelfClosing.errors.length, 0);
     assert.equal(parsedSelfClosing.validRows.length, 80);
     assert.equal(parsedSelfClosing.validRows[0].assignedOutlet, 'DLS');
-    assert.equal(parsedSelfClosing.validRows[0].title, 'Inventory 2');
+    assert.equal(parsedSelfClosing.validRows[0].title, 'INVENTORY 2');
   });
 
   it('supports Division assigns with per-PIC visits, per-PIC returnTime/cancel, and per-UID notifications', () => {
@@ -519,6 +521,53 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.ok(assignableForAccounting.some((p) => p.roleId === 'stock_accounting'));
     assert.ok(assignableForAccounting.some((p) => p.roleId === 'gl'));
     assert.ok(!assignableForAccounting.some((p) => p.roleId === 'accounting'));
+  });
+
+  it('tracks recurring assign status, returnTime, and visit map independently per occurrenceDate', () => {
+    const recurringPicAssign = makeAssign({
+      id: 'rec_pic_1',
+      title: 'STOCK OPNAME MINGGUAN',
+      date: '2026-11-06',
+      startTime: '09:00',
+      assignScope: 'pic',
+      assignedRole: 'stock_accounting',
+      assignedPic: 'PETER',
+      assignedPicUpper: 'PETER',
+      assignedOutlet: 'DLS',
+      repeatFreq: 'weekly',
+      repeatInterval: 1,
+      repeatUntil: '2026-11-20',
+      repeatWeekdays: [5],
+      picResponses: {
+        'PETER|2026-11-06': { status: 'completed', returnTime: '14:30', cancelReason: '' },
+        'PETER|2026-11-13': { status: 'cancelled', returnTime: '', cancelReason: 'IZIN' },
+      },
+    });
+
+    // Occurrence 1 (2026-11-06) is completed with 14:30 for both PIC and Admin viewers
+    const occ1Pic = getEffectiveAssignResponse(recurringPicAssign, 'PETER', '2026-11-06');
+    const occ1Admin = getEffectiveAssignResponse(recurringPicAssign, undefined, '2026-11-06');
+    assert.equal(occ1Pic.status, 'completed');
+    assert.equal(occ1Pic.returnTime, '14:30');
+    assert.equal(occ1Admin.status, 'completed');
+    assert.equal(occ1Admin.returnTime, '14:30');
+
+    // Occurrence 2 (2026-11-13) is cancelled
+    const occ2 = getEffectiveAssignResponse(recurringPicAssign, 'PETER', '2026-11-13');
+    assert.equal(occ2.status, 'cancelled');
+    assert.equal(occ2.cancelReason, 'IZIN');
+
+    // Occurrence 3 (2026-11-20) remains 'assigned' (not completed by week 1!)
+    const occ3 = getEffectiveAssignResponse(recurringPicAssign, 'PETER', '2026-11-20');
+    assert.equal(occ3.status, 'assigned');
+    assert.equal(occ3.returnTime, '');
+
+    // Visit map expands occurrences independently (2026-11-06 has returnTime 14:30, 2026-11-13 is omitted because cancelled, 2026-11-20 is active with empty returnTime)
+    const outlets = [{ code: 'DLS', person: 'PETER' }];
+    const visitMap = mergeAssignsIntoVisitMap({}, [recurringPicAssign], 'stock_accounting', outlets);
+    assert.equal(visitMap['PETER|2026-11-06']?.entries?.[0]?.t, '14:30');
+    assert.equal(visitMap['PETER|2026-11-13'], undefined);
+    assert.equal(visitMap['PETER|2026-11-20']?.entries?.[0]?.t, '');
   });
 });
 

@@ -18,12 +18,13 @@ interface TopBarProps {
 
 const VIEW_TITLES: Record<AppView, string> = {
   calendar: 'Kalender',
+  leave: 'Cuti / Off',
   input: 'Input Harian',
   rekap: 'Rekap & Ranking',
   kunj: 'Kunjungan Outlet',
   export: 'Data & Ekspor',
-  admin_tasks: 'Kelola Tugas & Outlet',
-  admin_accounts: 'Kelola Akun',
+  admin_tasks: 'Master',
+  admin_accounts: 'Master',
   admin_logs: 'Log History Penginputan',
 };
 
@@ -71,7 +72,7 @@ export function TopBar({
       </div>
 
       <div className="flex shrink-0 items-center gap-2.5">
-        {!isAdminView && activeView !== 'calendar' && (
+        {!isAdminView && activeView !== 'calendar' && activeView !== 'leave' && (
           <div className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
             <CalendarDays className="h-3.5 w-3.5 shrink-0 text-blue-700 dark:text-blue-400" />
             <label htmlFor="topbar-month-select" className="sr-only">
@@ -121,7 +122,11 @@ export function TopBar({
           {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
         </button>
 
-        {isAdmin && !isAdminView && activeView !== 'calendar' && activeView !== 'export' && (
+        {isAdmin &&
+          !isAdminView &&
+          activeView !== 'calendar' &&
+          activeView !== 'leave' &&
+          activeView !== 'export' && (
           <button
             type="button"
             onClick={onQuickExportXlsx}

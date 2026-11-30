@@ -10,19 +10,23 @@ import {
   calcTask,
   canAccountEditPic,
   escapeCsv,
+  expandApprovedLeavesForRange,
   expandCalendarEventsForRange,
   formatTaskScheduleLabel,
   generateDailyFleetCsv,
   getActiveTasksForDay,
   getTaskQuickSetTargetDate,
+  isAccountLeaveApprover,
   isScheduledTaskExpired,
   isTaskActiveOnDay,
+  mergeApprovedLeavesIntoDayAdjustments,
   nextDateForWeekday,
   sanitizeTaskDefinitions,
 } from '../src/utils/outletLogic';
 import {
   AccountProfile,
   CalendarEvent,
+  LeaveRequest,
   OutletStoreState,
   TaskDefinition,
 } from '../src/types/outlet';
@@ -619,5 +623,199 @@ describe('outletLogic: custom task visibility schedules (recurring & one-time)',
     );
   });
 });
+
+describe('outletLogic: Cuti/Off approval flow, calendar expansion & KPI effective days', () => {
+  const makeLeave = (overrides: Partial<LeaveRequest>): LeaveRequest => ({
+    id: 'lr_1',
+    requesterUid: 'u_peter',
+    requesterEmail: 'peter@company.com',
+    requesterName: 'PETER',
+    requesterPic: 'PETER',
+    requesterRole: 'stock_accounting',
+    leaveType: 'cuti',
+    dateFrom: '2026-11-04',
+    dateTo: '2026-11-05',
+    workingDaysCount: 2,
+    reason: 'URUSAN KELUARGA',
+    status: 'pending',
+    reviewedByUid: '',
+    reviewedByEmail: '',
+    reviewedByName: '',
+    reviewNote: '',
+    ...overrides,
+  });
+
+  it('recognizes default leave approvers (carina & nelayanca03) and custom approval flow config', () => {
+    const ownerAcc = {
+      email: 'nelayanca03@gmail.com',
+      name: 'ADMIN',
+      picName: '',
+      role: 'admin' as const,
+      active: true,
+    };
+    const carinaAcc = {
+      email: 'carina@company.com',
+      name: 'CARINA',
+      picName: 'CARINA',
+      role: 'accounting' as const,
+      active: true,
+    };
+    const peterAcc = {
+      email: 'peter@company.com',
+      name: 'PETER',
+      picName: 'PETER',
+      role: 'stock_accounting' as const,
+      active: true,
+    };
+
+    assert.equal(isAccountLeaveApprover(ownerAcc), true);
+    assert.equal(isAccountLeaveApprover(carinaAcc), true);
+    assert.equal(isAccountLeaveApprover(peterAcc), false);
+
+    // Custom approval flow granting Peter & owner approval rights (strictly honors configured list)
+    const customFlow = {
+      approverEmails: ['peter@company.com', 'nelayanca03@gmail.com'],
+      approverNames: [],
+    };
+    assert.equal(isAccountLeaveApprover(peterAcc, customFlow), true);
+    assert.equal(isAccountLeaveApprover(carinaAcc, customFlow), false);
+    assert.equal(isAccountLeaveApprover(ownerAcc, customFlow), true);
+  });
+
+  it('does NOT appear on calendar or reduce KPI effectiveDays while pending, and DOES immediately once approved', async () => {
+    const novDays = buildMonthWorkingDays('2026-11');
+    const state: OutletStoreState = {
+      start: '2026-11-02',
+      ent: {
+        DLS: {
+          '2026-11-02|ham': { d: '2026-11-02', n: '', ts: '2026-11-02T03:00:00.000Z' },
+          '2026-11-03|ham': { d: '2026-11-02', n: '', ts: '2026-11-03T03:00:00.000Z' },
+        },
+      },
+      visit: {},
+    };
+    const roleOutlets = [{ code: 'DLS', person: 'PETER' }];
+
+    const pendingLeave = makeLeave({ status: 'pending' });
+    const rejectedLeave = makeLeave({ id: 'lr_2', status: 'rejected' });
+    const approvedLeave = makeLeave({
+      id: 'lr_3',
+      status: 'approved',
+      dateFrom: '2026-11-04',
+      dateTo: '2026-11-05',
+      workingDaysCount: 2,
+      reviewedByName: 'CARINA',
+    });
+
+    // Pending & rejected: 0 calendar occurrences & 0 KPI day adjustments
+    assert.equal(
+      expandApprovedLeavesForRange([pendingLeave, rejectedLeave], '2026-11-01', '2026-11-30')
+        .length,
+      0
+    );
+    const pendingAdj = mergeApprovedLeavesIntoDayAdjustments(
+      'stock_accounting',
+      [],
+      [pendingLeave, rejectedLeave],
+      roleOutlets
+    );
+    assert.equal(pendingAdj.length, 0);
+
+    const recapWhilePending = calcRecap(
+      state,
+      novDays,
+      STOCK_ACCOUNTING_TASKS,
+      'DLS',
+      'PETER',
+      'ham',
+      '2026-11-05',
+      '2026-11-05',
+      '2026-11-02',
+      pendingAdj
+    );
+    assert.equal(recapWhilePending.totalDays, 4);
+    assert.equal(recapWhilePending.effectiveDays, 4);
+    assert.equal(recapWhilePending.adjustedDays, 0);
+
+    // Approved: appears on calendar AND reduces KPI effectiveDays by 2
+    const expanded = expandApprovedLeavesForRange([approvedLeave], '2026-11-01', '2026-11-30');
+    assert.deepEqual(
+      expanded.map((e) => e.occurrenceDate),
+      ['2026-11-04', '2026-11-05']
+    );
+
+    const approvedAdj = mergeApprovedLeavesIntoDayAdjustments(
+      'stock_accounting',
+      [],
+      [approvedLeave],
+      roleOutlets
+    );
+    assert.equal(approvedAdj.length, 1);
+
+    const recapWhenApproved = calcRecap(
+      state,
+      novDays,
+      STOCK_ACCOUNTING_TASKS,
+      'DLS',
+      'PETER',
+      'ham',
+      '2026-11-05',
+      '2026-11-05',
+      '2026-11-02',
+      approvedAdj
+    );
+    assert.equal(recapWhenApproved.totalDays, 4);
+    assert.equal(recapWhenApproved.adjustedDays, 2);
+    assert.equal(recapWhenApproved.effectiveDays, 2);
+
+    // Calendar chip label for leave items has no time prefix
+    const { formatGridItemTitle, formatGridItemChipLabel } = await import(
+      '../src/components/kalender/calendarUtils'
+    );
+    const leaveGridItem = {
+      kind: 'leave' as const,
+      key: 'leave_lr_3_2026-11-04',
+      occurrenceDate: '2026-11-04',
+      startTime: '00:00',
+      title: 'CUTI — PETER',
+      isRecurring: false as const,
+      leave: approvedLeave,
+    };
+    assert.equal(formatGridItemTitle(leaveGridItem), 'CUTI - PETER');
+    assert.equal(formatGridItemChipLabel(leaveGridItem), 'CUTI - PETER');
+
+    // Canonical PIC matching: when requester has full name 'PETER SANTOSO' and empty picName,
+    // approved leave still matches canonical outlet PIC 'PETER' and deducts effective working days
+    const fullNameApprovedLeave = makeLeave({
+      id: 'lr_4',
+      requesterName: 'PETER SANTOSO',
+      requesterPic: 'PETER SANTOSO',
+      requesterEmail: 'peter.santoso@company.com',
+      status: 'approved',
+      dateFrom: '2026-11-04',
+      dateTo: '2026-11-05',
+      workingDaysCount: 2,
+    });
+    const canonicalAdj = mergeApprovedLeavesIntoDayAdjustments(
+      'stock_accounting',
+      [],
+      [fullNameApprovedLeave],
+      roleOutlets
+    );
+    assert.equal(canonicalAdj.length, 1);
+    assert.equal(canonicalAdj[0]?.pic, 'PETER');
+
+    // Also verifies NELAYANCA03 account by name or email prefix is recognized as default leave approver
+    const nelayanCorpAcc = {
+      email: 'nelayanca03@company.co.id',
+      name: 'NELAYANCA03',
+      picName: '',
+      role: 'accounting' as const,
+      active: true,
+    };
+    assert.equal(isAccountLeaveApprover(nelayanCorpAcc), true);
+  });
+});
+
 
 

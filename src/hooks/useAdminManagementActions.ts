@@ -84,10 +84,31 @@ export function useAdminManagementActions({
     const validUnlockedPast = parseUnlockedPastMonths(nextConfig.unlockedPastMonths).filter(
       (m) => m < curMonth
     );
-    const validDayAdjustments = parseDayAdjustments(nextConfig.dayAdjustments);
+    const validDayAdjustments = parseDayAdjustments(nextConfig.dayAdjustments).map((adj) => ({
+      ...adj,
+      ...(adj.pic ? { pic: adj.pic.trim().toUpperCase().slice(0, 60) } : {}),
+      ...(adj.note ? { note: adj.note.trim().toUpperCase().slice(0, 100) } : {}),
+    }));
+    const boundedMasterOutlets = Array.from(
+      new Set(
+        (nextConfig.masterOutlets || [])
+          .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+          .map((c) => c.trim().toUpperCase().slice(0, 40))
+      )
+    )
+      .sort((a, b) => a.localeCompare(b))
+      .slice(0, 150);
     try {
-      const boundedOutlets = nextConfig.outlets.slice(0, 100);
-      const cleanTasks = sanitizeTaskDefinitions(nextConfig.tasks);
+      const boundedOutlets = nextConfig.outlets.slice(0, 100).map((o) => ({
+        code: (o.code || '').trim().toUpperCase().slice(0, 40),
+        person: (o.person || '').trim().toUpperCase().slice(0, 60),
+      }));
+      const cleanTasks = sanitizeTaskDefinitions(nextConfig.tasks).map((t) => ({
+        ...t,
+        label: t.label.trim().toUpperCase().slice(0, 80),
+        shortLabel: t.shortLabel.trim().toUpperCase().slice(0, 40),
+        formulaNote: (t.formulaNote || '').trim().toUpperCase().slice(0, 120),
+      }));
       await setDoc(doc(db, 'roleConfigs', roleId), {
         roleId,
         label: nextConfig.label.slice(0, 60),
@@ -96,6 +117,7 @@ export function useAdminManagementActions({
         ...(validOpenMonth ? { openUntilMonth: validOpenMonth } : {}),
         ...(validUnlockedPast.length > 0 ? { unlockedPastMonths: validUnlockedPast } : {}),
         ...(validDayAdjustments.length > 0 ? { dayAdjustments: validDayAdjustments } : {}),
+        ...(boundedMasterOutlets.length > 0 ? { masterOutlets: boundedMasterOutlets } : {}),
         tasks: cleanTasks,
         outlets: boundedOutlets,
         outletsByPic: buildOutletsByPicMap(boundedOutlets),
@@ -106,6 +128,82 @@ export function useAdminManagementActions({
       handleFirestoreError(error, OperationType.WRITE, path);
     }
   }, []);
+
+  const saveMasterOutletsAllRoles = useCallback(
+    async (nextMasterOutlets: string[]) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid || currentAccount?.role !== 'admin') return;
+      const cleanList = Array.from(
+        new Set(
+          nextMasterOutlets
+            .map((c) => (c || '').trim().toUpperCase().slice(0, 40))
+            .filter(Boolean)
+        )
+      )
+        .sort((a, b) => a.localeCompare(b))
+        .slice(0, 150);
+      const roleIds: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+      for (const rId of roleIds) {
+        const currentCfg = roleConfigs[rId] || DEFAULT_ROLE_CONFIGS[rId];
+        await saveRoleConfig(rId, {
+          ...currentCfg,
+          masterOutlets: cleanList,
+        });
+      }
+    },
+    [currentAccount?.role, roleConfigs, saveRoleConfig]
+  );
+
+  const saveLeaveApprovalFlow = useCallback(
+    async (input: { approverEmails: string[]; approverNames: string[] }) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid || currentAccount?.role !== 'admin') {
+        throw new Error('Hanya Admin yang dapat mengubah pengaturan approval cuti.');
+      }
+      const cleanEmails = Array.from(
+        new Set(
+          (input.approverEmails || [])
+            .map((e) => (e || '').trim().toLowerCase().slice(0, 120))
+            .filter((e) => e.length >= 3)
+        )
+      )
+        .sort()
+        .slice(0, 30);
+      const cleanNames = Array.from(
+        new Set(
+          (input.approverNames || [])
+            .map((n) => (n || '').trim().toUpperCase().slice(0, 80))
+            .filter((n) => n.length >= 1)
+        )
+      )
+        .sort()
+        .slice(0, 30);
+      const updatedByName =
+        ((currentAccount.name || '').trim() || currentAccount.email || 'ADMIN')
+          .toUpperCase()
+          .slice(0, 80);
+      const path = 'appSettings/leaveApprovalFlow';
+      const ref = doc(db, 'appSettings', 'leaveApprovalFlow');
+      try {
+        const snap = await getDoc(ref);
+        const payload = {
+          approverEmails: cleanEmails,
+          approverNames: cleanNames,
+          updatedAt: serverTimestamp(),
+          updatedBy: uid,
+          updatedByName,
+        };
+        if (snap.exists()) {
+          await updateDoc(ref, payload);
+        } else {
+          await setDoc(ref, payload);
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+    },
+    [currentAccount]
+  );
 
   const saveOpenUntilMonthAllRoles = useCallback(
     async (openUntilMonth?: string) => {
@@ -207,8 +305,8 @@ export function useAdminManagementActions({
 
       try {
         const existingSnap = await getDoc(accRef);
-        const cleanName = input.name.trim().slice(0, 80);
-        const cleanPic = input.picName.trim().slice(0, 60);
+        const cleanName = input.name.trim().toUpperCase().slice(0, 80);
+        const cleanPic = input.picName.trim().toUpperCase().slice(0, 60);
         const validRefPrefix =
           effectiveRole === 'accounting' && (input.refPrefix === 'SA' || input.refPrefix === 'GL')
             ? input.refPrefix
@@ -460,6 +558,7 @@ export function useAdminManagementActions({
       let savedRecordsDeleted = 0;
       let countersDeleted = 0;
       let inputLogsDeleted = 0;
+      let leaveRequestsDeleted = 0;
 
       const deleteRefsInBatches = async (refs: DocumentReference[], pathLabel: string) => {
         for (let i = 0; i < refs.length; i += 400) {
@@ -538,6 +637,31 @@ export function useAdminManagementActions({
         }
         inputLogsDeleted += snap.size;
         onProgress?.(`Menghapus log aktivitas (${inputLogsDeleted} log)...`);
+        if (snap.size < 400) break;
+      }
+
+      // 2b. Delete all leaveRequests (paginated batches)
+      onProgress?.('Menghapus data pengajuan cuti & off user...');
+      for (let page = 0; page < 500; page++) {
+        let snap;
+        try {
+          snap = await getDocs(query(collection(db, 'leaveRequests'), limit(400)));
+        } catch (error) {
+          handleFirestoreError(error, OperationType.LIST, 'leaveRequests');
+        }
+        if (snap.empty) break;
+
+        const batch = writeBatch(db);
+        for (const docSnap of snap.docs) {
+          batch.delete(docSnap.ref);
+        }
+        try {
+          await batch.commit();
+        } catch (error) {
+          handleFirestoreError(error, OperationType.DELETE, 'leaveRequests');
+        }
+        leaveRequestsDeleted += snap.size;
+        onProgress?.(`Menghapus pengajuan cuti/off (${leaveRequestsDeleted} data)...`);
         if (snap.size < 400) break;
       }
 
@@ -646,6 +770,7 @@ export function useAdminManagementActions({
         savedRecordsDeleted,
         countersDeleted,
         inputLogsDeleted,
+        leaveRequestsDeleted,
       };
     },
     [currentAccount?.role, activeMonth, selectableMonths]
@@ -653,6 +778,8 @@ export function useAdminManagementActions({
 
   return {
     saveRoleConfig,
+    saveMasterOutletsAllRoles,
+    saveLeaveApprovalFlow,
     saveOpenUntilMonthAllRoles,
     togglePastMonthAllRoles,
     saveDayAdjustmentAllRoles,

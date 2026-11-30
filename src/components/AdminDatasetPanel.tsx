@@ -1,10 +1,16 @@
 import {
+  Archive,
+  Check,
   CheckSquare,
+  Copy,
   Download,
   Eye,
+  FileCode,
   FileSpreadsheet,
+  FileText,
   RefreshCw,
   RotateCcw,
+  Search,
   Square,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -12,27 +18,42 @@ import {
   AccountProfile,
   CalendarEvent,
   InputLogEntry,
+  LeaveRequest,
   OperationalRoleId,
   OutletStoreState,
   RoleConfig,
   SavedRecord,
 } from '../types/outlet';
 import {
+  CSV_PRESET_OPTIONS,
+  CsvPresetId,
   DATASET_TABLE_DEFINITIONS,
   DatasetTableId,
   buildDataset,
+  buildDatasetReadme,
+  buildZip,
+  datasetTableToCsv,
+  datasetTableToJson,
+  datasetTableToTsv,
+  downloadBinaryFile,
 } from '../utils/exportDataset';
 import { XlsxSheetInput, downloadXlsxWorkbook } from '../utils/exportXlsx';
 import {
   OPERATIONAL_ROLES,
   buildMonthsWorkingDays,
   currentMonthKey,
+  downloadTextFile,
   fmtMonth,
   getPeopleMap,
   getPersonList,
   todayIso,
 } from '../utils/outletLogic';
 import { DateRangeFilterPopover } from './records/DateRangeFilterPopover';
+
+const CSV_PRESET_LABELS: Record<CsvPresetId, string> = {
+  excel_id: 'Excel Indonesia (; & desimal koma)',
+  standard: 'CSV Standar (, & desimal titik)',
+};
 
 interface AdminDatasetPanelProps {
   activeRoleId: OperationalRoleId;
@@ -42,6 +63,7 @@ interface AdminDatasetPanelProps {
   inputLogs: InputLogEntry[];
   savedRecords: SavedRecord[];
   calendarEvents: CalendarEvent[];
+  leaveRequests?: LeaveRequest[];
   managedAccounts: AccountProfile[];
   selectableMonths: string[];
   days: string[];
@@ -52,8 +74,6 @@ interface AdminDatasetPanelProps {
   onLoadAllLogs: () => Promise<void>;
 }
 
-const PREVIEW_LIMIT = 12;
-
 export function AdminDatasetPanel({
   activeRoleId,
   activeMonth,
@@ -62,6 +82,7 @@ export function AdminDatasetPanel({
   inputLogs,
   savedRecords,
   calendarEvents,
+  leaveRequests = [],
   managedAccounts,
   selectableMonths,
   days,
@@ -93,10 +114,14 @@ export function AdminDatasetPanel({
   const [periodPreset, setPeriodPreset] = useState<string>(activeMonth);
   const [dateFrom, setDateFrom] = useState<string>(defaultFrom);
   const [dateTo, setDateTo] = useState<string>(defaultTo);
+  const [csvPresetId, setCsvPresetId] = useState<CsvPresetId>('excel_id');
   const [selectedTables, setSelectedTables] = useState<DatasetTableId[]>(() =>
     DATASET_TABLE_DEFINITIONS.map((t) => t.id)
   );
   const [previewTableId, setPreviewTableId] = useState<DatasetTableId>('fact_task_harian');
+  const [previewLimit, setPreviewLimit] = useState<number>(12);
+  const [tableSearch, setTableSearch] = useState<string>('');
+  const [copiedTsv, setCopiedTsv] = useState<boolean>(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [prevActiveMonth, setPrevActiveMonth] = useState<string>(activeMonth);
 
@@ -145,6 +170,7 @@ export function AdminDatasetPanel({
         inputLogs,
         savedRecords,
         calendarEvents,
+        leaveRequests,
         managedAccounts,
         availableDays: scopedDays,
         today,
@@ -160,6 +186,7 @@ export function AdminDatasetPanel({
       inputLogs,
       savedRecords,
       calendarEvents,
+      leaveRequests,
       managedAccounts,
       scopedDays,
       today,
@@ -175,6 +202,8 @@ export function AdminDatasetPanel({
     const picRows = dataset.tables.fact_pic_harian.rows;
     const taskRows = dataset.tables.fact_task_harian.rows;
     const visitRows = dataset.tables.fact_kunjungan.rows;
+    const leaveRows = dataset.tables.fact_cuti_off.rows;
+    const assignRows = dataset.tables.fact_assign_kalender.rows;
 
     let totalSlots = 0;
     let totalPending = 0;
@@ -225,13 +254,28 @@ export function AdminDatasetPanel({
       totalPending,
       compliancePct,
       totalVisits: visitRows.length,
+      totalLeaves: leaveRows.length,
+      totalAssigns: assignRows.length,
       weeklyTrend,
       topBackfillPics,
     };
   }, [dataset]);
 
   const activeTable = dataset.tables[previewTableId] || dataset.tables.fact_task_harian;
-  const previewRows = activeTable.rows.slice(0, PREVIEW_LIMIT);
+
+  const filteredTableRows = useMemo(() => {
+    const q = tableSearch.trim().toLowerCase();
+    if (!q) return activeTable.rows;
+    return activeTable.rows.filter((row) =>
+      activeTable.columns.some((col) =>
+        String(row[col] ?? '')
+          .toLowerCase()
+          .includes(q)
+      )
+    );
+  }, [activeTable, tableSearch]);
+
+  const previewRows = filteredTableRows.slice(0, previewLimit);
 
   const selectedSet = useMemo(() => new Set(selectedTables), [selectedTables]);
 
@@ -264,9 +308,12 @@ export function AdminDatasetPanel({
     setPeriodPreset(activeMonth);
     setDateFrom(defaultFrom);
     setDateTo(defaultTo);
+    setTableSearch('');
   };
 
   const fileSlug = `${roleFilter === 'ALL' ? 'semua-role' : roleFilter}-${dataset.periodStart || dateFrom}_sd_${dataset.periodEnd || dateTo}`;
+  const activeCsvPreset = CSV_PRESET_OPTIONS[csvPresetId];
+  const activeCsvPresetLabel = CSV_PRESET_LABELS[csvPresetId];
 
   const handleDownloadWorkbookXlsx = () => {
     if (selectedTables.length === 0) return;
@@ -304,6 +351,28 @@ export function AdminDatasetPanel({
     );
   };
 
+  const handleDownloadZipArchive = () => {
+    if (selectedTables.length === 0) return;
+    const orderedSelected = DATASET_TABLE_DEFINITIONS.map((d) => d.id).filter((id) =>
+      selectedSet.has(id)
+    );
+    const entries = [
+      ...orderedSelected.map((id) => ({
+        name: `${id}.csv`,
+        content: datasetTableToCsv(dataset.tables[id], activeCsvPreset),
+      })),
+      {
+        name: 'README.txt',
+        content: buildDatasetReadme(dataset, orderedSelected, activeCsvPreset),
+      },
+    ];
+    const zipBytes = buildZip(entries);
+    downloadBinaryFile(`dataset-outlet-${fileSlug}.zip`, zipBytes, 'application/zip');
+    setNotice(
+      `Arsip ZIP berisi ${orderedSelected.length} file CSV (${activeCsvPresetLabel}) + README.txt berhasil diunduh.`
+    );
+  };
+
   const handleDownloadSingleXlsx = () => {
     downloadXlsxWorkbook(`${activeTable.id}-${fileSlug}.xlsx`, [
       {
@@ -315,6 +384,44 @@ export function AdminDatasetPanel({
     setNotice(
       `Tabel ${activeTable.id} (${activeTable.rows.length} baris) berhasil diunduh ke XLSX.`
     );
+  };
+
+  const handleDownloadSingleCsv = () => {
+    const csvContent = datasetTableToCsv(activeTable, activeCsvPreset);
+    downloadTextFile(
+      `${activeTable.id}-${fileSlug}.csv`,
+      csvContent,
+      'text/csv;charset=utf-8'
+    );
+    setNotice(
+      `Tabel ${activeTable.id} (${activeTable.rows.length} baris) berhasil diunduh ke CSV (${activeCsvPresetLabel}).`
+    );
+  };
+
+  const handleDownloadSingleJson = () => {
+    const jsonContent = datasetTableToJson(activeTable);
+    downloadTextFile(
+      `${activeTable.id}-${fileSlug}.json`,
+      jsonContent,
+      'application/json;charset=utf-8'
+    );
+    setNotice(
+      `Tabel ${activeTable.id} (${activeTable.rows.length} baris) berhasil diunduh ke JSON.`
+    );
+  };
+
+  const handleCopyTsv = async () => {
+    const tsvContent = datasetTableToTsv(activeTable);
+    try {
+      await navigator.clipboard.writeText(tsvContent);
+      setCopiedTsv(true);
+      setTimeout(() => setCopiedTsv(false), 2500);
+      setNotice(
+        `Tabel ${activeTable.id} (${activeTable.rows.length} baris) disalin ke clipboard (siap paste ke Excel / Google Sheets).`
+      );
+    } catch {
+      setNotice('Gagal menyalin ke clipboard.');
+    }
   };
 
   return (
@@ -340,10 +447,10 @@ export function AdminDatasetPanel({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-3xl">
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Dataset Mentah & Ekspor Multi-Tabel (Star Schema)
+              Dataset Mentah & Ekspor Multi-Tabel (12 Tabel Star Schema)
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              Ekspor tabel fakta dan dimensi siap olah untuk Excel, Power BI, Looker Studio, atau Python. Seluruh angka bertipe numerik murni, tanggal berformat ISO <span className="font-mono">YYYY-MM-DD</span>, flag memakai <span className="font-mono">0/1</span>, dan perhitungan selisih memakai rumus resmi Rekap/Ranking.
+              Ekspor 12 tabel fakta dan dimensi (termasuk Cuti/Off, Assign Kalender, dan Adjustment Hari Kerja) siap olah untuk Excel, Power BI, Looker Studio, atau Python. Seluruh angka bertipe numerik murni, tanggal berformat ISO <span className="font-mono">YYYY-MM-DD</span>, flag memakai <span className="font-mono">0/1</span>, dan perhitungan selisih memakai rumus resmi Rekap/Ranking.
             </p>
           </div>
 
@@ -371,7 +478,7 @@ export function AdminDatasetPanel({
         </div>
 
         {/* Summary KPIs + Mini Weekly Trend */}
-        <div className="mt-5 grid grid-cols-2 gap-4 border-t border-slate-100 pt-4 lg:grid-cols-6 dark:border-slate-800">
+        <div className="mt-5 grid grid-cols-2 gap-4 border-t border-slate-100 pt-4 sm:grid-cols-3 lg:grid-cols-7 dark:border-slate-800">
           <div>
             <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
               Hari Kerja Dievaluasi
@@ -412,10 +519,18 @@ export function AdminDatasetPanel({
           </div>
           <div>
             <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Entri Kunjungan
+              Kunjungan & Assign
             </div>
             <div className="mt-0.5 font-mono text-xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
-              {analytics.totalVisits}
+              {analytics.totalVisits} / {analytics.totalAssigns}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Pengajuan Cuti/Off
+            </div>
+            <div className="mt-0.5 font-mono text-xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
+              {analytics.totalLeaves}
             </div>
           </div>
           <div>
@@ -512,7 +627,7 @@ export function AdminDatasetPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
           <div>
             <label
               htmlFor="ds-role"
@@ -620,12 +735,30 @@ export function AdminDatasetPanel({
               setDateTo(end);
             }}
           />
+
+          <div>
+            <label
+              htmlFor="ds-csv-preset"
+              className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400"
+            >
+              Format Pemisah CSV
+            </label>
+            <select
+              id="ds-csv-preset"
+              value={csvPresetId}
+              onChange={(e) => setCsvPresetId(e.target.value as CsvPresetId)}
+              className="min-h-[38px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            >
+              <option value="excel_id">{CSV_PRESET_LABELS.excel_id}</option>
+              <option value="standard">{CSV_PRESET_LABELS.standard}</option>
+            </select>
+          </div>
         </div>
 
         {/* Export Action Buttons */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-4 dark:border-slate-800">
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            Format ekspor: <span className="font-semibold text-slate-700 dark:text-slate-200">Microsoft Excel (.xlsx)</span> · angka numerik asli & header terbeku
+            Ekspor multi-tabel atau tabel tunggal: <span className="font-semibold text-slate-700 dark:text-slate-200">XLSX, ZIP (CSV + README), CSV, JSON, atau Clipboard TSV</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -638,27 +771,29 @@ export function AdminDatasetPanel({
               <FileSpreadsheet className="h-4 w-4 shrink-0" />
               <span>Unduh Workbook XLSX ({selectedTables.length} sheet)</span>
             </button>
+
             <button
               type="button"
-              onClick={handleDownloadSingleXlsx}
-              className="inline-flex min-h-[38px] items-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+              disabled={selectedTables.length === 0}
+              onClick={handleDownloadZipArchive}
+              className="inline-flex min-h-[38px] items-center gap-2 whitespace-nowrap rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-900/60"
             >
-              <Download className="h-4 w-4 shrink-0" />
-              <span>Unduh XLSX Tabel Ini</span>
+              <Archive className="h-4 w-4 shrink-0" />
+              <span>Unduh Paket ZIP ({selectedTables.length} CSV + README)</span>
             </button>
           </div>
         </div>
       </section>
 
-      {/* Table Checklist + 12-row Preview */}
+      {/* Table Checklist + Interactive Preview */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Daftar Tabel Dataset ({selectedTables.length}/{DATASET_TABLE_DEFINITIONS.length} dipilih untuk Workbook XLSX)
+              Daftar Tabel Dataset ({selectedTables.length}/{DATASET_TABLE_DEFINITIONS.length} dipilih untuk Workbook XLSX / ZIP)
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Centang tabel yang ingin disertakan sebagai sheet dalam file XLSX, atau klik nama tabel untuk pratinjau 12 baris pertama.
+              Centang tabel yang ingin disertakan dalam Workbook XLSX atau Paket ZIP, atau klik nama tabel untuk pratinjau dan ekspor tunggal.
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -667,7 +802,7 @@ export function AdminDatasetPanel({
               onClick={() => setSelectedTables(DATASET_TABLE_DEFINITIONS.map((t) => t.id))}
               className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-400"
             >
-              Pilih Semua
+              Pilih Semua (12)
             </button>
             <button
               type="button"
@@ -706,7 +841,10 @@ export function AdminDatasetPanel({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPreviewTableId(table.id)}
+                  onClick={() => {
+                    setPreviewTableId(table.id);
+                    setTableSearch('');
+                  }}
                   className="min-w-0 flex-1 text-left"
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -726,28 +864,83 @@ export function AdminDatasetPanel({
           })}
         </div>
 
-        {/* 12-row Preview */}
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
+        {/* Single Table Preview & Multi-Format Export Controls */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <Eye className="h-4 w-4 text-blue-700 dark:text-blue-400" />
             <div>
               <h4 className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
-                Pratinjau: {activeTable.label}.xlsx
+                Pratinjau: {activeTable.label}
               </h4>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Menampilkan {previewRows.length} dari {activeTable.rows.length} baris · {activeTable.columns.length} kolom
+                Menampilkan {previewRows.length} dari {filteredTableRows.length} baris · {activeTable.columns.length} kolom
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleDownloadSingleXlsx}
-            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Unduh {activeTable.label}.xlsx</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={tableSearch}
+                onChange={(e) => setTableSearch(e.target.value)}
+                placeholder={`Cari di ${activeTable.label}...`}
+                className="min-h-[34px] w-44 rounded-lg border border-slate-200 bg-white pr-2.5 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <select
+              aria-label="Jumlah baris pratinjau"
+              value={previewLimit}
+              onChange={(e) => setPreviewLimit(Number(e.target.value))}
+              className="min-h-[34px] rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              <option value={12}>12 baris</option>
+              <option value={30}>30 baris</option>
+              <option value={100}>100 baris</option>
+            </select>
+
+            <button
+              type="button"
+              onClick={handleDownloadSingleXlsx}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>XLSX</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadSingleCsv}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>CSV</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadSingleJson}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <FileCode className="h-3.5 w-3.5" />
+              <span>JSON</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyTsv()}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              {copiedTsv ? (
+                <Check className="h-3.5 w-3.5 text-emerald-600" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              <span>{copiedTsv ? 'Tersalin' : 'Salin Tabel'}</span>
+            </button>
+          </div>
         </div>
 
         <div className="mt-3 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800">

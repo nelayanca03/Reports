@@ -17,6 +17,8 @@ import {
   CalendarAssignStatus,
   CalendarEvent,
   CalendarRecurrenceFreq,
+  LeaveApprovalFlowConfig,
+  LeaveRequestType,
   OperationalRoleId,
   OutletAssignment,
 } from '../types/outlet';
@@ -25,11 +27,15 @@ import {
   canAccountEditPic,
   canAccountManageAssignEvent,
   canAccountManageCalendarAssigns,
+  expandCalendarEventsForRange,
   formatReferenceCode,
   formatYymmFromIsoDate,
   getAccountPicUpper,
   getAssignableRolesForAccount,
+  getEffectiveAssignResponse,
   getPeopleMap,
+  isAccountLeaveApprover,
+  isSunday,
   isValidCalendarReturnTime,
   isValidCalendarStartTime,
   normalizeCalendarInterval,
@@ -37,7 +43,10 @@ import {
   normalizeCalendarVisibleTo,
   normalizeCalendarWeekdays,
   normalizeExcludedDates,
+  resolveAccountPic,
   resolveAuthorizedRecordPrefix,
+  shiftIsoDays,
+  todayIso,
   validateAssignReturnTimeTiming,
 } from '../utils/outletLogic';
 
@@ -46,6 +55,7 @@ interface UseCalendarAndRecordsActionsParams {
   effectiveRoleId: OperationalRoleId;
   activeOutlets: OutletAssignment[];
   calendarEvents: CalendarEvent[];
+  leaveApprovalFlow?: LeaveApprovalFlowConfig | null;
 }
 
 export function useCalendarAndRecordsActions({
@@ -53,6 +63,7 @@ export function useCalendarAndRecordsActions({
   effectiveRoleId,
   activeOutlets,
   calendarEvents,
+  leaveApprovalFlow,
 }: UseCalendarAndRecordsActionsParams) {
   const createCalendarEvent = useCallback(
     async (input: {
@@ -81,7 +92,7 @@ export function useCalendarAndRecordsActions({
       if (!canAccountManageCalendarAssigns(currentAccount)) {
         throw new Error('Hanya Admin atau Accounting yang dapat membuat assign pada kalender.');
       }
-      const cleanTitle = input.title.trim().slice(0, 120);
+      const cleanTitle = input.title.trim().toUpperCase().slice(0, 120);
       if (!cleanTitle) {
         throw new Error('Judul penugasan wajib diisi.');
       }
@@ -113,7 +124,7 @@ export function useCalendarAndRecordsActions({
       const cleanPic =
         assignScope === 'division'
           ? ''
-          : (input.assignedPic || '').replace(/\s+/g, ' ').trim().slice(0, 60).trim();
+          : (input.assignedPic || '').replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 60).trim();
       if (assignScope === 'pic' && !cleanPic) {
         throw new Error('Pilih PIC tujuan penugasan terlebih dahulu.');
       }
@@ -124,12 +135,13 @@ export function useCalendarAndRecordsActions({
           : (input.assignedEmail || '').trim().toLowerCase().slice(0, 120);
       const assignedDivision: OperationalRoleId | '' =
         assignScope === 'division' ? assignedRole : '';
-      const cleanOutlet = (input.assignedOutlet || '').trim().slice(0, 40);
+      const cleanOutlet = (input.assignedOutlet || '').trim().toUpperCase().slice(0, 40);
       const visibleTo = normalizeCalendarVisibleTo(
         input.visibleTo && input.visibleTo.length > 0 ? input.visibleTo : [assignedRole]
       );
       const createdByName =
-        ((currentAccount.name || '').trim() || email).slice(0, 80).trim() || email.slice(0, 80);
+        ((currentAccount.name || '').trim() || email).toUpperCase().slice(0, 80).trim() ||
+        email.slice(0, 80);
 
       const repeatFreq = normalizeCalendarRecurrenceFreq(input.repeatFreq);
       const repeatInterval = normalizeCalendarInterval(input.repeatInterval);
@@ -152,7 +164,7 @@ export function useCalendarAndRecordsActions({
           date: input.date,
           startTime: input.startTime,
           visibleTo: visibleTo.length > 0 ? visibleTo : [assignedRole],
-          notes: (input.notes || '').trim().slice(0, 500),
+          notes: (input.notes || '').trim().toUpperCase().slice(0, 500),
           eventType: 'assign',
           assignScope,
           assignedDivision,
@@ -227,7 +239,7 @@ export function useCalendarAndRecordsActions({
           'Akun Accounting hanya dapat mengubah assign untuk divisi Stock Accounting atau GL.'
         );
       }
-      const cleanTitle = input.title.trim().slice(0, 120);
+      const cleanTitle = input.title.trim().toUpperCase().slice(0, 120);
       if (!cleanTitle) {
         throw new Error('Judul penugasan wajib diisi.');
       }
@@ -259,7 +271,7 @@ export function useCalendarAndRecordsActions({
       const cleanPic =
         assignScope === 'division'
           ? ''
-          : (input.assignedPic || '').replace(/\s+/g, ' ').trim().slice(0, 60).trim();
+          : (input.assignedPic || '').replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 60).trim();
       if (assignScope === 'pic' && !cleanPic) {
         throw new Error('PIC tujuan penugasan wajib diisi.');
       }
@@ -270,7 +282,7 @@ export function useCalendarAndRecordsActions({
           : (input.assignedEmail || '').trim().toLowerCase().slice(0, 120);
       const assignedDivision: OperationalRoleId | '' =
         assignScope === 'division' ? assignedRole : '';
-      const cleanOutlet = (input.assignedOutlet || '').trim().slice(0, 40);
+      const cleanOutlet = (input.assignedOutlet || '').trim().toUpperCase().slice(0, 40);
       const assignStatus: CalendarAssignStatus =
         input.assignStatus === 'completed' || input.assignStatus === 'cancelled'
           ? input.assignStatus
@@ -301,7 +313,7 @@ export function useCalendarAndRecordsActions({
         date: input.date,
         startTime: input.startTime,
         visibleTo: visibleTo.length > 0 ? visibleTo : [assignedRole],
-        notes: (input.notes || '').trim().slice(0, 500),
+        notes: (input.notes || '').trim().toUpperCase().slice(0, 500),
         eventType: 'assign',
         assignScope,
         assignedDivision,
@@ -314,7 +326,7 @@ export function useCalendarAndRecordsActions({
         returnTime: assignStatus === 'cancelled' ? '' : returnTime,
         cancelReason:
           assignStatus === 'cancelled'
-            ? (input.cancelReason || '').trim().slice(0, 200)
+            ? (input.cancelReason || '').trim().toUpperCase().slice(0, 200)
             : '',
         repeatFreq,
         repeatInterval,
@@ -399,13 +411,13 @@ export function useCalendarAndRecordsActions({
             const isDivision = row.assignScope === 'division';
             const cleanPic = isDivision
               ? ''
-              : row.assignedPic.replace(/\s+/g, ' ').trim().slice(0, 60).trim();
+              : row.assignedPic.replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 60).trim();
             batch.set(doc(db, 'calendarEvents', eventId), {
-              title: row.title.trim().slice(0, 120),
+              title: row.title.trim().toUpperCase().slice(0, 120),
               date: row.date,
               startTime: row.startTime,
               visibleTo: [row.assignedRole],
-              notes: (row.notes || '').trim().slice(0, 500),
+              notes: (row.notes || '').trim().toUpperCase().slice(0, 500),
               eventType: 'assign',
               assignScope: isDivision ? 'division' : 'pic',
               assignedDivision: isDivision ? row.assignedRole : '',
@@ -415,7 +427,7 @@ export function useCalendarAndRecordsActions({
                 ? ''
                 : (row.assignedEmail || '').trim().toLowerCase().slice(0, 120),
               assignedRole: row.assignedRole,
-              assignedOutlet: (row.assignedOutlet || '').trim().slice(0, 40),
+              assignedOutlet: (row.assignedOutlet || '').trim().toUpperCase().slice(0, 40),
               assignStatus: 'assigned',
               returnTime: '',
               cancelReason: '',
@@ -451,6 +463,7 @@ export function useCalendarAndRecordsActions({
         notificationDismissed?: boolean;
         targetPic?: string;
         forceGlobal?: boolean;
+        occurrenceDate?: string;
       }
     ) => {
       const uid = auth.currentUser?.uid;
@@ -472,15 +485,27 @@ export function useCalendarAndRecordsActions({
 
       const evt = calendarEvents.find((e) => e.id === cleanId);
       const isDivisionAssign = evt?.assignScope === 'division';
+      const isRecurring = evt ? normalizeCalendarRecurrenceFreq(evt.repeatFreq) !== 'none' : false;
+      const targetOccDate =
+        input.occurrenceDate && /^\d{4}-\d{2}-\d{2}$/.test(input.occurrenceDate.trim())
+          ? input.occurrenceDate.trim()
+          : evt?.date || '';
       const canManageThisAssign = evt
         ? canAccountManageAssignEvent(currentAccount, evt)
         : currentAccount.role === 'admin';
+      const resolvedPic = (
+        input.targetPic ||
+        getAccountPicUpper(currentAccount) ||
+        resolveAccountPic(currentAccount, activeOutlets) ||
+        evt?.assignedPicUpper ||
+        (evt?.assignedPic || '').trim().toUpperCase()
+      )
+        .trim()
+        .toUpperCase();
+
       if (evt && !canManageThisAssign) {
-        const myPic = (input.targetPic || getAccountPicUpper(currentAccount)).trim().toUpperCase();
-        const prevStatus = isDivisionAssign
-          ? (myPic ? evt.picResponses?.[myPic]?.status : undefined) || evt.assignStatus
-          : evt.assignStatus;
-        if (prevStatus === 'completed' || prevStatus === 'cancelled') {
+        const effPrev = getEffectiveAssignResponse(evt, resolvedPic, targetOccDate);
+        if (effPrev.status === 'completed' || effPrev.status === 'cancelled') {
           throw new Error(
             'Jam pulang atau status assign sudah disimpan dan hanya dapat diubah oleh Admin.'
           );
@@ -488,7 +513,7 @@ export function useCalendarAndRecordsActions({
       }
       if (input.assignStatus === 'completed' && evt) {
         const timingErr = validateAssignReturnTimeTiming({
-          assignDate: evt.date,
+          assignDate: targetOccDate || evt.date,
           startTime: evt.startTime,
           returnTime: cleanReturnTime,
           isAdmin: canManageThisAssign,
@@ -500,7 +525,7 @@ export function useCalendarAndRecordsActions({
       const evtPath = `calendarEvents/${cleanId}`;
       const cleanCancelReason =
         input.assignStatus === 'cancelled'
-          ? (input.cancelReason || '').trim().slice(0, 200)
+          ? (input.cancelReason || '').trim().toUpperCase().slice(0, 200)
           : '';
       const effectiveReturnTime = input.assignStatus === 'cancelled' ? '' : cleanReturnTime;
 
@@ -523,10 +548,7 @@ export function useCalendarAndRecordsActions({
             }
             await updateDoc(doc(db, 'calendarEvents', cleanId), globalPayload);
           } else {
-            const picKey = (input.targetPic || getAccountPicUpper(currentAccount))
-              .trim()
-              .toUpperCase();
-            if (!picKey) {
+            if (!resolvedPic) {
               throw new Error('Nama PIC pada akun Anda belum diatur.');
             }
             const entry = {
@@ -534,19 +556,72 @@ export function useCalendarAndRecordsActions({
               returnTime: effectiveReturnTime,
               cancelReason: cleanCancelReason,
             };
+            if (isRecurring && targetOccDate) {
+              const responseKey = `${resolvedPic}|${targetOccDate}`;
+              const latestKey = `${resolvedPic}|LATEST`;
+              const dismissToken = `${uid}|${targetOccDate}`;
+              await updateDoc(
+                doc(db, 'calendarEvents', cleanId),
+                new FieldPath('picResponses', responseKey),
+                entry,
+                new FieldPath('picResponses', latestKey),
+                { ...entry, occurrenceDate: targetOccDate },
+                'dismissedBy',
+                arrayUnion(dismissToken),
+                'updatedAt',
+                serverTimestamp(),
+                'updatedBy',
+                uid
+              );
+            } else {
+              await updateDoc(
+                doc(db, 'calendarEvents', cleanId),
+                new FieldPath('picResponses', resolvedPic),
+                entry,
+                'dismissedBy',
+                arrayUnion(uid),
+                'updatedAt',
+                serverTimestamp(),
+                'updatedBy',
+                uid
+              );
+            }
+          }
+          return;
+        }
+
+        if (isRecurring && targetOccDate && !input.forceGlobal) {
+          const picForRec = (
+            evt?.assignedPicUpper ||
+            (evt?.assignedPic || '').trim().toUpperCase() ||
+            resolvedPic
+          )
+            .trim()
+            .toUpperCase();
+          if (picForRec) {
+            const responseKey = `${picForRec}|${targetOccDate}`;
+            const latestKey = `${picForRec}|LATEST`;
+            const dismissToken = `${uid}|${targetOccDate}`;
+            const entry = {
+              status: input.assignStatus,
+              returnTime: effectiveReturnTime,
+              cancelReason: cleanCancelReason,
+            };
             await updateDoc(
               doc(db, 'calendarEvents', cleanId),
-              new FieldPath('picResponses', picKey),
+              new FieldPath('picResponses', responseKey),
               entry,
+              new FieldPath('picResponses', latestKey),
+              { ...entry, occurrenceDate: targetOccDate },
               'dismissedBy',
-              arrayUnion(uid),
+              arrayUnion(dismissToken),
               'updatedAt',
               serverTimestamp(),
               'updatedBy',
               uid
             );
+            return;
           }
-          return;
         }
 
         const payload: Record<string, unknown> = {
@@ -559,13 +634,16 @@ export function useCalendarAndRecordsActions({
         };
         if (input.notificationDismissed === false) {
           payload.dismissedBy = [];
+          if (input.forceGlobal) {
+            payload.picResponses = {};
+          }
         }
         await updateDoc(doc(db, 'calendarEvents', cleanId), payload);
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, evtPath);
       }
     },
-    [currentAccount, calendarEvents]
+    [currentAccount, calendarEvents, activeOutlets]
   );
 
   const dismissAssignNotification = useCallback(
@@ -578,9 +656,27 @@ export function useCalendarAndRecordsActions({
       if (!cleanId) return;
       const evt = calendarEvents.find((e) => e.id === cleanId);
       const isDivisionAssign = evt?.assignScope === 'division';
+      const isRecurring = evt ? normalizeCalendarRecurrenceFreq(evt.repeatFreq) !== 'none' : false;
       const evtPath = `calendarEvents/${cleanId}`;
       try {
-        if (isDivisionAssign) {
+        if (isRecurring && evt) {
+          const myPicUpper = getAccountPicUpper(currentAccount);
+          const occs = expandCalendarEventsForRange(
+            [evt],
+            evt.date,
+            shiftIsoDays(todayIso(), 14)
+          );
+          const activeOcc = occs.find((o) => {
+            const eff = getEffectiveAssignResponse(evt, myPicUpper, o.occurrenceDate);
+            return eff.status === 'assigned';
+          });
+          const occToken = activeOcc ? `${uid}|${activeOcc.occurrenceDate}` : uid;
+          await updateDoc(doc(db, 'calendarEvents', cleanId), {
+            dismissedBy: arrayUnion(occToken),
+            updatedAt: serverTimestamp(),
+            updatedBy: uid,
+          });
+        } else if (isDivisionAssign) {
           await updateDoc(doc(db, 'calendarEvents', cleanId), {
             dismissedBy: arrayUnion(uid),
             updatedAt: serverTimestamp(),
@@ -617,7 +713,7 @@ export function useCalendarAndRecordsActions({
       if (!uid || !email || !currentAccount) {
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
       }
-      const cleanTitle = input.title.trim().slice(0, 120);
+      const cleanTitle = input.title.trim().toUpperCase().slice(0, 120);
       if (!cleanTitle) {
         throw new Error('Judul reminder wajib diisi.');
       }
@@ -641,7 +737,8 @@ export function useCalendarAndRecordsActions({
         repeatFreq === 'weekly' ? normalizeCalendarWeekdays(input.repeatWeekdays) : [];
       const excludedDates = normalizeExcludedDates(input.excludedDates);
       const createdByName =
-        ((currentAccount.name || '').trim() || email).slice(0, 80).trim() || email.slice(0, 80);
+        ((currentAccount.name || '').trim() || email).toUpperCase().slice(0, 80).trim() ||
+        email.slice(0, 80);
 
       const remId = `rem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const remPath = `personalReminders/${remId}`;
@@ -650,7 +747,7 @@ export function useCalendarAndRecordsActions({
           title: cleanTitle,
           date: input.date,
           startTime: input.startTime,
-          notes: (input.notes || '').trim().slice(0, 500),
+          notes: (input.notes || '').trim().toUpperCase().slice(0, 500),
           repeatFreq,
           repeatInterval,
           repeatUntil,
@@ -690,7 +787,7 @@ export function useCalendarAndRecordsActions({
       if (!uid || !currentAccount) {
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
       }
-      const cleanTitle = input.title.trim().slice(0, 120);
+      const cleanTitle = input.title.trim().toUpperCase().slice(0, 120);
       if (!cleanTitle) {
         throw new Error('Judul reminder wajib diisi.');
       }
@@ -720,7 +817,7 @@ export function useCalendarAndRecordsActions({
           title: cleanTitle,
           date: input.date,
           startTime: input.startTime,
-          notes: (input.notes || '').trim().slice(0, 500),
+          notes: (input.notes || '').trim().toUpperCase().slice(0, 500),
           repeatFreq,
           repeatInterval,
           repeatUntil,
@@ -826,10 +923,10 @@ export function useCalendarAndRecordsActions({
             yymm,
             department,
             date: input.date,
-            pic: cleanPic,
-            outlet: cleanOutlet,
-            summary: (input.summary || '').trim().slice(0, 200),
-            notes: (input.notes || '').trim().slice(0, 1000),
+            pic: cleanPic.toUpperCase(),
+            outlet: cleanOutlet.toUpperCase(),
+            summary: (input.summary || '').trim().toUpperCase().slice(0, 200),
+            notes: (input.notes || '').trim().toUpperCase().slice(0, 1000),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
             createdBy: uid,
@@ -889,10 +986,10 @@ export function useCalendarAndRecordsActions({
       try {
         await updateDoc(doc(db, 'savedRecords', recordId), {
           date: input.date,
-          pic: cleanPic,
-          outlet: cleanOutlet,
-          summary: (input.summary || '').trim().slice(0, 200),
-          notes: (input.notes || '').trim().slice(0, 1000),
+          pic: cleanPic.toUpperCase(),
+          outlet: cleanOutlet.toUpperCase(),
+          summary: (input.summary || '').trim().toUpperCase().slice(0, 200),
+          notes: (input.notes || '').trim().toUpperCase().slice(0, 1000),
           updatedAt: serverTimestamp(),
           updatedBy: uid,
         });
@@ -928,6 +1025,7 @@ export function useCalendarAndRecordsActions({
       caption?: string;
       fileName?: string;
       sortOrder?: number;
+      visibleTo?: OperationalRoleId[];
     }) => {
       const uid = auth.currentUser?.uid;
       if (!uid || !currentAccount) {
@@ -947,14 +1045,16 @@ export function useCalendarAndRecordsActions({
         typeof input.sortOrder === 'number' && Number.isFinite(input.sortOrder)
           ? Math.max(0, Math.min(100000, Math.floor(input.sortOrder)))
           : 0;
+      const visibleTo = normalizeCalendarVisibleTo(input.visibleTo || []);
       const mediaId = `img_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const path = `calendarMedia/${mediaId}`;
       try {
         await setDoc(doc(db, 'calendarMedia', mediaId), {
           imageDataUrl: dataUrl,
-          caption: (input.caption || '').trim().slice(0, 200),
+          caption: (input.caption || '').trim().toUpperCase().slice(0, 200),
           fileName: (input.fileName || 'kalender-gambar.jpg').trim().slice(0, 120),
           sortOrder,
+          visibleTo,
           updatedAt: serverTimestamp(),
           updatedBy: uid,
           updatedByName: (currentAccount.name || currentAccount.email || 'Admin').slice(0, 80),
@@ -975,6 +1075,7 @@ export function useCalendarAndRecordsActions({
         caption?: string;
         fileName?: string;
         sortOrder?: number;
+        visibleTo?: OperationalRoleId[];
       }
     ) => {
       const uid = auth.currentUser?.uid;
@@ -995,10 +1096,12 @@ export function useCalendarAndRecordsActions({
       if (dataUrl.length > 750000) {
         throw new Error('Ukuran gambar masih terlalu besar setelah kompresi. Pilih gambar yang lebih kecil.');
       }
+      const visibleTo = normalizeCalendarVisibleTo(input.visibleTo || []);
       const payload: Record<string, unknown> = {
         imageDataUrl: dataUrl,
-        caption: (input.caption || '').trim().slice(0, 200),
+        caption: (input.caption || '').trim().toUpperCase().slice(0, 200),
         fileName: (input.fileName || 'kalender-gambar.jpg').trim().slice(0, 120),
+        visibleTo,
         updatedAt: serverTimestamp(),
         updatedBy: uid,
         updatedByName: (currentAccount.name || currentAccount.email || 'Admin').slice(0, 80),
@@ -1037,6 +1140,162 @@ export function useCalendarAndRecordsActions({
     [currentAccount]
   );
 
+  const createLeaveRequest = useCallback(
+    async (input: {
+      leaveType: LeaveRequestType;
+      dateFrom: string;
+      dateTo: string;
+      reason: string;
+    }) => {
+      const uid = auth.currentUser?.uid;
+      const email = (auth.currentUser?.email || currentAccount?.email || '').trim().toLowerCase();
+      if (!uid || !email || !currentAccount) {
+        throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(input.dateFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(input.dateTo)) {
+        throw new Error('Tanggal mulai dan selesai cuti/off wajib diisi.');
+      }
+      if (input.dateTo < input.dateFrom) {
+        throw new Error('Tanggal selesai tidak boleh lebih awal dari tanggal mulai.');
+      }
+      let workingDaysCount = 0;
+      let cursor = input.dateFrom;
+      let guard = 0;
+      while (cursor <= input.dateTo && guard < 120) {
+        if (!isSunday(cursor)) {
+          workingDaysCount += 1;
+        }
+        cursor = shiftIsoDays(cursor, 1);
+        guard += 1;
+      }
+      if (workingDaysCount < 1) {
+        throw new Error('Rentang tanggal harus mencakup minimal 1 hari kerja (Senin–Sabtu).');
+      }
+      if (workingDaysCount > 60) {
+        throw new Error('Maksimal pengajuan adalah 60 hari kerja dalam satu formulir.');
+      }
+
+      const requesterName =
+        ((currentAccount.name || '').trim() || email).toUpperCase().slice(0, 80);
+      const resolvedCanonicalPic = resolveAccountPic(currentAccount, activeOutlets) || '';
+      const requesterPic = (
+        resolvedCanonicalPic ||
+        getAccountPicUpper(currentAccount) ||
+        requesterName
+      )
+        .toUpperCase()
+        .slice(0, 60);
+      const cleanReason = (input.reason || '').trim().toUpperCase().slice(0, 300);
+      const leaveType: LeaveRequestType =
+        input.leaveType === 'off_day' || input.leaveType === 'izin' || input.leaveType === 'sakit'
+          ? input.leaveType
+          : 'cuti';
+
+      const reqId = `lv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const path = `leaveRequests/${reqId}`;
+      try {
+        await setDoc(doc(db, 'leaveRequests', reqId), {
+          requesterUid: uid,
+          requesterEmail: email.slice(0, 120),
+          requesterName,
+          requesterPic,
+          requesterRole: currentAccount.role,
+          leaveType,
+          dateFrom: input.dateFrom,
+          dateTo: input.dateTo,
+          workingDaysCount,
+          reason: cleanReason,
+          status: 'pending',
+          reviewedByUid: '',
+          reviewedByEmail: '',
+          reviewedByName: '',
+          reviewNote: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
+      return reqId;
+    },
+    [currentAccount, activeOutlets]
+  );
+
+  const reviewLeaveRequest = useCallback(
+    async (
+      requestId: string,
+      decision: 'approved' | 'rejected' | 'cancelled',
+      reviewNote?: string
+    ) => {
+      const uid = auth.currentUser?.uid;
+      const email = (auth.currentUser?.email || currentAccount?.email || '').trim().toLowerCase();
+      if (!uid || !email || !currentAccount) {
+        throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
+      }
+      if (!isAccountLeaveApprover(currentAccount, leaveApprovalFlow)) {
+        throw new Error('Anda tidak terdaftar sebagai approver Cuti/Off.');
+      }
+      const cleanId = requestId.trim();
+      if (!cleanId) return;
+      const reviewerName =
+        ((currentAccount.name || '').trim() || email).toUpperCase().slice(0, 80);
+      const path = `leaveRequests/${cleanId}`;
+      try {
+        await updateDoc(doc(db, 'leaveRequests', cleanId), {
+          status: decision,
+          reviewedByUid: uid,
+          reviewedByEmail: email.slice(0, 120),
+          reviewedByName: reviewerName,
+          reviewNote: (reviewNote || '').trim().toUpperCase().slice(0, 300),
+          reviewedAtIso: new Date().toISOString().slice(0, 40),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [currentAccount, leaveApprovalFlow]
+  );
+
+  const cancelOwnLeaveRequest = useCallback(
+    async (requestId: string) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid || !currentAccount) {
+        throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
+      }
+      const cleanId = requestId.trim();
+      if (!cleanId) return;
+      const path = `leaveRequests/${cleanId}`;
+      try {
+        await updateDoc(doc(db, 'leaveRequests', cleanId), {
+          status: 'cancelled',
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [currentAccount]
+  );
+
+  const deleteLeaveRequest = useCallback(
+    async (requestId: string) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid || currentAccount?.role !== 'admin') {
+        throw new Error('Hanya Admin yang dapat menghapus data pengajuan cuti.');
+      }
+      const cleanId = requestId.trim();
+      if (!cleanId) return;
+      const path = `leaveRequests/${cleanId}`;
+      try {
+        await deleteDoc(doc(db, 'leaveRequests', cleanId));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+    },
+    [currentAccount?.role]
+  );
+
   return {
     createCalendarEvent,
     updateCalendarEvent,
@@ -1053,5 +1312,9 @@ export function useCalendarAndRecordsActions({
     createSavedRecord,
     updateSavedRecord,
     deleteSavedRecord,
+    createLeaveRequest,
+    reviewLeaveRequest,
+    cancelOwnLeaveRequest,
+    deleteLeaveRequest,
   };
 }

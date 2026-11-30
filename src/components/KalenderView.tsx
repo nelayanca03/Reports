@@ -14,6 +14,7 @@ import {
   CalendarBannerMedia,
   CalendarEvent,
   CalendarRecurrenceFreq,
+  LeaveRequest,
   OperationalRoleId,
   PersonalReminder,
   RoleConfig,
@@ -24,10 +25,12 @@ import {
 } from '../utils/assignImportExport';
 import {
   CALENDAR_TIME_SLOTS,
+  LEAVE_TYPE_LABELS,
   ROLE_LABELS,
   canAccountManageAssignEvent,
   canAccountManageCalendarAssigns,
   canUserViewCalendarEvent,
+  expandApprovedLeavesForRange,
   expandCalendarEventsForRange,
   expandPersonalRemindersForRange,
   fmtDateSlash,
@@ -68,9 +71,9 @@ import {
 export type { CalendarEventFormPayload, PersonalReminderFormPayload };
 
 function resolveTitlePreset(title: string): AssignTitleDropdownValue {
-  const trimmed = (title || '').trim();
-  if ((ASSIGN_TITLE_PRESETS as readonly string[]).includes(trimmed)) {
-    return trimmed as AssignTitlePreset;
+  const upper = (title || '').trim().toUpperCase();
+  if ((ASSIGN_TITLE_PRESETS as readonly string[]).includes(upper)) {
+    return upper as AssignTitlePreset;
   }
   return 'custom';
 }
@@ -79,6 +82,7 @@ interface KalenderViewProps {
   account: AccountProfile;
   events: CalendarEvent[];
   personalReminders: PersonalReminder[];
+  leaveRequests?: LeaveRequest[];
   roleConfigs: Record<OperationalRoleId, RoleConfig>;
   managedAccounts: AccountProfile[];
   bannerImages: CalendarBannerMedia[];
@@ -96,6 +100,7 @@ interface KalenderViewProps {
       notificationDismissed?: boolean;
       targetPic?: string;
       forceGlobal?: boolean;
+      occurrenceDate?: string;
     }
   ) => Promise<void>;
   onCreatePersonalReminder: (input: PersonalReminderFormPayload) => Promise<string>;
@@ -109,6 +114,7 @@ interface KalenderViewProps {
     caption?: string;
     fileName?: string;
     sortOrder?: number;
+    visibleTo?: OperationalRoleId[];
   }) => Promise<string>;
   onUpdateBannerImage: (
     mediaId: string,
@@ -117,6 +123,7 @@ interface KalenderViewProps {
       caption?: string;
       fileName?: string;
       sortOrder?: number;
+      visibleTo?: OperationalRoleId[];
     }
   ) => Promise<void>;
   onDeleteBannerImage: (mediaId: string) => Promise<void>;
@@ -126,6 +133,7 @@ export function KalenderView({
   account,
   events,
   personalReminders,
+  leaveRequests = [],
   roleConfigs,
   managedAccounts,
   bannerImages,
@@ -153,6 +161,7 @@ export function KalenderView({
   const [adminPicFilter, setAdminPicFilter] = useState<string>('ALL');
   const [showAssigned, setShowAssigned] = useState<boolean>(true);
   const [showPersonal, setShowPersonal] = useState<boolean>(true);
+  const [showLeave, setShowLeave] = useState<boolean>(true);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; message: string } | null>(null);
 
   const [selectedItem, setSelectedItem] = useState<CalendarGridItem | null>(null);
@@ -190,8 +199,8 @@ export function KalenderView({
     canManageAssigns ? 'assign' : 'personal'
   );
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [formTitle, setFormTitle] = useState('Stock Opname');
-  const [formTitlePreset, setFormTitlePreset] = useState<AssignTitleDropdownValue>('Stock Opname');
+  const [formTitle, setFormTitle] = useState('STOCK OPNAME');
+  const [formTitlePreset, setFormTitlePreset] = useState<AssignTitleDropdownValue>('STOCK OPNAME');
   const [formDate, setFormDate] = useState(today);
   const [formStartTime, setFormStartTime] = useState('09:00');
   const [formNotes, setFormNotes] = useState('');
@@ -281,6 +290,11 @@ export function KalenderView({
     return { start: cursorDate, end: cursorDate };
   }, [viewMode, monthGridDays, weekDays, cursorDate]);
 
+  const approvedLeaves = useMemo(
+    () => leaveRequests.filter((l) => l.status === 'approved'),
+    [leaveRequests]
+  );
+
   const itemsByDate = useMemo(() => {
     const map = new Map<string, CalendarGridItem[]>();
     const pushItem = (item: CalendarGridItem) => {
@@ -288,6 +302,27 @@ export function KalenderView({
       list.push(item);
       map.set(item.occurrenceDate, list);
     };
+
+    if (showLeave && approvedLeaves.length > 0) {
+      const expandedLeaves = expandApprovedLeavesForRange(
+        approvedLeaves,
+        visibleRange.start,
+        visibleRange.end
+      );
+      for (const occ of expandedLeaves) {
+        const leaveLabel = (LEAVE_TYPE_LABELS[occ.leave.leaveType] || 'CUTI / OFF').toUpperCase();
+        const picLabel = (occ.leave.requesterPic || occ.leave.requesterName || '').toUpperCase();
+        pushItem({
+          kind: 'leave',
+          key: `leave_${occ.leave.id}_${occ.occurrenceDate}`,
+          occurrenceDate: occ.occurrenceDate,
+          startTime: '00:00',
+          title: picLabel ? `${leaveLabel} — ${picLabel}` : leaveLabel,
+          isRecurring: false,
+          leave: occ.leave,
+        });
+      }
+    }
 
     if (showAssigned) {
       const expandedAssigns = expandCalendarEventsForRange(
@@ -327,22 +362,47 @@ export function KalenderView({
       }
     }
 
+    const kindRank = (kind: CalendarGridItem['kind']) =>
+      kind === 'leave' ? 0 : kind === 'assign' ? 1 : 2;
+
     for (const [d, list] of map.entries()) {
       list.sort(
         (a, b) =>
+          (a.kind === 'leave' || b.kind === 'leave' ? kindRank(a.kind) - kindRank(b.kind) : 0) ||
           a.startTime.localeCompare(b.startTime) ||
-          (a.kind === b.kind ? 0 : a.kind === 'assign' ? -1 : 1) ||
+          kindRank(a.kind) - kindRank(b.kind) ||
           a.title.localeCompare(b.title)
       );
       map.set(d, list);
     }
 
     return map;
-  }, [visibleAssignEvents, personalReminders, visibleRange, showAssigned, showPersonal]);
+  }, [
+    visibleAssignEvents,
+    personalReminders,
+    approvedLeaves,
+    visibleRange,
+    showAssigned,
+    showPersonal,
+    showLeave,
+  ]);
 
   // Keep selectedItem live-synced with Firestore snapshot updates
   const liveSelectedItem = useMemo<CalendarGridItem | null>(() => {
     if (!selectedItem) return null;
+    if (selectedItem.kind === 'leave') {
+      const latestLeave = leaveRequests.find(
+        (l) => l.id === selectedItem.leave.id && l.status === 'approved'
+      );
+      if (!latestLeave) return null;
+      const leaveLabel = (LEAVE_TYPE_LABELS[latestLeave.leaveType] || 'CUTI / OFF').toUpperCase();
+      const picLabel = (latestLeave.requesterPic || latestLeave.requesterName || '').toUpperCase();
+      return {
+        ...selectedItem,
+        title: picLabel ? `${leaveLabel} — ${picLabel}` : leaveLabel,
+        leave: latestLeave,
+      };
+    }
     if (selectedItem.kind === 'assign') {
       const latest = events.find((e) => e.id === selectedItem.event.id);
       if (!latest) return null;
@@ -364,7 +424,7 @@ export function KalenderView({
       title: latestRem.title,
       reminder: latestRem,
     };
-  }, [selectedItem, events, personalReminders]);
+  }, [selectedItem, events, personalReminders, leaveRequests]);
 
   const handleStep = (direction: -1 | 1) => {
     if (viewMode === 'month') {
@@ -411,8 +471,8 @@ export function KalenderView({
     resetRecurrenceState(targetDate);
 
     if (modeToOpen === 'assign') {
-      setFormTitlePreset('Stock Opname');
-      setFormTitle('Stock Opname');
+      setFormTitlePreset('STOCK OPNAME');
+      setFormTitle('STOCK OPNAME');
       if (adminPicFilter.startsWith('DIV|')) {
         const divRole = adminPicFilter.slice(4) as OperationalRoleId;
         setFormAssignScope('division');
@@ -593,10 +653,11 @@ export function KalenderView({
   const handleSubmitForm = async (e: FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    const effectiveTitle =
+    const effectiveTitle = (
       formMode === 'assign' && formTitlePreset !== 'custom'
         ? formTitlePreset
-        : formTitle.trim();
+        : formTitle.trim()
+    ).toUpperCase();
     if (!effectiveTitle) {
       setFormError(
         formMode === 'assign' ? 'Judul penugasan wajib diisi.' : 'Judul reminder wajib diisi.'
@@ -819,7 +880,7 @@ export function KalenderView({
   };
 
   const handleDeleteSingleOccurrence = async () => {
-    if (!liveSelectedItem) return;
+    if (!liveSelectedItem || liveSelectedItem.kind === 'leave') return;
     setDeleteBusy(true);
     try {
       if (liveSelectedItem.kind === 'personal') {
@@ -888,7 +949,7 @@ export function KalenderView({
   };
 
   const handleDeleteSeries = async () => {
-    if (!liveSelectedItem) return;
+    if (!liveSelectedItem || liveSelectedItem.kind === 'leave') return;
     setDeleteBusy(true);
     try {
       if (liveSelectedItem.kind === 'assign') {
@@ -925,6 +986,7 @@ export function KalenderView({
       notificationDismissed?: boolean;
       targetPic?: string;
       forceGlobal?: boolean;
+      occurrenceDate?: string;
     }
   ) => {
     await onUpdateAssignResponse(eventId, input);
@@ -1042,7 +1104,7 @@ export function KalenderView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Checkboxes to toggle Assigned and Personal visibility on Calendar */}
+            {/* Checkboxes to toggle Assigned, Personal, and Cuti visibility on Calendar */}
             <div className="inline-flex min-h-[38px] items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
               <label className="inline-flex cursor-pointer items-center gap-1.5 select-none">
                 <input
@@ -1061,6 +1123,15 @@ export function KalenderView({
                   className="h-3.5 w-3.5 rounded border-slate-300 text-violet-700 focus:ring-violet-600 dark:border-slate-600"
                 />
                 <span>Personal</span>
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 select-none">
+                <input
+                  type="checkbox"
+                  checked={showLeave}
+                  onChange={(e) => setShowLeave(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-600 dark:border-slate-600"
+                />
+                <span>Cuti</span>
               </label>
             </div>
 
@@ -1168,9 +1239,14 @@ export function KalenderView({
               <span className="h-2.5 w-2.5 rounded-sm bg-violet-600" />
               <span>Reminder Personal</span>
             </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />
+              <span>Cuti / Off (Disetujui)</span>
+            </span>
           </div>
           <span className="font-mono tabular-nums">
-            {visibleAssignEvents.length} assign · {personalReminders.length} reminder personal
+            {visibleAssignEvents.length} assign · {personalReminders.length} reminder ·{' '}
+            {approvedLeaves.length} cuti
           </span>
         </div>
       </section>
@@ -1271,8 +1347,8 @@ export function KalenderView({
           resetRecurrenceState(formDate);
           if (nextMode === 'assign') {
             if (!formTitle.trim()) {
-              setFormTitlePreset('Stock Opname');
-              setFormTitle('Stock Opname');
+              setFormTitlePreset('STOCK OPNAME');
+              setFormTitle('STOCK OPNAME');
             } else {
               setFormTitlePreset(resolveTitlePreset(formTitle));
             }

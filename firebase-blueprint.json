@@ -160,6 +160,10 @@
           "type": "array",
           "description": "List of outlets and PIC mappings assigned to this role"
         },
+        "masterOutlets": {
+          "type": "array",
+          "description": "Optional master catalog of outlet codes available for assignment"
+        },
         "outletsByPic": {
           "type": "object",
           "description": "Map of uppercase PIC name to list of assigned outlet codes for rule enforcement"
@@ -783,6 +787,10 @@
           "type": "integer",
           "description": "Optional display order index for sorting multiple calendar images"
         },
+        "visibleTo": {
+          "type": "array",
+          "description": "Operational roles allowed to read this calendar banner image"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -805,9 +813,152 @@
         "imageDataUrl",
         "caption",
         "fileName",
+        "visibleTo",
         "updatedAt",
         "updatedBy",
         "updatedByName"
+      ]
+    },
+    "LeaveApprovalFlow": {
+      "title": "LeaveApprovalFlow",
+      "description": "Admin-managed configuration of users authorized to approve or reject leave requests",
+      "type": "object",
+      "properties": {
+        "approverEmails": {
+          "type": "array",
+          "description": "Lowercase emails of users authorized to approve leave requests"
+        },
+        "approverNames": {
+          "type": "array",
+          "description": "Uppercase PIC or display names authorized to approve leave requests"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of admin who updated the approval flow"
+        },
+        "updatedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of admin who updated the approval flow"
+        }
+      },
+      "required": [
+        "approverEmails",
+        "approverNames",
+        "updatedAt",
+        "updatedBy",
+        "updatedByName"
+      ]
+    },
+    "LeaveRequest": {
+      "title": "LeaveRequest",
+      "description": "Employee leave or off-day request with approval flow; once approved, shown on all calendars and deducts KPI effective working days",
+      "type": "object",
+      "properties": {
+        "requesterUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "requesterEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "requesterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "requesterPic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "requesterRole": {
+          "type": "string",
+          "enum": ["admin", "stock_accounting", "gl", "accounting"]
+        },
+        "leaveType": {
+          "type": "string",
+          "enum": ["cuti", "off_day", "izin", "sakit"]
+        },
+        "dateFrom": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "dateTo": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "workingDaysCount": {
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected", "cancelled"]
+        },
+        "reviewedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "reviewedByEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "reviewedByName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "reviewNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "reviewedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "requesterUid",
+        "requesterEmail",
+        "requesterName",
+        "requesterPic",
+        "requesterRole",
+        "leaveType",
+        "dateFrom",
+        "dateTo",
+        "workingDaysCount",
+        "reason",
+        "status",
+        "reviewedByUid",
+        "reviewedByEmail",
+        "reviewedByName",
+        "reviewNote",
+        "createdAt",
+        "updatedAt"
       ]
     }
   },
@@ -854,7 +1005,15 @@
     },
     "/calendarMedia/{mediaId}": {
       "schema": { "$ref": "#/entities/CalendarMedia" },
-      "description": "Admin-managed gallery images displayed below the calendar, read-only for all active users"
+      "description": "Admin-managed gallery images displayed below the calendar, scoped by visibleTo roles"
+    },
+    "/appSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/LeaveApprovalFlow" },
+      "description": "Application settings including leaveApprovalFlow, readable by active accounts and writable only by Admin"
+    },
+    "/leaveRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/LeaveRequest" },
+      "description": "Employee leave/off requests with approval workflow; approved leaves are readable by all active accounts for calendar and KPI calculation"
     }
   }
 }

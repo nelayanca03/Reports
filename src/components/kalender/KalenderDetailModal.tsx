@@ -1,6 +1,7 @@
 import {
   Bell,
   Calendar as CalendarIcon,
+  CalendarOff,
   CheckCircle2,
   Clock,
   Edit3,
@@ -22,6 +23,7 @@ import {
 } from '../../types/outlet';
 import {
   CALENDAR_TIME_SLOTS,
+  LEAVE_TYPE_LABELS,
   ROLE_LABELS,
   currentWibDateTime,
   fmtDateSlash,
@@ -52,6 +54,7 @@ interface KalenderDetailModalProps {
       notificationDismissed?: boolean;
       targetPic?: string;
       forceGlobal?: boolean;
+      occurrenceDate?: string;
     }
   ) => Promise<void>;
   onOpenConfirmDelete: () => void;
@@ -86,7 +89,11 @@ export function KalenderDetailModal({
   const selectedKey = selectedItem?.key || '';
   const effectiveResp =
     selectedItem?.kind === 'assign'
-      ? getEffectiveAssignResponse(selectedItem.event, isAdmin ? undefined : viewerPicUpper)
+      ? getEffectiveAssignResponse(
+          selectedItem.event,
+          isAdmin ? undefined : viewerPicUpper,
+          selectedItem.occurrenceDate
+        )
       : null;
   const initialReturnTime = effectiveResp?.returnTime || '';
   const initialCancelReason = effectiveResp?.cancelReason || '';
@@ -101,16 +108,24 @@ export function KalenderDetailModal({
 
   if (!selectedItem) return null;
 
+  const isLeave = selectedItem.kind === 'leave';
+  const leaveItem = isLeave ? selectedItem.leave : null;
   const isAssign = selectedItem.kind === 'assign';
   const assignEvent = isAssign ? selectedItem.event : null;
   const isDivisionAssign = assignEvent?.assignScope === 'division';
-  const personalReminder = !isAssign ? selectedItem.reminder : null;
+  const personalReminder = selectedItem.kind === 'personal' ? selectedItem.reminder : null;
   const assignStatus: CalendarAssignStatus = effectiveResp?.status || 'assigned';
   const effectiveReturnTime = effectiveResp?.returnTime || '';
   const effectiveCancelReason = effectiveResp?.cancelReason || '';
-  const canEditOrDelete = isAssign ? isAdmin : true;
+  const canEditOrDelete = isLeave ? false : isAssign ? isAdmin : true;
   const divisionResponseEntries = isDivisionAssign
-    ? Object.entries(assignEvent?.picResponses || {}).sort(([a], [b]) => a.localeCompare(b))
+    ? Object.entries(assignEvent?.picResponses || {})
+        .filter(([key]) => {
+          if (!selectedItem.isRecurring) return !key.includes('|');
+          return key.endsWith(`|${selectedItem.occurrenceDate}`) || (selectedItem.occurrenceDate === assignEvent?.date && !key.includes('|'));
+        })
+        .map(([key, resp]) => [key.split('|')[0] || key, resp] as const)
+        .sort(([a], [b]) => a.localeCompare(b))
     : [];
 
   const handleSaveReturnTime = async () => {
@@ -134,6 +149,7 @@ export function KalenderDetailModal({
         returnTime: trimmed,
         cancelReason: '',
         notificationDismissed: true,
+        occurrenceDate: selectedItem.occurrenceDate,
         ...(!isAdmin && isDivisionAssign ? { targetPic: viewerPicUpper } : {}),
       });
       onClose();
@@ -154,6 +170,7 @@ export function KalenderDetailModal({
         returnTime: '',
         cancelReason: cancelReasonInput.trim(),
         notificationDismissed: true,
+        occurrenceDate: selectedItem.occurrenceDate,
         ...(isDivisionAssign
           ? isAdmin
             ? { forceGlobal: true }
@@ -178,6 +195,7 @@ export function KalenderDetailModal({
         returnTime: '',
         cancelReason: '',
         notificationDismissed: false,
+        occurrenceDate: selectedItem.occurrenceDate,
         ...(isDivisionAssign ? { forceGlobal: true } : {}),
       });
       onClose();
@@ -206,7 +224,18 @@ export function KalenderDetailModal({
           <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
             <div className="min-w-0">
               <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                {isAssign ? (
+                {isLeave && leaveItem ? (
+                  <>
+                    <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+                      <CalendarOff className="h-3 w-3" />
+                      {LEAVE_TYPE_LABELS[leaveItem.leaveType] || 'Cuti / Off'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Disetujui · -{leaveItem.workingDaysCount} Hari Efektif KPI
+                    </span>
+                  </>
+                ) : isAssign ? (
                   <>
                     <span className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
                       {isDivisionAssign ? (
@@ -259,111 +288,187 @@ export function KalenderDetailModal({
           </div>
 
           <div className="mt-4 space-y-3 text-sm">
-            {isAssign && assignEvent && (
+            {isLeave && leaveItem ? (
               <>
                 <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
-                  {isDivisionAssign ? (
-                    <Users className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
-                  ) : (
-                    <UserCheck className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
-                  )}
+                  <UserCheck className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
                   <div>
-                    {isDivisionAssign ? (
-                      <>
-                        <span className="text-xs text-slate-500 dark:text-slate-400">
-                          Divisi Tujuan:{' '}
-                        </span>
-                        <span className="font-semibold">
-                          {divisionRoleKey ? ROLE_LABELS[divisionRoleKey] || divisionRoleKey : '—'}
-                        </span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">Personil (PIC): </span>
+                    <span className="font-semibold">{leaveItem.requesterPic}</span>
+                    {leaveItem.requesterName &&
+                      leaveItem.requesterName.toUpperCase() !== leaveItem.requesterPic.toUpperCase() && (
                         <span className="ml-1.5 text-xs text-slate-500 dark:text-slate-400">
-                          (Semua akun divisi)
+                          ({leaveItem.requesterName})
                         </span>
-                      </>
-                    ) : (
-                      <>
-                        <span className="text-xs text-slate-500 dark:text-slate-400">PIC Tujuan: </span>
-                        <span className="font-semibold">{assignEvent.assignedPic || '—'}</span>
-                        {assignEvent.assignedRole && (
-                          <span className="ml-1.5 text-xs text-slate-500 dark:text-slate-400">
-                            ({ROLE_LABELS[assignEvent.assignedRole] || assignEvent.assignedRole})
-                          </span>
+                      )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
+                  <Users className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+                  <div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">Divisi: </span>
+                    <span className="font-semibold">
+                      {ROLE_LABELS[leaveItem.requesterRole] || leaveItem.requesterRole}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
+                  <CalendarIcon className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+                  <div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">Periode Cuti / Off: </span>
+                    <span className="font-semibold">
+                      {leaveItem.dateFrom === leaveItem.dateTo
+                        ? fmtDateWeekdayLong(leaveItem.dateFrom)
+                        : `${fmtDateSlash(leaveItem.dateFrom)} – ${fmtDateSlash(leaveItem.dateTo)}`}
+                    </span>
+                    <span className="ml-1.5 font-mono text-xs text-amber-800 dark:text-amber-300">
+                      ({leaveItem.workingDaysCount} hari kerja)
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-800/50">
+                  <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Alasan / Keterangan
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-800 dark:text-slate-100">
+                    {leaveItem.reason || 'Tidak ada keterangan.'}
+                  </p>
+                </div>
+
+                {(leaveItem.reviewedByName || leaveItem.reviewedByEmail) && (
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-200">
+                    <div>
+                      <span className="font-semibold">Disetujui oleh: </span>
+                      <span>
+                        {leaveItem.reviewedByName || leaveItem.reviewedByEmail}
+                        {leaveItem.reviewedByEmail ? ` (${leaveItem.reviewedByEmail})` : ''}
+                      </span>
+                    </div>
+                    {leaveItem.reviewNote && (
+                      <div className="mt-1">
+                        <span className="font-semibold">Catatan Approval: </span>
+                        <span>{leaveItem.reviewNote}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Pengajuan dan status Cuti / Off dikelola melalui menu <span className="font-semibold">Cuti / Off</span>.
+                </p>
+              </>
+            ) : (
+              <>
+                {isAssign && assignEvent && (
+                  <>
+                    <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
+                      {isDivisionAssign ? (
+                        <Users className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
+                      ) : (
+                        <UserCheck className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
+                      )}
+                      <div>
+                        {isDivisionAssign ? (
+                          <>
+                            <span className="text-xs text-slate-500 dark:text-slate-400">
+                              Divisi Tujuan:{' '}
+                            </span>
+                            <span className="font-semibold">
+                              {divisionRoleKey ? ROLE_LABELS[divisionRoleKey] || divisionRoleKey : '—'}
+                            </span>
+                            <span className="ml-1.5 text-xs text-slate-500 dark:text-slate-400">
+                              (Semua akun divisi)
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="text-xs text-slate-500 dark:text-slate-400">PIC Tujuan: </span>
+                            <span className="font-semibold">{assignEvent.assignedPic || '—'}</span>
+                            {assignEvent.assignedRole && (
+                              <span className="ml-1.5 text-xs text-slate-500 dark:text-slate-400">
+                                ({ROLE_LABELS[assignEvent.assignedRole] || assignEvent.assignedRole})
+                              </span>
+                            )}
+                          </>
                         )}
-                      </>
+                      </div>
+                    </div>
+
+                    {assignEvent.assignedOutlet && (
+                      <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
+                        <MapPin className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
+                        <div>
+                          <span className="text-xs text-slate-500 dark:text-slate-400">Outlet: </span>
+                          <span className="font-mono font-semibold">{assignEvent.assignedOutlet}</span>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
+                  <CalendarIcon className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
+                  <div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">Tanggal: </span>
+                    <span className="font-semibold">
+                      {fmtDateWeekdayLong(selectedItem.occurrenceDate)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
+                  <Clock className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
+                  <div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      {isAssign ? 'Jam Berangkat: ' : 'Jam Reminder: '}
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums">
+                      {selectedItem.startTime} WIB
+                    </span>
+                    {isAssign && effectiveReturnTime && assignStatus !== 'cancelled' && (
+                      <span className="ml-2 font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                        → Pulang {effectiveReturnTime} WIB
+                      </span>
                     )}
                   </div>
                 </div>
 
-                {assignEvent.assignedOutlet && (
-                  <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
-                    <MapPin className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
+                {selectedItem.isRecurring && (assignEvent || personalReminder) && (
+                  <div className="flex items-start gap-3 text-slate-700 dark:text-slate-200">
+                    <Repeat
+                      className={`mt-0.5 h-4 w-4 shrink-0 ${
+                        isAssign
+                          ? 'text-blue-700 dark:text-blue-400'
+                          : 'text-violet-700 dark:text-violet-400'
+                      }`}
+                    />
                     <div>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">Outlet: </span>
-                      <span className="font-mono font-semibold">{assignEvent.assignedOutlet}</span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400">Pengulangan: </span>
+                      <span className="font-semibold">
+                        {formatCalendarRecurrenceLabel((assignEvent || personalReminder)!)}
+                      </span>
+                      {selectedItem.occurrenceDate !== (assignEvent || personalReminder)!.date && (
+                        <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          Mulai seri: {fmtDateSlash((assignEvent || personalReminder)!.date)}
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-800/50">
+                  <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Catatan
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-800 dark:text-slate-100">
+                    {(isAssign ? assignEvent?.notes : personalReminder?.notes) || 'Tidak ada catatan.'}
+                  </p>
+                </div>
               </>
             )}
-
-            <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
-              <CalendarIcon className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
-              <div>
-                <span className="text-xs text-slate-500 dark:text-slate-400">Tanggal: </span>
-                <span className="font-semibold">
-                  {fmtDateWeekdayLong(selectedItem.occurrenceDate)}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 text-slate-700 dark:text-slate-200">
-              <Clock className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
-              <div>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  {isAssign ? 'Jam Berangkat: ' : 'Jam Reminder: '}
-                </span>
-                <span className="font-mono font-semibold tabular-nums">
-                  {selectedItem.startTime} WIB
-                </span>
-                {isAssign && effectiveReturnTime && assignStatus !== 'cancelled' && (
-                  <span className="ml-2 font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                    → Pulang {effectiveReturnTime} WIB
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {selectedItem.isRecurring && (assignEvent || personalReminder) && (
-              <div className="flex items-start gap-3 text-slate-700 dark:text-slate-200">
-                <Repeat
-                  className={`mt-0.5 h-4 w-4 shrink-0 ${
-                    isAssign
-                      ? 'text-blue-700 dark:text-blue-400'
-                      : 'text-violet-700 dark:text-violet-400'
-                  }`}
-                />
-                <div>
-                  <span className="text-xs text-slate-500 dark:text-slate-400">Pengulangan: </span>
-                  <span className="font-semibold">
-                    {formatCalendarRecurrenceLabel((assignEvent || personalReminder)!)}
-                  </span>
-                  {selectedItem.occurrenceDate !== (assignEvent || personalReminder)!.date && (
-                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      Mulai seri: {fmtDateSlash((assignEvent || personalReminder)!.date)}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-800/50">
-              <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Catatan
-              </div>
-              <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-800 dark:text-slate-100">
-                {(isAssign ? assignEvent?.notes : personalReminder?.notes) || 'Tidak ada catatan.'}
-              </p>
-            </div>
 
             {isAssign && assignEvent && assignStatus === 'cancelled' && effectiveCancelReason && (
               <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
@@ -563,9 +668,9 @@ export function KalenderDetailModal({
                           type="text"
                           maxLength={200}
                           value={cancelReasonInput}
-                          onChange={(e) => setCancelReasonInput(e.target.value)}
-                          placeholder="Contoh: Jadwal diundur / outlet tutup"
-                          className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                          onChange={(e) => setCancelReasonInput(e.target.value.toUpperCase())}
+                          placeholder="CONTOH: JADWAL DIUNDUR / OUTLET TUTUP"
+                          className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs uppercase text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                         />
                         <div className="flex items-center justify-end gap-2">
                           <button
@@ -593,14 +698,16 @@ export function KalenderDetailModal({
               </div>
             )}
 
-            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <UserCheck className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                Dibuat oleh{' '}
-                {isAssign ? assignEvent?.createdByName : personalReminder?.createdByName} (
-                {isAssign ? assignEvent?.createdByEmail : personalReminder?.createdByEmail})
-              </span>
-            </div>
+            {!isLeave && (
+              <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Dibuat oleh{' '}
+                  {isAssign ? assignEvent?.createdByName : personalReminder?.createdByName} (
+                  {isAssign ? assignEvent?.createdByEmail : personalReminder?.createdByEmail})
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="mt-6 flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-100 pt-4 dark:border-slate-800">

@@ -187,7 +187,7 @@ service cloud.firestore {
 
     function isValidRoleConfig(data) {
       return data.keys().hasAll(['roleId', 'label', 'start', 'ndays', 'tasks', 'outlets', 'updatedAt', 'updatedBy'])
-        && data.keys().hasOnly(['roleId', 'label', 'start', 'ndays', 'openUntilMonth', 'unlockedPastMonths', 'tasks', 'outlets', 'outletsByPic', 'dayAdjustments', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['roleId', 'label', 'start', 'ndays', 'openUntilMonth', 'unlockedPastMonths', 'tasks', 'outlets', 'masterOutlets', 'outletsByPic', 'dayAdjustments', 'updatedAt', 'updatedBy'])
         && data.roleId is string && isOperationalRole(data.roleId)
         && data.label is string && data.label.size() >= 2 && data.label.size() <= 60
         && data.start is string && data.start.size() == 10 && data.start.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -199,6 +199,14 @@ service cloud.firestore {
           && (data.unlockedPastMonths.size() == 0 || (
             isValidMonthKey(data.unlockedPastMonths[0])
             && isValidMonthKey(data.unlockedPastMonths[data.unlockedPastMonths.size() - 1])
+          ))
+        ))
+        && (!('masterOutlets' in data) || (
+          data.masterOutlets is list
+          && data.masterOutlets.size() <= 150
+          && (data.masterOutlets.size() == 0 || (
+            data.masterOutlets[0] is string && data.masterOutlets[0].size() >= 1 && data.masterOutlets[0].size() <= 40
+            && data.masterOutlets[data.masterOutlets.size() - 1] is string && data.masterOutlets[data.masterOutlets.size() - 1].size() >= 1 && data.masterOutlets[data.masterOutlets.size() - 1].size() <= 40
           ))
         ))
         && (!('outletsByPic' in data) || (
@@ -342,18 +350,34 @@ service cloud.firestore {
         n > 12 ? todayWib + '|' + tasks[12].key : '',
         n > 13 ? todayWib + '|' + tasks[13].key : '',
         n > 14 ? todayWib + '|' + tasks[14].key : '',
+        n > 15 ? todayWib + '|' + tasks[15].key : '',
+        n > 16 ? todayWib + '|' + tasks[16].key : '',
+        n > 17 ? todayWib + '|' + tasks[17].key : '',
+        n > 18 ? todayWib + '|' + tasks[18].key : '',
+        n > 19 ? todayWib + '|' + tasks[19].key : '',
+        n > 20 ? todayWib + '|' + tasks[20].key : '',
+        n > 21 ? todayWib + '|' + tasks[21].key : '',
+        n > 22 ? todayWib + '|' + tasks[22].key : '',
+        n > 23 ? todayWib + '|' + tasks[23].key : '',
+        n > 24 ? todayWib + '|' + tasks[24].key : '',
+        n > 25 ? todayWib + '|' + tasks[25].key : '',
+        n > 26 ? todayWib + '|' + tasks[26].key : '',
+        n > 27 ? todayWib + '|' + tasks[27].key : '',
+        n > 28 ? todayWib + '|' + tasks[28].key : '',
+        n > 29 ? todayWib + '|' + tasks[29].key : '',
         todayWib
       ];
     }
 
     function isOutletUpdateDayLocked(prevEnt, nextEnt, outlet, todayKeys) {
-      return !(outlet in prevEnt)
-        || !(prevEnt[outlet] is map)
+      return !(outlet in nextEnt)
         || (
-          outlet in nextEnt
-          && nextEnt[outlet] is map
-          && nextEnt[outlet].diff(prevEnt[outlet]).changedKeys().hasOnly(todayKeys)
-          && nextEnt[outlet].diff(prevEnt[outlet]).removedKeys().hasOnly(todayKeys)
+          nextEnt[outlet] is map
+          && (
+            (!(outlet in prevEnt) || !(prevEnt[outlet] is map))
+              ? nextEnt[outlet].keys().hasOnly(todayKeys)
+              : nextEnt[outlet].diff(prevEnt[outlet]).affectedKeys().hasOnly(todayKeys)
+          )
         );
     }
 
@@ -368,7 +392,22 @@ service cloud.firestore {
         && (n <= 6 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[6], todayKeys))
         && (n <= 7 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[7], todayKeys))
         && (n <= 8 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[8], todayKeys))
-        && (n <= 9 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[9], todayKeys));
+        && (n <= 9 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[9], todayKeys))
+        && (n <= 10 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[10], todayKeys))
+        && (n <= 11 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[11], todayKeys))
+        && (n <= 12 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[12], todayKeys))
+        && (n <= 13 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[13], todayKeys))
+        && (n <= 14 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[14], todayKeys))
+        && (n <= 15 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[15], todayKeys))
+        && (n <= 16 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[16], todayKeys))
+        && (n <= 17 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[17], todayKeys))
+        && (n <= 18 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[18], todayKeys))
+        && (n <= 19 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[19], todayKeys))
+        && (n <= 20 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[20], todayKeys))
+        && (n <= 21 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[21], todayKeys))
+        && (n <= 22 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[22], todayKeys))
+        && (n <= 23 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[23], todayKeys))
+        && (n <= 24 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[24], todayKeys));
     }
 
     function canAccountWriteWorkspace(acc, roleId, checkMonth, monthKey, changedOutlets, changedVisitKeys) {
@@ -406,11 +445,14 @@ service cloud.firestore {
             || (
               picUpper != ''
               && changedOutlets.hasOnly(roleOutletsFromCfg(get(cfgPath).data, picUpper))
-              && arePicOutletsDayLocked(
-                prevEnt,
-                nextEnt,
-                roleOutletsFromCfg(get(cfgPath).data, picUpper),
-                todayTaskKeysFromTasks(get(cfgPath).data.tasks, currentWibDateKey())
+              && (
+                (checkMonth && monthKey < currentWibMonthKey() && isMonthUnlockedInCfg(get(cfgPath).data, monthKey))
+                || arePicOutletsDayLocked(
+                  prevEnt,
+                  nextEnt,
+                  roleOutletsFromCfg(get(cfgPath).data, picUpper),
+                  todayTaskKeysFromTasks(get(cfgPath).data.tasks, currentWibDateKey())
+                )
               )
             )
           )
@@ -646,7 +688,7 @@ service cloud.firestore {
         && isAdmin()
         && incoming().roleId == existing().roleId
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'start', 'ndays', 'openUntilMonth', 'unlockedPastMonths', 'tasks', 'outlets', 'outletsByPic', 'dayAdjustments', 'updatedAt', 'updatedBy']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'start', 'ndays', 'openUntilMonth', 'unlockedPastMonths', 'tasks', 'outlets', 'masterOutlets', 'outletsByPic', 'dayAdjustments', 'updatedAt', 'updatedBy']);
       allow delete: if false;
     }
 
@@ -741,12 +783,31 @@ service cloud.firestore {
         && entry.cancelReason is string && entry.cancelReason.size() <= 200;
     }
 
+    function isValidLatestPicResponseEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['status', 'returnTime', 'cancelReason', 'occurrenceDate'])
+        && entry.keys().hasOnly(['status', 'returnTime', 'cancelReason', 'occurrenceDate'])
+        && entry.status is string && entry.status in ['assigned', 'completed', 'cancelled']
+        && isValidCalendarReturnTime(entry.returnTime)
+        && entry.cancelReason is string && entry.cancelReason.size() <= 200
+        && entry.occurrenceDate is string
+        && entry.occurrenceDate.size() == 10
+        && entry.occurrenceDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
     function isValidDismissedByAppend(prevData, nextData) {
       let prevList = ('dismissedBy' in prevData && prevData.dismissedBy is list) ? prevData.dismissedBy : [];
+      let lastToken = ('dismissedBy' in nextData && nextData.dismissedBy is list && nextData.dismissedBy.size() > 0)
+        ? nextData.dismissedBy[nextData.dismissedBy.size() - 1]
+        : '';
       return 'dismissedBy' in nextData
         && nextData.dismissedBy is list
+        && nextData.dismissedBy.size() >= 1
         && nextData.dismissedBy.size() <= 100
-        && request.auth.uid in nextData.dismissedBy
+        && (
+          request.auth.uid in nextData.dismissedBy
+          || (lastToken is string && lastToken.matches('^' + request.auth.uid + '\\|[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+        )
         && (prevList.size() == 0 || nextData.dismissedBy.hasAll(prevList))
         && nextData.dismissedBy.size() <= prevList.size() + 1;
     }
@@ -844,7 +905,7 @@ service cloud.firestore {
         && (!('cancelReason' in data) || (data.cancelReason is string && data.cancelReason.size() <= 200))
         && (!('notificationDismissed' in data) || data.notificationDismissed is bool)
         && (!('dismissedBy' in data) || (data.dismissedBy is list && data.dismissedBy.size() <= 100))
-        && (!('picResponses' in data) || (data.picResponses is map && data.picResponses.size() <= 60))
+        && (!('picResponses' in data) || (data.picResponses is map && data.picResponses.size() <= 120))
         && isValidCalendarAssignInvariants(data)
         && isValidCalendarRecurrenceFields(data)
         && data.createdAt is timestamp
@@ -954,7 +1015,7 @@ service cloud.firestore {
         && (!('cancelReason' in nextData) || (nextData.cancelReason is string && nextData.cancelReason.size() <= 200))
         && (!('notificationDismissed' in nextData) || nextData.notificationDismissed is bool)
         && (!('dismissedBy' in nextData) || (nextData.dismissedBy is list && nextData.dismissedBy.size() <= 100))
-        && (!('picResponses' in nextData) || (nextData.picResponses is map && nextData.picResponses.size() <= 60));
+        && (!('picResponses' in nextData) || (nextData.picResponses is map && nextData.picResponses.size() <= 120));
     }
 
     function isImmutableCalendarCreator(prevData, nextData) {
@@ -988,21 +1049,70 @@ service cloud.firestore {
       );
     }
 
-    function isNotFutureAssignReturnTime(prevData, status, returnTime) {
+    function isNotFutureAssignReturnTimeForDate(prevData, targetDate, status, returnTime) {
       let todayWib = currentWibDateKey();
       return status != 'completed' || (
         returnTime is string
         && returnTime != ''
         && (!('startTime' in prevData) || !(prevData.startTime is string) || returnTime >= prevData.startTime)
         && (
-          prevData.date < todayWib
-          || (prevData.date == todayWib && returnTime <= currentWibTimeHm())
+          targetDate < todayWib
+          || (targetDate == todayWib && returnTime <= currentWibTimeHm())
         )
       );
     }
 
+    function isNotFutureAssignReturnTime(prevData, status, returnTime) {
+      return isNotFutureAssignReturnTimeForDate(prevData, prevData.date, status, returnTime);
+    }
+
+    function isValidRecurringPicResponseEntries(prevData, nextData, picKey, latestKey, latest) {
+      let hasPrevMap = 'picResponses' in prevData && prevData.picResponses is map;
+      let occDate = latest.occurrenceDate;
+      let occKey = picKey + '|' + occDate;
+      return occDate >= prevData.date
+        && (latest.status != 'completed' || occDate <= currentWibDateKey())
+        && occKey in nextData.picResponses
+        && isValidPicResponseEntry(nextData.picResponses[occKey])
+        && nextData.picResponses[occKey].status in ['completed', 'cancelled']
+        && nextData.picResponses[occKey].status == latest.status
+        && nextData.picResponses[occKey].returnTime == latest.returnTime
+        && nextData.picResponses[occKey].cancelReason == latest.cancelReason
+        && isNotFutureAssignReturnTimeForDate(prevData, occDate, latest.status, latest.returnTime)
+        && (
+          hasPrevMap
+            ? (
+              nextData.picResponses.diff(prevData.picResponses).affectedKeys().hasOnly([occKey, latestKey])
+              && (!(occKey in prevData.picResponses) || prevData.picResponses[occKey].status == 'assigned')
+            )
+            : nextData.picResponses.keys().hasOnly([occKey, latestKey])
+        );
+    }
+
+    function isValidRecurringPicResponseUpdate(prevData, nextData, picKey) {
+      let latestKey = picKey + '|LATEST';
+      return picKey != ''
+        && 'picResponses' in nextData
+        && nextData.picResponses is map
+        && nextData.picResponses.size() <= 120
+        && latestKey in nextData.picResponses
+        && isValidLatestPicResponseEntry(nextData.picResponses[latestKey])
+        && isValidRecurringPicResponseEntries(prevData, nextData, picKey, latestKey, nextData.picResponses[latestKey]);
+    }
+
+    function assignedPicKeyFromEvent(prevData, fallbackPic) {
+      return ('assignedPicUpper' in prevData && prevData.assignedPicUpper is string && prevData.assignedPicUpper.trim().size() > 0)
+        ? prevData.assignedPicUpper.trim().upper()
+        : (
+          ('assignedPic' in prevData && prevData.assignedPic is string && prevData.assignedPic.trim().size() > 0)
+            ? prevData.assignedPic.trim().upper()
+            : fallbackPic
+        );
+    }
+
     function canAccountUpdateCalendarEvent(acc, prevData, nextData) {
       let myPic = accountPicFromData(acc);
+      let assignedPic = assignedPicKeyFromEvent(prevData, myPic);
       let changedKeys = nextData.diff(prevData).affectedKeys();
       return acc.active == true && (
         // Tier 1 (Admin or Accounting managing stock_accounting / gl assigns): full management of calendar assignments
@@ -1017,27 +1127,37 @@ service cloud.firestore {
           )
           && canAdminUpdateCalendarEvent(prevData, nextData, changedKeys)
         )
-        // Tier 2a (PIC Assign User): explicitly dismiss persistent notification
+        // Tier 2a (PIC Assign User): explicitly dismiss persistent notification (single or recurring occurrence)
         || (
           isAccountAssignedPic(acc, prevData)
-          && nextData.notificationDismissed == true
           && changedKeys.hasOnly([
             'notificationDismissed', 'dismissedBy', 'updatedAt', 'updatedBy'
           ])
+          && (!changedKeys.hasAny(['notificationDismissed']) || nextData.notificationDismissed == true)
           && (!changedKeys.hasAny(['dismissedBy']) || isValidDismissedByAppend(prevData, nextData))
         )
-        // Tier 2b (PIC Assign User): submit return time or cancel visit (one-time only; non-future return time)
+        // Tier 2b (PIC Assign User): submit return time or cancel visit (one-time or per recurring occurrence; non-future return time)
         || (
           isAccountAssignedPic(acc, prevData)
           && (!('assignStatus' in prevData) || prevData.assignStatus == 'assigned')
-          && nextData.assignStatus is string
-          && nextData.assignStatus in ['completed', 'cancelled']
-          && isValidAssignResponseFields(nextData)
-          && isNotFutureAssignReturnTime(prevData, nextData.assignStatus, nextData.returnTime)
-          && changedKeys.hasOnly([
-            'assignStatus', 'returnTime', 'cancelReason', 'notificationDismissed', 'dismissedBy',
-            'updatedAt', 'updatedBy'
-          ])
+          && (
+            (
+              nextData.assignStatus is string
+              && nextData.assignStatus in ['completed', 'cancelled']
+              && isValidAssignResponseFields(nextData)
+              && isNotFutureAssignReturnTime(prevData, nextData.assignStatus, nextData.returnTime)
+              && changedKeys.hasOnly([
+                'assignStatus', 'returnTime', 'cancelReason', 'notificationDismissed', 'dismissedBy',
+                'updatedAt', 'updatedBy'
+              ])
+            )
+            || (
+              changedKeys.hasOnly([
+                'picResponses', 'dismissedBy', 'updatedAt', 'updatedBy'
+              ])
+              && isValidRecurringPicResponseUpdate(prevData, nextData, assignedPic)
+            )
+          )
           && (!changedKeys.hasAny(['dismissedBy']) || isValidDismissedByAppend(prevData, nextData))
         )
         // Tier 3a (Division Assign Member): dismiss persistent notification for self only
@@ -1048,7 +1168,7 @@ service cloud.firestore {
           ])
           && isValidDismissedByAppend(prevData, nextData)
         )
-        // Tier 3b (Division Assign Member): submit own return time or cancel own visit (one-time only; non-future return time)
+        // Tier 3b (Division Assign Member): submit own return time or cancel own visit (one-time or per recurring occurrence; non-future return time)
         || (
           isAccountDivisionMember(acc, prevData)
           && (!('assignStatus' in prevData) || prevData.assignStatus != 'cancelled')
@@ -1056,20 +1176,25 @@ service cloud.firestore {
           && changedKeys.hasOnly([
             'picResponses', 'dismissedBy', 'updatedAt', 'updatedBy'
           ])
-          && 'picResponses' in nextData
-          && nextData.picResponses is map
-          && nextData.picResponses.size() <= 60
-          && myPic in nextData.picResponses
-          && isValidPicResponseEntry(nextData.picResponses[myPic])
-          && nextData.picResponses[myPic].status in ['completed', 'cancelled']
-          && isNotFutureAssignReturnTime(prevData, nextData.picResponses[myPic].status, nextData.picResponses[myPic].returnTime)
           && (
-            ('picResponses' in prevData && prevData.picResponses is map)
-              ? (
-                nextData.picResponses.diff(prevData.picResponses).affectedKeys().hasOnly([myPic])
-                && (!(myPic in prevData.picResponses) || prevData.picResponses[myPic].status == 'assigned')
+            (
+              'picResponses' in nextData
+              && nextData.picResponses is map
+              && nextData.picResponses.size() <= 120
+              && myPic in nextData.picResponses
+              && isValidPicResponseEntry(nextData.picResponses[myPic])
+              && nextData.picResponses[myPic].status in ['completed', 'cancelled']
+              && isNotFutureAssignReturnTime(prevData, nextData.picResponses[myPic].status, nextData.picResponses[myPic].returnTime)
+              && (
+                ('picResponses' in prevData && prevData.picResponses is map)
+                  ? (
+                    nextData.picResponses.diff(prevData.picResponses).affectedKeys().hasOnly([myPic])
+                    && (!(myPic in prevData.picResponses) || prevData.picResponses[myPic].status == 'assigned')
+                  )
+                  : nextData.picResponses.keys().hasOnly([myPic])
               )
-              : nextData.picResponses.keys().hasOnly([myPic])
+            )
+            || isValidRecurringPicResponseUpdate(prevData, nextData, myPic)
           )
           && (!changedKeys.hasAny(['dismissedBy']) || isValidDismissedByAppend(prevData, nextData))
         )
@@ -1356,10 +1481,10 @@ service cloud.firestore {
 
     function isValidCalendarMedia(data) {
       return data.keys().hasAll([
-          'imageDataUrl', 'caption', 'fileName', 'updatedAt', 'updatedBy', 'updatedByName'
+          'imageDataUrl', 'caption', 'fileName', 'visibleTo', 'updatedAt', 'updatedBy', 'updatedByName'
         ])
         && data.keys().hasOnly([
-          'imageDataUrl', 'caption', 'fileName', 'sortOrder', 'updatedAt', 'updatedBy', 'updatedByName'
+          'imageDataUrl', 'caption', 'fileName', 'sortOrder', 'visibleTo', 'updatedAt', 'updatedBy', 'updatedByName'
         ])
         && data.imageDataUrl is string
         && data.imageDataUrl.size() >= 22
@@ -1368,15 +1493,33 @@ service cloud.firestore {
         && data.caption is string && data.caption.size() <= 200
         && data.fileName is string && data.fileName.size() <= 120
         && (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100000))
+        && data.visibleTo is list
+        && data.visibleTo.size() >= 1
+        && data.visibleTo.size() <= 3
+        && data.visibleTo.hasOnly(['stock_accounting', 'gl', 'accounting'])
         && data.updatedAt is timestamp
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
         && data.updatedBy == request.auth.uid
         && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 80;
     }
 
+    function canAccountViewCalendarMedia(acc, data) {
+      return acc.active == true && (
+        acc.role == 'admin'
+        || (isOperationalRole(acc.role) && acc.role in data.visibleTo)
+      );
+    }
+
+    function canViewCalendarMedia(data) {
+      let path = accountDocPath();
+      return isBootstrappedAdmin() || (
+        exists(path) && canAccountViewCalendarMedia(get(path).data, data)
+      );
+    }
+
     match /calendarMedia/{mediaId} {
-      allow get: if isVerifiedUser() && isValidId(mediaId) && hasActiveAccount();
-      allow list: if isVerifiedUser() && hasActiveAccount();
+      allow get: if isVerifiedUser() && isValidId(mediaId) && canViewCalendarMedia(existing());
+      allow list: if isVerifiedUser() && canViewCalendarMedia(existing());
       allow create: if isVerifiedUser()
         && isValidId(mediaId)
         && isValidCalendarMedia(incoming())
@@ -1388,9 +1531,200 @@ service cloud.firestore {
         && isAdmin()
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'imageDataUrl', 'caption', 'fileName', 'sortOrder', 'updatedAt', 'updatedBy', 'updatedByName'
+          'imageDataUrl', 'caption', 'fileName', 'sortOrder', 'visibleTo', 'updatedAt', 'updatedBy', 'updatedByName'
         ]);
       allow delete: if isVerifiedUser() && isValidId(mediaId) && isAdmin();
+    }
+
+    function isValidLeaveApprovalFlow(data) {
+      return data.keys().hasAll(['approverEmails', 'approverNames', 'updatedAt', 'updatedBy', 'updatedByName'])
+        && data.keys().hasOnly(['approverEmails', 'approverNames', 'updatedAt', 'updatedBy', 'updatedByName'])
+        && data.approverEmails is list
+        && data.approverEmails.size() <= 30
+        && (data.approverEmails.size() == 0 || (
+          data.approverEmails[0] is string && data.approverEmails[0].size() >= 3 && data.approverEmails[0].size() <= 120
+          && data.approverEmails[data.approverEmails.size() - 1] is string && data.approverEmails[data.approverEmails.size() - 1].size() >= 3 && data.approverEmails[data.approverEmails.size() - 1].size() <= 120
+        ))
+        && data.approverNames is list
+        && data.approverNames.size() <= 30
+        && (data.approverNames.size() == 0 || (
+          data.approverNames[0] is string && data.approverNames[0].size() >= 1 && data.approverNames[0].size() <= 80
+          && data.approverNames[data.approverNames.size() - 1] is string && data.approverNames[data.approverNames.size() - 1].size() >= 1 && data.approverNames[data.approverNames.size() - 1].size() <= 80
+        ))
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 80;
+    }
+
+    function isAccountMatchingLeaveFlow(acc, flow) {
+      let emailLower = request.auth.token.email.lower();
+      let picUpper = accountPicFromData(acc);
+      let nameUpper = ('name' in acc && acc.name is string) ? acc.name.trim().upper() : '';
+      return acc.active == true && (
+        ('approverEmails' in flow && flow.approverEmails is list && emailLower in flow.approverEmails)
+        || (picUpper != '' && 'approverNames' in flow && flow.approverNames is list && picUpper in flow.approverNames)
+        || (nameUpper != '' && 'approverNames' in flow && flow.approverNames is list && nameUpper in flow.approverNames)
+        || (emailLower.matches('^carina.*') && 'approverNames' in flow && flow.approverNames is list && 'CARINA' in flow.approverNames)
+        || (emailLower.matches('^nelayanca03.*') && 'approverNames' in flow && flow.approverNames is list && 'NELAYANCA03' in flow.approverNames)
+      );
+    }
+
+    function isAccountDefaultLeaveApprover(acc) {
+      let emailLower = request.auth.token.email.lower();
+      let picUpper = accountPicFromData(acc);
+      let nameUpper = ('name' in acc && acc.name is string) ? acc.name.trim().upper() : '';
+      return acc.active == true && (
+        isBootstrappedAdmin()
+        || picUpper == 'CARINA'
+        || nameUpper == 'CARINA'
+        || nameUpper.matches('.*CARINA.*')
+        || emailLower.matches('^carina.*')
+        || picUpper == 'NELAYANCA03'
+        || nameUpper == 'NELAYANCA03'
+        || nameUpper.matches('.*NELAYANCA03.*')
+        || emailLower.matches('^nelayanca03.*')
+      );
+    }
+
+    function isLeaveApprover() {
+      let accPath = accountDocPath();
+      let flowPath = /databases/$(database)/documents/appSettings/leaveApprovalFlow;
+      return isAdmin() || (
+        exists(flowPath)
+          ? (exists(accPath) && isAccountMatchingLeaveFlow(get(accPath).data, get(flowPath).data))
+          : (isBootstrappedAdmin() || (exists(accPath) && isAccountDefaultLeaveApprover(get(accPath).data)))
+      );
+    }
+
+    match /appSettings/{settingId} {
+      allow get: if isVerifiedUser()
+        && settingId == 'leaveApprovalFlow'
+        && hasActiveAccount();
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && settingId == 'leaveApprovalFlow'
+        && isAdmin()
+        && isValidLeaveApprovalFlow(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && settingId == 'leaveApprovalFlow'
+        && isAdmin()
+        && isValidLeaveApprovalFlow(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'approverEmails', 'approverNames', 'updatedAt', 'updatedBy', 'updatedByName'
+        ]);
+      allow delete: if false;
+    }
+
+    function isValidLeaveRequest(data) {
+      return data.keys().hasAll([
+          'requesterUid', 'requesterEmail', 'requesterName', 'requesterPic', 'requesterRole',
+          'leaveType', 'dateFrom', 'dateTo', 'workingDaysCount', 'reason', 'status',
+          'reviewedByUid', 'reviewedByEmail', 'reviewedByName', 'reviewNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requesterUid', 'requesterEmail', 'requesterName', 'requesterPic', 'requesterRole',
+          'leaveType', 'dateFrom', 'dateTo', 'workingDaysCount', 'reason', 'status',
+          'reviewedByUid', 'reviewedByEmail', 'reviewedByName', 'reviewNote', 'reviewedAtIso',
+          'createdAt', 'updatedAt'
+        ])
+        && data.requesterUid is string && data.requesterUid.size() >= 1 && data.requesterUid.size() <= 128
+        && data.requesterEmail is string && data.requesterEmail.size() >= 3 && data.requesterEmail.size() <= 120
+        && data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 80
+        && data.requesterPic is string && data.requesterPic.size() >= 1 && data.requesterPic.size() <= 60
+        && data.requesterRole is string && isAccountRole(data.requesterRole)
+        && data.leaveType is string && data.leaveType in ['cuti', 'off_day', 'izin', 'sakit']
+        && data.dateFrom is string && data.dateFrom.size() == 10 && data.dateFrom.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.dateTo is string && data.dateTo.size() == 10 && data.dateTo.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.dateTo >= data.dateFrom
+        && data.workingDaysCount is int && data.workingDaysCount >= 1 && data.workingDaysCount <= 60
+        && data.reason is string && data.reason.size() <= 300
+        && data.status is string && data.status in ['pending', 'approved', 'rejected', 'cancelled']
+        && data.reviewedByUid is string && data.reviewedByUid.size() <= 128
+        && data.reviewedByEmail is string && data.reviewedByEmail.size() <= 120
+        && data.reviewedByName is string && data.reviewedByName.size() <= 80
+        && data.reviewNote is string && data.reviewNote.size() <= 300
+        && (!('reviewedAtIso' in data) || (data.reviewedAtIso is string && data.reviewedAtIso.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function canViewLeaveRequest(data) {
+      return isAdmin()
+        || isLeaveApprover()
+        || (
+          hasActiveAccount() && (
+            data.status == 'approved'
+            || data.requesterUid == request.auth.uid
+            || data.requesterEmail == request.auth.token.email.lower()
+          )
+        );
+    }
+
+    function isImmutableLeaveRequestCore(prevData, nextData) {
+      return nextData.requesterUid == prevData.requesterUid
+        && nextData.requesterEmail == prevData.requesterEmail
+        && nextData.requesterName == prevData.requesterName
+        && nextData.requesterPic == prevData.requesterPic
+        && nextData.requesterRole == prevData.requesterRole
+        && nextData.leaveType == prevData.leaveType
+        && nextData.dateFrom == prevData.dateFrom
+        && nextData.dateTo == prevData.dateTo
+        && nextData.workingDaysCount == prevData.workingDaysCount
+        && nextData.reason == prevData.reason
+        && nextData.createdAt == prevData.createdAt;
+    }
+
+    function canUpdateLeaveRequest(prevData, nextData) {
+      let changedKeys = nextData.diff(prevData).affectedKeys();
+      return isImmutableLeaveRequestCore(prevData, nextData)
+        && (
+          (
+            hasActiveAccount()
+            && prevData.status == 'pending'
+            && (prevData.requesterUid == request.auth.uid || prevData.requesterEmail == request.auth.token.email.lower())
+            && nextData.status == 'cancelled'
+            && changedKeys.hasOnly(['status', 'updatedAt'])
+          )
+          || (
+            isLeaveApprover()
+            && (prevData.status == 'pending' || isAdmin())
+            && nextData.status in ['approved', 'rejected', 'cancelled']
+            && nextData.reviewedByUid == request.auth.uid
+            && nextData.reviewedByEmail == request.auth.token.email.lower()
+            && nextData.reviewedByName.size() >= 1
+            && changedKeys.hasOnly([
+              'status', 'reviewedByUid', 'reviewedByEmail', 'reviewedByName',
+              'reviewNote', 'reviewedAtIso', 'updatedAt'
+            ])
+          )
+        );
+    }
+
+    match /leaveRequests/{requestId} {
+      allow get: if isVerifiedUser() && isValidId(requestId) && canViewLeaveRequest(existing());
+      allow list: if isVerifiedUser() && canViewLeaveRequest(existing());
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && hasActiveAccount()
+        && isValidLeaveRequest(incoming())
+        && incoming().status == 'pending'
+        && incoming().requesterUid == request.auth.uid
+        && incoming().requesterEmail == request.auth.token.email.lower()
+        && incoming().reviewedByUid == ''
+        && incoming().reviewedByEmail == ''
+        && incoming().reviewedByName == ''
+        && incoming().reviewNote == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidLeaveRequest(incoming())
+        && canUpdateLeaveRequest(existing(), incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(requestId) && isAdmin();
     }
   }
 }

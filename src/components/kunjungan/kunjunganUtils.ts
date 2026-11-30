@@ -5,11 +5,11 @@ export const HALF_HOUR_SLOTS: string[] = Array.from({ length: 48 }, (_, i) => {
 });
 
 export const VISIT_REASON_OPTIONS = [
-  'Stock Opname',
-  'Pengecekkan Asset',
-  'Pengecekkan Discrepancy',
-  'Pengecekkan Inventory',
-  'Meeting',
+  'STOCK OPNAME',
+  'PENGECEKKAN ASSET',
+  'PENGECEKKAN DISCREPANCY',
+  'PENGECEKKAN INVENTORY',
+  'MEETING',
 ] as const;
 
 export const CUSTOM_REASON_VALUE = '__custom__';
@@ -24,11 +24,12 @@ export function parseVisitNote(
   if (!rawNote) {
     return { category: '', customText: '' };
   }
+  const upperRaw = rawNote.toUpperCase();
   for (const opt of VISIT_REASON_OPTIONS) {
-    if (rawNote === opt) {
+    if (upperRaw === opt) {
       return { category: opt, customText: '' };
     }
-    if (rawNote.startsWith(`${opt} — `)) {
+    if (upperRaw.startsWith(`${opt} — `)) {
       return { category: opt, customText: rawNote.slice(opt.length + 3) };
     }
   }
@@ -36,13 +37,15 @@ export function parseVisitNote(
 }
 
 export function composeVisitNote(category: string, customText: string): string {
+  const upperCustom = customText.toUpperCase();
   if (!category || category === CUSTOM_REASON_VALUE) {
-    return customText.slice(0, 100);
+    return upperCustom.slice(0, 100);
   }
-  if (customText.trim()) {
-    return `${category} — ${customText}`.slice(0, 100);
+  const upperCategory = category.toUpperCase();
+  if (upperCustom.trim()) {
+    return `${upperCategory} — ${upperCustom}`.slice(0, 100);
   }
-  return category.slice(0, 100);
+  return upperCategory.slice(0, 100);
 }
 
 export function makeVisitRowId(): string {

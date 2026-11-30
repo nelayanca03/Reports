@@ -9,6 +9,10 @@ import {
   EntryItem,
   FormulaType,
   InputLogEntry,
+  LeaveApprovalFlowConfig,
+  LeaveRequest,
+  LeaveRequestStatus,
+  LeaveRequestType,
   OperationalRoleId,
   OutletAssignment,
   OutletRecap,
@@ -1080,10 +1084,10 @@ export function isOutletDayFilled(
 }
 
 export function canEditOutletDay(
-  state: OutletStoreState,
-  tasks: TaskDefinition[],
+  _state: OutletStoreState,
+  _tasks: TaskDefinition[],
   days: string[],
-  outlet: string,
+  _outlet: string,
   day: string,
   today: string = todayIso(),
   isAdmin: boolean = false
@@ -1092,8 +1096,7 @@ export function canEditOutletDay(
   if (isSunday(day)) return false;
   if (day > today) return false;
   if (isAdmin) return true;
-  if (day === today) return true;
-  return !isOutletDayFilled(state, tasks, outlet, day);
+  return day === today;
 }
 
 export function getEntry(
@@ -2205,9 +2208,18 @@ export function canUserViewCalendarEvent(
 export function getEffectiveAssignResponse(
   event: Pick<
     CalendarEvent,
-    'assignScope' | 'assignStatus' | 'returnTime' | 'cancelReason' | 'picResponses'
+    | 'date'
+    | 'repeatFreq'
+    | 'assignScope'
+    | 'assignStatus'
+    | 'returnTime'
+    | 'cancelReason'
+    | 'picResponses'
+    | 'assignedPic'
+    | 'assignedPicUpper'
   >,
-  picUpper?: string
+  picUpper?: string,
+  occurrenceDate?: string
 ): {
   status: import('../types/outlet').CalendarAssignStatus;
   returnTime: string;
@@ -2221,17 +2233,59 @@ export function getEffectiveAssignResponse(
       cancelReason: event.cancelReason || '',
     };
   }
-  if (event.assignScope === 'division' && picUpper) {
-    const resp = event.picResponses?.[picUpper.trim().toUpperCase()];
-    if (resp) {
+  const cleanPic = (
+    event.assignScope === 'division'
+      ? picUpper || ''
+      : event.assignedPicUpper ||
+        (event.assignedPic || '').trim().toUpperCase() ||
+        picUpper ||
+        ''
+  )
+    .trim()
+    .toUpperCase();
+  const occDate = (occurrenceDate || '').trim();
+  const isRecurring = normalizeCalendarRecurrenceFreq(event.repeatFreq) !== 'none';
+
+  if (cleanPic && occDate && event.picResponses) {
+    const datedResp = event.picResponses[`${cleanPic}|${occDate}`];
+    if (datedResp) {
       return {
-        status: resp.status || 'assigned',
-        returnTime: resp.status === 'cancelled' ? '' : resp.returnTime || '',
-        cancelReason: resp.status === 'cancelled' ? resp.cancelReason || '' : '',
+        status: datedResp.status || 'assigned',
+        returnTime: datedResp.status === 'cancelled' ? '' : datedResp.returnTime || '',
+        cancelReason: datedResp.status === 'cancelled' ? datedResp.cancelReason || '' : '',
       };
+    }
+  }
+
+  if (event.assignScope === 'division') {
+    if (cleanPic && event.picResponses) {
+      if (!isRecurring || !occDate || occDate === event.date) {
+        const resp = event.picResponses[cleanPic];
+        if (resp) {
+          return {
+            status: resp.status || 'assigned',
+            returnTime: resp.status === 'cancelled' ? '' : resp.returnTime || '',
+            cancelReason: resp.status === 'cancelled' ? resp.cancelReason || '' : '',
+          };
+        }
+      }
     }
     return { status: 'assigned', returnTime: '', cancelReason: '' };
   }
+
+  if (isRecurring && occDate && occDate !== event.date) {
+    return { status: 'assigned', returnTime: '', cancelReason: '' };
+  }
+
+  if (cleanPic && event.picResponses?.[cleanPic]) {
+    const resp = event.picResponses[cleanPic];
+    return {
+      status: resp.status || 'assigned',
+      returnTime: resp.status === 'cancelled' ? '' : resp.returnTime || '',
+      cancelReason: resp.status === 'cancelled' ? resp.cancelReason || '' : '',
+    };
+  }
+
   return {
     status: globalStatus,
     returnTime: event.returnTime || '',
@@ -2540,10 +2594,18 @@ export function getMasterOutletOptions(
   const byCode = new Map<string, MasterOutletOption>();
   const roleOrder: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
   for (const rId of roleOrder) {
+    const masterList = roleConfigs[rId]?.masterOutlets || [];
+    for (const rawCode of masterList) {
+      const code = (rawCode || '').trim().toUpperCase();
+      if (!code) continue;
+      if (!byCode.has(code)) {
+        byCode.set(code, { code, person: '', roles: [] });
+      }
+    }
     const list = roleConfigs[rId]?.outlets || [];
     for (const item of list) {
-      const code = (item.code || '').trim();
-      const person = (item.person || '').trim();
+      const code = (item.code || '').trim().toUpperCase();
+      const person = (item.person || '').trim().toUpperCase();
       if (!code) continue;
       const existing = byCode.get(code);
       if (!existing) {
@@ -2555,6 +2617,12 @@ export function getMasterOutletOptions(
     }
   }
   return Array.from(byCode.values()).sort((a, b) => a.code.localeCompare(b.code));
+}
+
+export function collectAllMasterOutlets(
+  roleConfigs: Record<OperationalRoleId, RoleConfig>
+): string[] {
+  return getMasterOutletOptions(roleConfigs).map((o) => o.code);
 }
 
 export type SavedRecordSortKey = 'date' | 'pic' | 'refCode' | 'outlet';
@@ -2616,28 +2684,55 @@ export function filterAndSortSavedRecords(
   });
 }
 
-export function resolveAccountPic(
-  account: Pick<AccountProfile, 'role' | 'picName' | 'name'> | null,
+export function matchCanonicalPersonFromOutlets(
+  candidates: Array<string | undefined | null>,
   outlets: OutletAssignment[]
-): string | null {
-  if (!account) return '';
-  if (account.role === 'admin') return null;
+): string {
   const personList = getPersonList(outlets);
-  const rawPic = (account.picName || '').trim().toUpperCase();
-  if (rawPic) {
-    const matched = personList.find((p) => p.toUpperCase() === rawPic);
-    return matched || rawPic;
+  if (personList.length === 0) return '';
+  const cleaned = candidates
+    .map((c) => (c || '').trim().toUpperCase())
+    .filter(Boolean);
+
+  for (const cand of cleaned) {
+    const exact = personList.find((p) => p.toUpperCase() === cand);
+    if (exact) return exact;
   }
-  const rawName = (account.name || '').trim().toUpperCase();
-  if (rawName) {
-    const matched = personList.find((p) => p.toUpperCase() === rawName);
-    if (matched) return matched;
+
+  for (const cand of cleaned) {
+    const firstToken = cand.split(/[\s._-]+/)[0] || '';
+    const prefixMatches = personList.filter((p) => {
+      const pUp = p.toUpperCase();
+      return (
+        (firstToken.length >= 2 && pUp === firstToken) ||
+        cand.startsWith(`${pUp} `) ||
+        pUp.startsWith(`${cand} `)
+      );
+    });
+    if (prefixMatches.length === 1) {
+      return prefixMatches[0];
+    }
   }
   return '';
 }
 
+export function resolveAccountPic(
+  account: (Pick<AccountProfile, 'role' | 'picName' | 'name'> & { email?: string }) | null,
+  outlets: OutletAssignment[]
+): string | null {
+  if (!account) return '';
+  if (account.role === 'admin') return null;
+  const rawPic = (account.picName || '').trim().toUpperCase();
+  const rawName = (account.name || '').trim().toUpperCase();
+  const emailLocal = ((account.email || '').split('@')[0] || '').trim().toUpperCase();
+  const matched = matchCanonicalPersonFromOutlets([rawPic, rawName, emailLocal], outlets);
+  if (matched) return matched;
+  if (rawPic) return rawPic;
+  return '';
+}
+
 export function canAccountEditPic(
-  account: Pick<AccountProfile, 'role' | 'picName' | 'name'> | null,
+  account: (Pick<AccountProfile, 'role' | 'picName' | 'name'> & { email?: string }) | null,
   outlets: OutletAssignment[],
   targetPic: string
 ): boolean {
@@ -2795,14 +2890,15 @@ export function mergeAssignsIntoVisitMap(
   const pushAssignEntry = (
     pic: string,
     evt: CalendarEvent,
+    occurrenceDate: string,
     status: import('../types/outlet').CalendarAssignStatus,
     returnTime: string
   ) => {
     if (!pic || status === 'cancelled') return;
-    const key = `${pic}|${evt.date}`;
+    const key = `${pic}|${occurrenceDate}`;
     const noteText = evt.notes ? `${evt.title} — ${evt.notes}` : evt.title;
     const entry: VisitEntry = {
-      id: `assign_${evt.id}_${pic.toUpperCase()}`,
+      id: `assign_${evt.id}_${occurrenceDate}_${pic.toUpperCase()}`,
       outlet: (evt.assignedOutlet || '').trim() || 'Assign',
       f: evt.startTime || '08:00',
       t: returnTime || '',
@@ -2815,17 +2911,34 @@ export function mergeAssignsIntoVisitMap(
     assignEntriesByKey.set(key, list);
   };
 
-  for (const evt of calendarEvents) {
-    if (evt.eventType !== 'assign') continue;
-    if (evt.assignStatus === 'cancelled') continue;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(evt.date)) continue;
+  const todayWib = todayIso();
+  const assignEventsOnly = calendarEvents.filter(
+    (evt) =>
+      evt.eventType === 'assign' &&
+      evt.assignStatus !== 'cancelled' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(evt.date)
+  );
+
+  for (const evt of assignEventsOnly) {
+    const isRec = normalizeCalendarRecurrenceFreq(evt.repeatFreq) !== 'none';
+    const occurrences = isRec
+      ? expandCalendarEventsForRange(
+          [evt],
+          evt.date,
+          evt.repeatUntil && evt.repeatUntil < shiftIsoDays(todayWib, 60)
+            ? evt.repeatUntil
+            : shiftIsoDays(todayWib, 60)
+        ).map((o) => o.occurrenceDate)
+      : [evt.date];
 
     if (evt.assignScope === 'division') {
       const targetDiv = evt.assignedDivision || evt.assignedRole;
       if (targetDiv !== roleId) continue;
-      for (const pic of divisionPicList) {
-        const eff = getEffectiveAssignResponse(evt, pic.toUpperCase());
-        pushAssignEntry(pic, evt, eff.status, eff.returnTime);
+      for (const occDate of occurrences) {
+        for (const pic of divisionPicList) {
+          const eff = getEffectiveAssignResponse(evt, pic.toUpperCase(), occDate);
+          pushAssignEntry(pic, evt, occDate, eff.status, eff.returnTime);
+        }
       }
       continue;
     }
@@ -2838,7 +2951,10 @@ export function mergeAssignsIntoVisitMap(
     if (!picUpper) continue;
 
     const pic = canonicalPicByUpper.get(picUpper) || (evt.assignedPic || '').trim();
-    pushAssignEntry(pic, evt, evt.assignStatus || 'assigned', evt.returnTime || '');
+    for (const occDate of occurrences) {
+      const eff = getEffectiveAssignResponse(evt, picUpper, occDate);
+      pushAssignEntry(pic, evt, occDate, eff.status, eff.returnTime);
+    }
   }
 
   for (const [key, assignEntries] of assignEntriesByKey.entries()) {
@@ -2869,23 +2985,51 @@ export function getPendingAssignNotifications(
   if (!account) return [];
   const myPicUpper = getAccountPicUpper(account);
   const myEmail = (account.email || '').trim().toLowerCase();
+  const todayWib = todayIso();
 
   return calendarEvents
     .filter((evt) => {
       if (evt.eventType !== 'assign') return false;
-      if (evt.assignStatus === 'cancelled' || evt.assignStatus === 'completed') return false;
+      if (evt.assignStatus === 'cancelled') return false;
+      const isRec = normalizeCalendarRecurrenceFreq(evt.repeatFreq) !== 'none';
+      if (!isRec && evt.assignStatus === 'completed') return false;
+
+      let targetOccDate = evt.date;
+      if (isRec) {
+        const occs = expandCalendarEventsForRange(
+          [evt],
+          evt.date,
+          shiftIsoDays(todayWib, 14)
+        );
+        const activeOcc = occs.find((o) => {
+          const eff = getEffectiveAssignResponse(evt, myPicUpper, o.occurrenceDate);
+          return eff.status === 'assigned';
+        });
+        if (!activeOcc) return false;
+        targetOccDate = activeOcc.occurrenceDate;
+      }
+
       const dismissedBy = evt.dismissedBy || [];
-      if (currentUid && dismissedBy.includes(currentUid)) return false;
+      if (
+        currentUid &&
+        (dismissedBy.includes(`${currentUid}|${targetOccDate}`) ||
+          (!isRec && dismissedBy.includes(currentUid)))
+      ) {
+        return false;
+      }
 
       if (evt.assignScope === 'division') {
         if (account.role === 'admin') return false;
         if (!evt.assignedDivision || evt.assignedDivision !== account.role) return false;
-        const eff = getEffectiveAssignResponse(evt, myPicUpper);
+        const eff = getEffectiveAssignResponse(evt, myPicUpper, targetOccDate);
         if (eff.status === 'cancelled' || eff.status === 'completed') return false;
         return true;
       }
 
-      if (evt.notificationDismissed) return false;
+      if (!isRec && evt.notificationDismissed) return false;
+      const eff = getEffectiveAssignResponse(evt, myPicUpper, targetOccDate);
+      if (eff.status === 'cancelled' || eff.status === 'completed') return false;
+
       const evtPicUpper = (
         evt.assignedPicUpper ||
         (evt.assignedPic || '').trim().toUpperCase()
@@ -2929,4 +3073,151 @@ export function expandPersonalRemindersForRange(
       };
     })
     .filter((x): x is ExpandedPersonalReminderOccurrence => x !== null);
+}
+
+export function toUpperText(value: string): string {
+  return (value || '').toUpperCase();
+}
+
+export const LEAVE_TYPE_LABELS: Record<LeaveRequestType, string> = {
+  cuti: 'CUTI',
+  off_day: 'OFF DAY',
+  izin: 'IZIN',
+  sakit: 'SAKIT',
+};
+
+export const LEAVE_STATUS_LABELS: Record<LeaveRequestStatus, string> = {
+  pending: 'MENUNGGU APPROVAL',
+  approved: 'DISETUJUI',
+  rejected: 'DITOLAK',
+  cancelled: 'DIBATALKAN',
+};
+
+export const DEFAULT_LEAVE_APPROVER_EMAILS: string[] = [APP_CONFIG.ownerEmail];
+export const DEFAULT_LEAVE_APPROVER_NAMES: string[] = ['CARINA', 'NELAYANCA03'];
+
+export function isAccountLeaveApprover(
+  account: Pick<AccountProfile, 'email' | 'name' | 'picName' | 'role' | 'active'> | null,
+  approvalFlow?: LeaveApprovalFlowConfig | null
+): boolean {
+  if (!account || !account.active) return false;
+  const emailLower = (account.email || '').trim().toLowerCase();
+  const emailLocalUpper = emailLower.split('@')[0]?.trim().toUpperCase() || '';
+  const picUpper = (account.picName || '').trim().toUpperCase();
+  const nameUpper = (account.name || '').trim().toUpperCase();
+
+  const hasCustomFlow = Boolean(
+    approvalFlow &&
+      ((approvalFlow.approverEmails && approvalFlow.approverEmails.length > 0) ||
+        (approvalFlow.approverNames && approvalFlow.approverNames.length > 0))
+  );
+
+  const emails = hasCustomFlow
+    ? (approvalFlow?.approverEmails || []).map((e) => e.trim().toLowerCase()).filter(Boolean)
+    : DEFAULT_LEAVE_APPROVER_EMAILS;
+  const names = hasCustomFlow
+    ? (approvalFlow?.approverNames || []).map((n) => n.trim().toUpperCase()).filter(Boolean)
+    : DEFAULT_LEAVE_APPROVER_NAMES;
+
+  if (emailLower && emails.includes(emailLower)) return true;
+
+  for (const targetName of names) {
+    if (!targetName) continue;
+    if (
+      (picUpper && picUpper === targetName) ||
+      (nameUpper && (nameUpper === targetName || nameUpper.includes(targetName))) ||
+      (emailLocalUpper && (emailLocalUpper === targetName || emailLocalUpper.startsWith(targetName)))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function mergeApprovedLeavesIntoDayAdjustments(
+  roleId: OperationalRoleId,
+  baseAdjustments: WorkingDayAdjustment[] | undefined,
+  leaveRequests: LeaveRequest[],
+  roleOutlets: OutletAssignment[]
+): WorkingDayAdjustment[] {
+  const result: WorkingDayAdjustment[] = [...(baseAdjustments || [])];
+  if (!leaveRequests || leaveRequests.length === 0) return result;
+
+  const rolePicsUpper = new Set(
+    roleOutlets.map((o) => (o.person || '').trim().toUpperCase()).filter(Boolean)
+  );
+
+  for (const leave of leaveRequests) {
+    if (leave.status !== 'approved') continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(leave.dateFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(leave.dateTo)) {
+      continue;
+    }
+    const rawPicUpper = (leave.requesterPic || '').trim().toUpperCase();
+    const rawNameUpper = (leave.requesterName || '').trim().toUpperCase();
+    const emailLocalUpper = ((leave.requesterEmail || '').split('@')[0] || '').trim().toUpperCase();
+    const matchedCanonical = matchCanonicalPersonFromOutlets(
+      [rawPicUpper, rawNameUpper, emailLocalUpper],
+      roleOutlets
+    );
+    const picUpper = (matchedCanonical || rawPicUpper || rawNameUpper).trim().toUpperCase();
+    if (!picUpper) continue;
+
+    const belongsToRole =
+      leave.requesterRole === roleId ||
+      (leave.requesterRole === 'admin' && rolePicsUpper.has(picUpper)) ||
+      rolePicsUpper.has(picUpper);
+    if (!belongsToRole) continue;
+
+    const typeLabel = LEAVE_TYPE_LABELS[leave.leaveType] || 'CUTI';
+    result.push({
+      id: `leave_${leave.id}`,
+      type: leave.leaveType === 'off_day' ? 'off_day' : 'cuti_izin',
+      scope: 'person',
+      pic: picUpper,
+      dateFrom: leave.dateFrom,
+      dateTo: leave.dateTo,
+      note: leave.reason ? `${typeLabel} - ${leave.reason}`.slice(0, 100) : typeLabel,
+    });
+  }
+
+  return result;
+}
+
+export interface ExpandedLeaveOccurrence {
+  leave: LeaveRequest;
+  occurrenceDate: string;
+}
+
+export function expandApprovedLeavesForRange(
+  leaveRequests: LeaveRequest[],
+  rangeStart: string,
+  rangeEnd: string
+): ExpandedLeaveOccurrence[] {
+  if (!rangeStart || !rangeEnd || rangeStart > rangeEnd) return [];
+  const occurrences: ExpandedLeaveOccurrence[] = [];
+
+  for (const leave of leaveRequests) {
+    if (leave.status !== 'approved') continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(leave.dateFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(leave.dateTo)) {
+      continue;
+    }
+    const start = leave.dateFrom < rangeStart ? rangeStart : leave.dateFrom;
+    const end = leave.dateTo > rangeEnd ? rangeEnd : leave.dateTo;
+    if (start > end) continue;
+
+    let cursor = start;
+    let guard = 0;
+    while (cursor <= end && guard < 90) {
+      occurrences.push({ leave, occurrenceDate: cursor });
+      cursor = shiftIsoDays(cursor, 1);
+      guard += 1;
+    }
+  }
+
+  return occurrences.sort(
+    (a, b) =>
+      a.occurrenceDate.localeCompare(b.occurrenceDate) ||
+      a.leave.requesterPic.localeCompare(b.leave.requesterPic) ||
+      a.leave.id.localeCompare(b.leave.id)
+  );
 }

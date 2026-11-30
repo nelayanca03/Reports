@@ -4,9 +4,6 @@ import { LoginView } from './components/LoginView';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 
-const AdminAccountsView = lazy(() =>
-  import('./components/AdminAccountsView').then((m) => ({ default: m.AdminAccountsView }))
-);
 const AdminExportTools = lazy(() =>
   import('./components/AdminExportTools').then((m) => ({ default: m.AdminExportTools }))
 );
@@ -24,6 +21,9 @@ const KalenderView = lazy(() =>
 );
 const KunjunganView = lazy(() =>
   import('./components/KunjunganView').then((m) => ({ default: m.KunjunganView }))
+);
+const LeaveRequestsView = lazy(() =>
+  import('./components/LeaveRequestsView').then((m) => ({ default: m.LeaveRequestsView }))
 );
 const RekapRankingView = lazy(() =>
   import('./components/RekapRankingView').then((m) => ({ default: m.RekapRankingView }))
@@ -59,6 +59,7 @@ export default function App() {
     activeMonth,
     setActiveMonth,
     selectableMonths,
+    rawRoleConfigs,
     roleConfigs,
     activeConfig,
     days,
@@ -71,6 +72,9 @@ export default function App() {
     personalReminders,
     calendarBanners,
     savedRecords,
+    leaveApprovalFlow,
+    leaveRequests,
+    isLeaveApprover,
     firebaseStorage,
     theme,
     toggleTheme,
@@ -79,6 +83,8 @@ export default function App() {
     saveOutletDayEntries,
     saveVisitDay,
     saveRoleConfig,
+    saveMasterOutletsAllRoles,
+    saveLeaveApprovalFlow,
     saveOpenUntilMonthAllRoles,
     togglePastMonthAllRoles,
     saveDayAdjustmentAllRoles,
@@ -104,6 +110,10 @@ export default function App() {
     createSavedRecord,
     updateSavedRecord,
     deleteSavedRecord,
+    createLeaveRequest,
+    reviewLeaveRequest,
+    cancelOwnLeaveRequest,
+    deleteLeaveRequest,
   } = useAuthAndRoleData();
 
   const [activeView, setActiveView] = useState<AppView>('calendar');
@@ -269,6 +279,9 @@ export default function App() {
 
   const isAdmin = currentAccount.role === 'admin';
   const isPrimaryAdmin = currentAccount.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
+  const pendingLeaveApprovalCount = isLeaveApprover
+    ? leaveRequests.filter((r) => r.status === 'pending').length
+    : 0;
   const pendingAssignNotifications = getPendingAssignNotifications(
     calendarEvents,
     currentAccount,
@@ -417,9 +430,10 @@ export default function App() {
             setActiveView('input');
           }
         }}
-        activeView={safeActiveView}
+        activeView={safeActiveView === 'admin_accounts' ? 'admin_tasks' : safeActiveView}
         onSelectView={setActiveView}
         firebaseStorage={firebaseStorage}
+        pendingLeaveCount={pendingLeaveApprovalCount}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onSignOut={signOutUser}
@@ -459,6 +473,7 @@ export default function App() {
                 account={currentAccount}
                 events={calendarEvents}
                 personalReminders={personalReminders}
+                leaveRequests={leaveRequests}
                 roleConfigs={roleConfigs}
                 managedAccounts={managedAccounts}
                 bannerImages={calendarBanners}
@@ -474,6 +489,19 @@ export default function App() {
                 onAddBannerImage={addCalendarBanner}
                 onUpdateBannerImage={updateCalendarBanner}
                 onDeleteBannerImage={deleteCalendarBanner}
+              />
+            )}
+
+            {safeActiveView === 'leave' && (
+              <LeaveRequestsView
+                account={currentAccount}
+                currentUid={firebaseUser?.uid || ''}
+                leaveRequests={leaveRequests}
+                isLeaveApprover={isLeaveApprover}
+                onCreateLeaveRequest={createLeaveRequest}
+                onReviewLeaveRequest={reviewLeaveRequest}
+                onCancelOwnLeaveRequest={cancelOwnLeaveRequest}
+                onDeleteLeaveRequest={deleteLeaveRequest}
               />
             )}
 
@@ -556,6 +584,7 @@ export default function App() {
                 inputLogs={inputLogs}
                 savedRecords={savedRecords}
                 calendarEvents={calendarEvents}
+                leaveRequests={leaveRequests}
                 managedAccounts={managedAccounts}
                 days={days}
                 activeMonth={activeMonth}
@@ -571,29 +600,27 @@ export default function App() {
               />
             )}
 
-            {safeActiveView === 'admin_tasks' && isAdmin && (
-              <AdminTasksOutletsView
-                roleConfigs={roleConfigs}
-                initialRoleId={activeRoleId}
-                activeMonth={activeMonth}
-                accounts={managedAccounts}
-                onSaveRoleConfig={saveRoleConfig}
-                onSaveOpenUntilMonthAllRoles={saveOpenUntilMonthAllRoles}
-                onTogglePastMonthAllRoles={togglePastMonthAllRoles}
-                onSaveDayAdjustmentAllRoles={saveDayAdjustmentAllRoles}
-                onDeleteDayAdjustmentAllRoles={deleteDayAdjustmentAllRoles}
-              />
-            )}
-
-            {safeActiveView === 'admin_accounts' && isAdmin && (
-              <AdminAccountsView
-                accounts={managedAccounts}
-                roleConfigs={roleConfigs}
-                isPrimaryAdmin={isPrimaryAdmin}
-                onSaveAccount={saveAccount}
-                onDeleteAccount={deleteAccount}
-              />
-            )}
+            {(safeActiveView === 'admin_tasks' || safeActiveView === 'admin_accounts') &&
+              isAdmin && (
+                <AdminTasksOutletsView
+                  roleConfigs={rawRoleConfigs}
+                  initialRoleId={activeRoleId}
+                  initialSection={safeActiveView === 'admin_accounts' ? 'users' : 'period'}
+                  activeMonth={activeMonth}
+                  accounts={managedAccounts}
+                  isPrimaryAdmin={isPrimaryAdmin}
+                  leaveApprovalFlow={leaveApprovalFlow}
+                  onSaveRoleConfig={saveRoleConfig}
+                  onSaveMasterOutletsAllRoles={saveMasterOutletsAllRoles}
+                  onSaveLeaveApprovalFlow={saveLeaveApprovalFlow}
+                  onSaveOpenUntilMonthAllRoles={saveOpenUntilMonthAllRoles}
+                  onTogglePastMonthAllRoles={togglePastMonthAllRoles}
+                  onSaveDayAdjustmentAllRoles={saveDayAdjustmentAllRoles}
+                  onDeleteDayAdjustmentAllRoles={deleteDayAdjustmentAllRoles}
+                  onSaveAccount={saveAccount}
+                  onDeleteAccount={deleteAccount}
+                />
+              )}
 
             {safeActiveView === 'admin_logs' && isAdmin && (
               <AdminLogsView

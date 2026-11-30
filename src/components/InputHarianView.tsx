@@ -228,7 +228,7 @@ export function InputHarianView({
       const nextItem: DraftEntry = {
         ...current,
         ...patch,
-        n: (patch.n !== undefined ? patch.n : current.n).slice(0, 100),
+        n: (patch.n !== undefined ? patch.n : current.n).toUpperCase().slice(0, 100),
       };
       return {
         ...prev,
@@ -338,8 +338,8 @@ export function InputHarianView({
           nVal ? `${item.def.label}: ${dateFormatted} (${nVal})` : `${item.def.label}: ${dateFormatted}`
         );
       }
-      const summary = `[Input Harian] ${summaryItems.join(' · ')}`.slice(0, 200);
-      const notes = noteLines.join('\n').slice(0, 1000);
+      const summary = `[INPUT HARIAN] ${summaryItems.join(' · ')}`.toUpperCase().slice(0, 200);
+      const notes = noteLines.join('\n').toUpperCase().slice(0, 1000);
 
       const matchingEditingRecord =
         editingRecord &&
@@ -356,7 +356,7 @@ export function InputHarianView({
             r.department === department &&
             r.date === selectedDay &&
             r.outlet.toUpperCase() === activeOutlet.toUpperCase() &&
-            r.summary.startsWith('[Input Harian]') &&
+            r.summary.toUpperCase().startsWith('[INPUT HARIAN]') &&
             (canManageRecords ||
               (currentUserUid
                 ? r.createdBy === currentUserUid
@@ -525,7 +525,7 @@ export function InputHarianView({
               className="mt-4 inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
             >
               <SlidersHorizontal className="h-4 w-4" />
-              <span>Atur Tugas & Outlet {config.label}</span>
+              <span>Buka Master {config.label}</span>
             </button>
           )}
         </section>

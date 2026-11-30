@@ -1,10 +1,24 @@
-import { CalendarCheck2, CalendarClock, Copy, Lock, LockOpen, Plus, RotateCcw, Save, Trash2, X } from 'lucide-react';
-import { FormEvent, useState } from 'react';
+import {
+  CalendarCheck2,
+  CalendarClock,
+  Copy,
+  Lock,
+  LockOpen,
+  Plus,
+  RotateCcw,
+  Save,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { FormEvent, useMemo, useState } from 'react';
 import {
   AccountProfile,
+  AccountRole,
   FormulaType,
+  LeaveApprovalFlowConfig,
   OperationalRoleId,
   OutletAssignment,
+  RecordPrefix,
   RoleConfig,
   TaskDefinition,
   TaskInputType,
@@ -17,6 +31,7 @@ import {
   STOCK_ACCOUNTING_TASKS,
   buildFormulaNote,
   buildMonthWorkingDays,
+  collectAllMasterOutlets,
   currentMonthKey,
   fmtMonth,
   formatTaskScheduleLabel,
@@ -30,7 +45,10 @@ import {
   shiftMonthKey,
   todayIso,
 } from '../utils/outletLogic';
+import { AdminAccountsView } from './AdminAccountsView';
 import { AdminDayAdjustmentsSection } from './admin/AdminDayAdjustmentsSection';
+import { AdminLeaveApprovalFlowSection } from './admin/AdminLeaveApprovalFlowSection';
+import { AdminMasterOutletsSection } from './admin/AdminMasterOutletsSection';
 import {
   DEFAULT_TASK_SCHEDULE_DRAFT,
   TaskScheduleDraft,
@@ -38,16 +56,52 @@ import {
 } from './admin/TaskScheduleFields';
 import { ConfirmModal } from './ConfirmModal';
 
+export type MasterSectionId =
+  | 'period'
+  | 'outlets'
+  | 'users'
+  | 'pic_outlets'
+  | 'tasks'
+  | 'adjustments'
+  | 'approval_flow';
+
+const MASTER_SECTIONS: Array<{ id: MasterSectionId; num: number; label: string }> = [
+  { id: 'period', num: 1, label: 'Periode Kerja' },
+  { id: 'outlets', num: 2, label: 'Outlet' },
+  { id: 'users', num: 3, label: 'User' },
+  { id: 'pic_outlets', num: 4, label: 'Pengaturan PIC ke Outlet' },
+  { id: 'tasks', num: 5, label: 'Daftar Tugas' },
+  { id: 'adjustments', num: 6, label: 'Adjustment Hari Kerja' },
+  { id: 'approval_flow', num: 7, label: 'Approval Flow User' },
+];
+
 interface AdminTasksOutletsViewProps {
   roleConfigs: Record<OperationalRoleId, RoleConfig>;
   initialRoleId: OperationalRoleId;
+  initialSection?: MasterSectionId;
   activeMonth: string;
   accounts: AccountProfile[];
+  isPrimaryAdmin: boolean;
+  leaveApprovalFlow: LeaveApprovalFlowConfig | null;
   onSaveRoleConfig: (roleId: OperationalRoleId, nextConfig: RoleConfig) => Promise<void>;
+  onSaveMasterOutletsAllRoles: (nextMasterOutlets: string[]) => Promise<void>;
+  onSaveLeaveApprovalFlow: (input: {
+    approverEmails: string[];
+    approverNames: string[];
+  }) => Promise<void>;
   onSaveOpenUntilMonthAllRoles: (openUntilMonth?: string) => Promise<void>;
   onTogglePastMonthAllRoles: (monthKey: string, open: boolean) => Promise<void>;
   onSaveDayAdjustmentAllRoles: (adjustment: WorkingDayAdjustment) => Promise<void>;
   onDeleteDayAdjustmentAllRoles: (adjustmentId: string) => Promise<void>;
+  onSaveAccount: (input: {
+    email: string;
+    name: string;
+    role: AccountRole;
+    picName: string;
+    refPrefix?: RecordPrefix;
+    active: boolean;
+  }) => Promise<void>;
+  onDeleteAccount: (accountId: string) => Promise<void>;
 }
 
 const FORMULA_LABELS: Record<FormulaType, string> = {
@@ -69,14 +123,22 @@ function slugifyKey(text: string): string {
 export function AdminTasksOutletsView({
   roleConfigs,
   initialRoleId,
+  initialSection = 'period',
   activeMonth,
   accounts,
+  isPrimaryAdmin,
+  leaveApprovalFlow,
   onSaveRoleConfig,
+  onSaveMasterOutletsAllRoles,
+  onSaveLeaveApprovalFlow,
   onSaveOpenUntilMonthAllRoles,
   onTogglePastMonthAllRoles,
   onSaveDayAdjustmentAllRoles,
   onDeleteDayAdjustmentAllRoles,
+  onSaveAccount,
+  onDeleteAccount,
 }: AdminTasksOutletsViewProps) {
+  const [activeSection, setActiveSection] = useState<MasterSectionId>(initialSection);
   const [targetRole, setTargetRole] = useState<OperationalRoleId>(initialRoleId);
   const config = roleConfigs[targetRole];
 
@@ -97,7 +159,7 @@ export function AdminTasksOutletsView({
     DEFAULT_TASK_SCHEDULE_DRAFT
   );
 
-  // Outlet form state
+  // Outlet assignment form state
   const [outletPerson, setOutletPerson] = useState('');
   const [outletCode, setOutletCode] = useState('');
 
@@ -133,7 +195,13 @@ export function AdminTasksOutletsView({
         .map((a) => (a.picName || a.name).trim().toUpperCase())
         .filter(Boolean),
     ])
-  );
+  ).sort((a, b) => a.localeCompare(b));
+
+  const masterOutletCodes = useMemo(() => collectAllMasterOutlets(roleConfigs), [roleConfigs]);
+  const unassignedMasterOutletsForRole = useMemo(() => {
+    const usedInRole = new Set(config.outlets.map((o) => o.code.trim().toUpperCase()));
+    return masterOutletCodes.filter((code) => !usedInRole.has(code));
+  }, [masterOutletCodes, config.outlets]);
 
   const activeCalDays = buildMonthWorkingDays(activeCalMonth);
   const effectiveOpenMonth =
@@ -299,7 +367,7 @@ export function AdminTasksOutletsView({
 
   const handleAddTask = async (e: FormEvent) => {
     e.preventDefault();
-    const cleanLabel = taskLabel.trim();
+    const cleanLabel = taskLabel.trim().toUpperCase();
     if (!cleanLabel || !isScheduleDraftValid(taskSchedule) || config.tasks.length >= 30) return;
     const baseKey = slugifyKey(cleanLabel) || `tugas_${config.tasks.length + 1}`;
     let finalKey = baseKey;
@@ -317,8 +385,8 @@ export function AdminTasksOutletsView({
 
     const newTask: TaskDefinition = {
       key: finalKey,
-      label: cleanLabel.slice(0, 100),
-      shortLabel: (taskShort.trim() || cleanLabel).slice(0, 24),
+      label: cleanLabel.slice(0, 80),
+      shortLabel: (taskShort.trim().toUpperCase() || cleanLabel).slice(0, 24),
       defaultDate: '',
       inputType: taskInputType,
       formulaType: taskFormula,
@@ -435,8 +503,8 @@ export function AdminTasksOutletsView({
     const cleanCode = outletCode.trim().toUpperCase().slice(0, 40);
     if (!cleanPerson || !cleanCode) return;
 
-    if (config.outlets.some((o) => o.code === cleanCode)) {
-      setFeedback(`Outlet ${cleanCode} sudah terdaftar pada role ${config.label}.`);
+    if (config.outlets.some((o) => o.code.trim().toUpperCase() === cleanCode)) {
+      setFeedback(`OUTLET ${cleanCode} SUDAH TERDAFTAR PADA ROLE ${config.label.toUpperCase()}.`);
       return;
     }
 
@@ -444,15 +512,19 @@ export function AdminTasksOutletsView({
       ...config.outlets,
       { person: cleanPerson, code: cleanCode },
     ];
+    const nextMasterOutlets = Array.from(new Set([...masterOutletCodes, cleanCode])).sort((a, b) =>
+      a.localeCompare(b)
+    );
 
     setBusy(true);
     try {
       await onSaveRoleConfig(targetRole, {
         ...config,
         outlets: nextOutlets,
+        masterOutlets: nextMasterOutlets,
       });
       setOutletCode('');
-      setFeedback(`Outlet ${cleanCode} (${cleanPerson}) ditambahkan ke ${config.label}.`);
+      setFeedback(`OUTLET ${cleanCode} (${cleanPerson}) DITAMBAHKAN KE ${config.label.toUpperCase()}.`);
     } finally {
       setBusy(false);
     }
@@ -515,40 +587,77 @@ export function AdminTasksOutletsView({
         </div>
       )}
 
-      {/* Role Target Switcher */}
+      {/* Master Navigation Header */}
       <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Kelola Tugas & Outlet per Role
+              Master Data &amp; Pengaturan
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Pilih role operasional untuk menambah atau mengatur daftar tugas, PIC, dan outlet yang dikerjakan.
+              Pusat pengelolaan periode kerja, master outlet, akun user, penugasan PIC ke outlet, daftar tugas, adjustment hari kerja, dan approval flow cuti.
             </p>
           </div>
 
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
-            {OPERATIONAL_ROLES.map((r) => {
-              const isSelected = targetRole === r.id;
-              return (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => handleSelectRole(r.id)}
-                  className={`min-h-[38px] whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                    isSelected
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {r.label}
-                </button>
-              );
-            })}
-          </div>
+          {(activeSection === 'period' ||
+            activeSection === 'pic_outlets' ||
+            activeSection === 'tasks' ||
+            activeSection === 'adjustments') && (
+            <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+              {OPERATIONAL_ROLES.map((r) => {
+                const isSelected = targetRole === r.id;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => handleSelectRole(r.id)}
+                    className={`min-h-[38px] whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                      isSelected
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {r.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {targetRole !== 'stock_accounting' &&
+        {/* 7 Numbered Master Tabs */}
+        <div
+          role="tablist"
+          aria-label="Menu Master"
+          className="mt-4 flex flex-wrap gap-1.5 border-t border-slate-100 pt-4 dark:border-slate-800"
+        >
+          {MASTER_SECTIONS.map((sec) => {
+            const isActive = activeSection === sec.id;
+            return (
+              <button
+                key={sec.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => {
+                  setActiveSection(sec.id);
+                  setFeedback(null);
+                }}
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  isActive
+                    ? 'border-blue-700 bg-blue-700 text-white dark:border-blue-600 dark:bg-blue-600'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+              >
+                <span className="font-mono text-[11px] opacity-80">{sec.num}.</span>
+                <span>{sec.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {(activeSection === 'tasks' || activeSection === 'pic_outlets') &&
+          targetRole !== 'stock_accounting' &&
           config.tasks.length === 0 &&
           config.outlets.length === 0 && (
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-700 dark:bg-slate-800/50">
@@ -568,7 +677,8 @@ export function AdminTasksOutletsView({
           )}
       </section>
 
-      {/* Automatic Monthly Period + Admin Period Access Control */}
+      {/* 1. Periode Kerja */}
+      {activeSection === 'period' && (
       <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -766,12 +876,42 @@ export function AdminTasksOutletsView({
           )}
         </div>
       </section>
+      )}
 
-      {/* Tasks Manager */}
+      {/* 2. Master Outlet */}
+      {activeSection === 'outlets' && (
+        <AdminMasterOutletsSection
+          roleConfigs={roleConfigs}
+          busy={busy}
+          onSaveMasterOutlets={async (nextMasterOutlets) => {
+            setBusy(true);
+            try {
+              await onSaveMasterOutletsAllRoles(nextMasterOutlets);
+            } finally {
+              setBusy(false);
+            }
+          }}
+          onFeedback={setFeedback}
+        />
+      )}
+
+      {/* 3. User (Kelola Akun) */}
+      {activeSection === 'users' && (
+        <AdminAccountsView
+          accounts={accounts}
+          roleConfigs={roleConfigs}
+          isPrimaryAdmin={isPrimaryAdmin}
+          onSaveAccount={onSaveAccount}
+          onDeleteAccount={onDeleteAccount}
+        />
+      )}
+
+      {/* 5. Daftar Tugas */}
+      {activeSection === 'tasks' && (
       <section className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            Daftar Tugas · {config.label} ({config.tasks.length})
+            5. Daftar Tugas (Alokasi Nama Tugas &amp; Toleransi) · {config.label} ({config.tasks.length})
           </h3>
         </div>
 
@@ -791,9 +931,9 @@ export function AdminTasksOutletsView({
               type="text"
               required
               value={taskLabel}
-              onChange={(e) => setTaskLabel(e.target.value)}
-              placeholder="Contoh: Rekonsiliasi Bank"
-              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              onChange={(e) => setTaskLabel(e.target.value.toUpperCase())}
+              placeholder="CONTOH: REKONSILIASI BANK"
+              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             />
           </div>
 
@@ -808,9 +948,9 @@ export function AdminTasksOutletsView({
               id="new-task-short"
               type="text"
               value={taskShort}
-              onChange={(e) => setTaskShort(e.target.value)}
-              placeholder="Rekon Bank"
-              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              onChange={(e) => setTaskShort(e.target.value.toUpperCase())}
+              placeholder="REKON BANK"
+              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             />
           </div>
 
@@ -1104,13 +1244,18 @@ export function AdminTasksOutletsView({
           </div>
         )}
       </section>
+      )}
 
-      {/* Outlets & PIC Manager */}
+      {/* 4. Pengaturan PIC ke Outlet */}
+      {activeSection === 'pic_outlets' && (
       <section className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            Daftar PIC & Outlet · {config.label} ({config.outlets.length} outlet)
+            4. Pengaturan PIC ke Outlet · {config.label} ({config.outlets.length} outlet)
           </h3>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            Hubungkan nama PIC dengan outlet dari Master Outlet (contoh: PETER → RESTO). Semua teks otomatis tersimpan dalam huruf kapital.
+          </p>
         </div>
 
         <form
@@ -1130,9 +1275,9 @@ export function AdminTasksOutletsView({
               list="existing-pic-list"
               required
               value={outletPerson}
-              onChange={(e) => setOutletPerson(e.target.value)}
-              placeholder="Contoh: PETER atau PIC baru"
-              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              onChange={(e) => setOutletPerson(e.target.value.toUpperCase())}
+              placeholder="CONTOH: PETER"
+              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             />
             <datalist id="existing-pic-list">
               {suggestedPicNames.map((p) => (
@@ -1141,7 +1286,7 @@ export function AdminTasksOutletsView({
             </datalist>
             {roleAccounts.length > 0 && (
               <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
-                Saran akun {config.label}:{' '}
+                User {config.label}:{' '}
                 {roleAccounts
                   .map((a) => `${(a.picName || a.name).toUpperCase()}`)
                   .join(', ')}
@@ -1154,17 +1299,31 @@ export function AdminTasksOutletsView({
               htmlFor="new-outlet-code"
               className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400"
             >
-              Kode / Nama Outlet
+              Outlet (dari Master Outlet atau ketik baru)
             </label>
             <input
               id="new-outlet-code"
               type="text"
+              list="master-outlet-options"
               required
               value={outletCode}
-              onChange={(e) => setOutletCode(e.target.value)}
-              placeholder="Contoh: NKPM atau OUTLET-A"
-              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              onChange={(e) => setOutletCode(e.target.value.toUpperCase())}
+              placeholder="CONTOH: RESTO / NKPM"
+              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             />
+            <datalist id="master-outlet-options">
+              {unassignedMasterOutletsForRole.map((code) => (
+                <option key={code} value={code} />
+              ))}
+            </datalist>
+            {unassignedMasterOutletsForRole.length > 0 && (
+              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                Master belum diatur di {config.label}: {unassignedMasterOutletsForRole.slice(0, 6).join(', ')}
+                {unassignedMasterOutletsForRole.length > 6
+                  ? ` (+${unassignedMasterOutletsForRole.length - 6} lainnya)`
+                  : ''}
+              </p>
+            )}
           </div>
 
           <button
@@ -1173,13 +1332,13 @@ export function AdminTasksOutletsView({
             className="flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
           >
             <Plus className="h-4 w-4" />
-            <span>Tambah Outlet</span>
+            <span>Pasangkan PIC &amp; Outlet</span>
           </button>
         </form>
 
         {peopleList.length === 0 ? (
           <div className="px-5 py-10 text-center text-sm text-slate-500 dark:text-slate-400">
-            Belum ada outlet untuk role {config.label}. Tambahkan PIC dan kode outlet di atas.
+            Belum ada outlet untuk role {config.label}. Pilih PIC dan outlet di atas.
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1216,63 +1375,82 @@ export function AdminTasksOutletsView({
           </div>
         )}
       </section>
+      )}
 
-      {/* Working-Day Adjustments (Off Day, Cuti/Izin, Cuti Bersama, Libur Nasional) */}
-      <AdminDayAdjustmentsSection
-        config={config}
-        activeMonth={activeMonth}
-        suggestedPicNames={suggestedPicNames}
-        busy={busy}
-        onAddRoleAdjustment={async (adj) => {
-          setBusy(true);
-          try {
-            const prev = config.dayAdjustments || [];
-            await onSaveRoleConfig(targetRole, {
-              ...config,
-              dayAdjustments: [adj, ...prev.filter((a) => a.id !== adj.id)],
-            });
-            setFeedback(
-              `Adjustment ${DAY_ADJUSTMENT_TYPE_LABELS[adj.type]} berhasil ditambahkan untuk ${
-                adj.scope === 'person' ? adj.pic : config.label
-              }.`
-            );
-          } finally {
-            setBusy(false);
-          }
-        }}
-        onDeleteRoleAdjustment={async (adjId) => {
-          setBusy(true);
-          try {
-            await onSaveRoleConfig(targetRole, {
-              ...config,
-              dayAdjustments: (config.dayAdjustments || []).filter((a) => a.id !== adjId),
-            });
-            setFeedback(`Adjustment hari kerja dihapus dari ${config.label}.`);
-          } finally {
-            setBusy(false);
-          }
-        }}
-        onAddAllRolesAdjustment={async (adj) => {
-          setBusy(true);
-          try {
-            await onSaveDayAdjustmentAllRoles(adj);
-            setFeedback(
-              `Adjustment ${DAY_ADJUSTMENT_TYPE_LABELS[adj.type]} berhasil diterapkan ke semua divisi.`
-            );
-          } finally {
-            setBusy(false);
-          }
-        }}
-        onDeleteAllRolesAdjustment={async (adjId) => {
-          setBusy(true);
-          try {
-            await onDeleteDayAdjustmentAllRoles(adjId);
-            setFeedback('Adjustment hari kerja dihapus dari semua divisi.');
-          } finally {
-            setBusy(false);
-          }
-        }}
-      />
+      {/* 6. Adjustment Hari Kerja */}
+      {activeSection === 'adjustments' && (
+      <div className="space-y-3">
+        <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-200">
+          Catatan: Pengajuan <strong>Cuti/Off</strong> yang sudah disetujui di menu Cuti/Off otomatis mengurangi hari efektif KPI masing-masing user tanpa perlu diinput ulang di sini.
+        </div>
+        <AdminDayAdjustmentsSection
+          config={config}
+          activeMonth={activeMonth}
+          suggestedPicNames={suggestedPicNames}
+          busy={busy}
+          onAddRoleAdjustment={async (adj) => {
+            setBusy(true);
+            try {
+              const prev = config.dayAdjustments || [];
+              await onSaveRoleConfig(targetRole, {
+                ...config,
+                dayAdjustments: [adj, ...prev.filter((a) => a.id !== adj.id)],
+              });
+              setFeedback(
+                `Adjustment ${DAY_ADJUSTMENT_TYPE_LABELS[adj.type]} berhasil ditambahkan untuk ${
+                  adj.scope === 'person' ? adj.pic : config.label
+                }.`
+              );
+            } finally {
+              setBusy(false);
+            }
+          }}
+          onDeleteRoleAdjustment={async (adjId) => {
+            setBusy(true);
+            try {
+              await onSaveRoleConfig(targetRole, {
+                ...config,
+                dayAdjustments: (config.dayAdjustments || []).filter((a) => a.id !== adjId),
+              });
+              setFeedback(`Adjustment hari kerja dihapus dari ${config.label}.`);
+            } finally {
+              setBusy(false);
+            }
+          }}
+          onAddAllRolesAdjustment={async (adj) => {
+            setBusy(true);
+            try {
+              await onSaveDayAdjustmentAllRoles(adj);
+              setFeedback(
+                `Adjustment ${DAY_ADJUSTMENT_TYPE_LABELS[adj.type]} berhasil diterapkan ke semua divisi.`
+              );
+            } finally {
+              setBusy(false);
+            }
+          }}
+          onDeleteAllRolesAdjustment={async (adjId) => {
+            setBusy(true);
+            try {
+              await onDeleteDayAdjustmentAllRoles(adjId);
+              setFeedback('Adjustment hari kerja dihapus dari semua divisi.');
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      </div>
+      )}
+
+      {/* 7. Approval Flow User */}
+      {activeSection === 'approval_flow' && (
+        <AdminLeaveApprovalFlowSection
+          accounts={accounts}
+          approvalFlow={leaveApprovalFlow}
+          busy={busy}
+          onSaveApprovalFlow={onSaveLeaveApprovalFlow}
+          onFeedback={setFeedback}
+        />
+      )}
 
       {editingScheduleTask && (
         <div

@@ -3,6 +3,8 @@ import {
   CalendarAssignStatus,
   CalendarEvent,
   CalendarRecurrenceFreq,
+  LeaveRequest,
+  LeaveRequestType,
   OperationalRoleId,
   PersonalReminder,
 } from '../../types/outlet';
@@ -35,9 +37,16 @@ export interface CalendarEventFormPayload {
   excludedDates?: string[];
 }
 
-export const ASSIGN_TITLE_PRESETS = ['Stock Opname', 'Cek Asset', 'Meeting'] as const;
+export const ASSIGN_TITLE_PRESETS = ['STOCK OPNAME', 'CEK ASSET', 'MEETING'] as const;
 export type AssignTitlePreset = (typeof ASSIGN_TITLE_PRESETS)[number];
 export type AssignTitleDropdownValue = AssignTitlePreset | 'custom';
+
+export const LEAVE_SHORT_LABELS: Record<LeaveRequestType, string> = {
+  cuti: 'CUTI',
+  off_day: 'OFF',
+  izin: 'IZIN',
+  sakit: 'SAKIT',
+};
 
 export function formatTimeAmPm(timeHm: string): string {
   const trimmed = (timeHm || '').trim();
@@ -52,12 +61,18 @@ export function formatTimeAmPm(timeHm: string): string {
 }
 
 export function formatGridItemTitle(item: CalendarGridItem): string {
+  if (item.kind === 'leave') {
+    const tag = LEAVE_SHORT_LABELS[item.leave.leaveType] || 'CUTI';
+    const pic = (item.leave.requesterPic || item.leave.requesterName || '').trim().toUpperCase();
+    return pic ? `${tag} - ${pic}` : tag;
+  }
   if (item.kind === 'personal') return item.title;
   const outlet = (item.event.assignedOutlet || '').trim();
   return outlet ? `${outlet}-${item.title}` : item.title;
 }
 
 export function formatGridItemChipLabel(item: CalendarGridItem): string {
+  if (item.kind === 'leave') return formatGridItemTitle(item);
   return `${formatTimeAmPm(item.startTime)} ${formatGridItemTitle(item)}`;
 }
 
@@ -91,6 +106,15 @@ export type CalendarGridItem =
       title: string;
       isRecurring: boolean;
       reminder: PersonalReminder;
+    }
+  | {
+      kind: 'leave';
+      key: string;
+      occurrenceDate: string;
+      startTime: string;
+      title: string;
+      isRecurring: false;
+      leave: LeaveRequest;
     };
 
 export const WEEKDAY_SHORT = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];

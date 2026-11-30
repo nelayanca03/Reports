@@ -57,6 +57,7 @@ export interface RoleConfig {
   unlockedPastMonths?: string[];
   tasks: TaskDefinition[];
   outlets: OutletAssignment[];
+  masterOutlets?: string[];
   outletsByPic?: Record<string, string[]>;
   dayAdjustments?: WorkingDayAdjustment[];
 }
@@ -250,6 +251,7 @@ export interface CalendarBannerMedia {
   caption: string;
   fileName: string;
   sortOrder?: number;
+  visibleTo?: OperationalRoleId[];
   updatedBy: string;
   updatedByName: string;
   updatedAtIso?: string;
@@ -288,10 +290,45 @@ export interface FullUserResetSummary {
   savedRecordsDeleted: number;
   countersDeleted: number;
   inputLogsDeleted: number;
+  leaveRequestsDeleted?: number;
+}
+
+export type LeaveRequestType = 'cuti' | 'off_day' | 'izin' | 'sakit';
+export type LeaveRequestStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
+
+export interface LeaveRequest {
+  id: string;
+  requesterUid: string;
+  requesterEmail: string;
+  requesterName: string;
+  requesterPic: string;
+  requesterRole: AccountRole;
+  leaveType: LeaveRequestType;
+  dateFrom: string;
+  dateTo: string;
+  workingDaysCount: number;
+  reason: string;
+  status: LeaveRequestStatus;
+  reviewedByUid: string;
+  reviewedByEmail: string;
+  reviewedByName: string;
+  reviewNote: string;
+  reviewedAtIso?: string;
+  createdAtIso?: string;
+  updatedAtIso?: string;
+}
+
+export interface LeaveApprovalFlowConfig {
+  approverEmails: string[];
+  approverNames: string[];
+  updatedBy?: string;
+  updatedByName?: string;
+  updatedAtIso?: string;
 }
 
 export type AppView =
   | 'calendar'
+  | 'leave'
   | 'input'
   | 'rekap'
   | 'kunj'

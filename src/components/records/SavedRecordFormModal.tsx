@@ -159,9 +159,9 @@ export function SavedRecordFormModal({
               list="saved-record-pic-list"
               maxLength={60}
               value={formPic}
-              onChange={(e) => onChangePic(e.target.value)}
-              placeholder="Contoh: PETER"
-              className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              onChange={(e) => onChangePic(e.target.value.toUpperCase())}
+              placeholder="CONTOH: PETER"
+              className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             />
             <datalist id="saved-record-pic-list">
               {picOptions.map((p) => (
@@ -182,9 +182,9 @@ export function SavedRecordFormModal({
               type="text"
               maxLength={200}
               value={formSummary}
-              onChange={(e) => onChangeSummary(e.target.value)}
-              placeholder="Contoh: Pemeriksaan stok & rekonsiliasi outlet"
-              className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              onChange={(e) => onChangeSummary(e.target.value.toUpperCase())}
+              placeholder="CONTOH: PEMERIKSAAN STOK & REKONSILIASI OUTLET"
+              className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             />
           </div>
 
@@ -200,9 +200,9 @@ export function SavedRecordFormModal({
               rows={3}
               maxLength={1000}
               value={formNotes}
-              onChange={(e) => onChangeNotes(e.target.value)}
-              placeholder="Tambahkan keterangan lengkap atau hasil pengecekan..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              onChange={(e) => onChangeNotes(e.target.value.toUpperCase())}
+              placeholder="TAMBAHKAN KETERANGAN LENGKAP ATAU HASIL PENGECEKAN..."
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             />
           </div>
 

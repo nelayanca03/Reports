@@ -53,11 +53,19 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
     }
     assert.match(
       rulesText,
-      /match \/calendarMedia\/\{mediaId\}[\s\S]*?allow list: if isVerifiedUser\(\) && hasActiveAccount\(\);[\s\S]*?allow delete: if isVerifiedUser\(\) && isValidId\(mediaId\) && isAdmin\(\);/
+      /match \/calendarMedia\/\{mediaId\}[\s\S]*?allow get: if isVerifiedUser\(\) && isValidId\(mediaId\) && canViewCalendarMedia\(existing\(\)\);[\s\S]*?allow list: if isVerifiedUser\(\) && canViewCalendarMedia\(existing\(\)\);[\s\S]*?allow delete: if isVerifiedUser\(\) && isValidId\(mediaId\) && isAdmin\(\);/
     );
     assert.match(
       rulesText,
       /match \/recordCounters\/\{counterId\}[\s\S]*?allow list: if false;[\s\S]*?allow delete: if isVerifiedUser\(\) && isValidCounterId\(counterId\) && isAdmin\(\);/
+    );
+    assert.match(
+      rulesText,
+      /match \/appSettings\/\{settingId\}[\s\S]*?allow list: if false;[\s\S]*?allow delete: if false;/
+    );
+    assert.match(
+      rulesText,
+      /function isLeaveApprover\([\s\S]*?match \/leaveRequests\/\{requestId\}/
     );
   });
 
@@ -67,6 +75,7 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
     assert.match(rulesText, /function arePicOutletsDayLocked\(/);
     assert.match(rulesText, /function canAccountViewSavedRecord\(/);
     assert.match(rulesText, /function canAccountViewCalendarEvent\(/);
+    assert.match(rulesText, /function canAccountViewCalendarMedia\(/);
     assert.match(rulesText, /duration\.value\(17, 'h'\)/);
     assert.match(rulesText, /duration\.value\(31, 'h'\)/);
     assert.match(
@@ -93,10 +102,14 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
     const firebaseJson = JSON.parse(
       fs.readFileSync(path.join(ROOT_DIR, 'firebase.json'), 'utf8')
     ) as { firestore: Array<{ database?: string; rules: string }> };
-    assert.ok(Array.isArray(firebaseJson.firestore), 'firebase.json firestore should be a multi-database array');
+    assert.ok(Array.isArray(firebaseJson.firestore), 'firebase.json firestore should be a database array');
     assert.ok(
       firebaseJson.firestore.some((entry) => entry.database === appletCfg.firestoreDatabaseId),
       `firebase.json must target named database ${appletCfg.firestoreDatabaseId}`
+    );
+    assert.ok(
+      !firebaseJson.firestore.some((entry) => entry.database === '(default)'),
+      'firebase.json must not include unused (default) database target'
     );
   });
 
@@ -126,6 +139,8 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
       ['isValidRecordCounter', 'RecordCounter'],
       ['isValidSavedRecord', 'SavedRecord'],
       ['isValidCalendarMedia', 'CalendarMedia'],
+      ['isValidLeaveApprovalFlow', 'LeaveApprovalFlow'],
+      ['isValidLeaveRequest', 'LeaveRequest'],
     ];
 
     for (const [fnName, entityName] of checks) {

@@ -345,9 +345,9 @@ export function KalenderFormModal({
                     required
                     maxLength={120}
                     value={formTitle}
-                    onChange={(e) => onChangeTitle(e.target.value)}
-                    placeholder="Isi judul tugas / penugasan sendiri..."
-                    className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    onChange={(e) => onChangeTitle(e.target.value.toUpperCase())}
+                    placeholder="ISI JUDUL TUGAS / PENUGASAN SENDIRI..."
+                    className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                   />
                 )}
               </div>
@@ -358,9 +358,9 @@ export function KalenderFormModal({
                 required
                 maxLength={120}
                 value={formTitle}
-                onChange={(e) => onChangeTitle(e.target.value)}
-                placeholder="Contoh: Kirim laporan mingguan, Cek selisih stok"
-                className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                onChange={(e) => onChangeTitle(e.target.value.toUpperCase())}
+                placeholder="CONTOH: KIRIM LAPORAN MINGGUAN, CEK SELISIH STOK"
+                className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               />
             )}
           </div>
@@ -732,13 +732,13 @@ export function KalenderFormModal({
               rows={3}
               maxLength={500}
               value={formNotes}
-              onChange={(e) => onChangeNotes(e.target.value)}
+              onChange={(e) => onChangeNotes(e.target.value.toUpperCase())}
               placeholder={
                 isAssignMode
-                  ? 'Contoh: Bawa dokumen SO dan koordinasi dengan kepala outlet.'
-                  : 'Catatan pribadi untuk reminder ini...'
+                  ? 'CONTOH: BAWA DOKUMEN SO DAN KOORDINASI DENGAN KEPALA OUTLET.'
+                  : 'CATATAN PRIBADI UNTUK REMINDER INI...'
               }
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             />
           </div>
 

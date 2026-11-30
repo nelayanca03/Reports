@@ -83,7 +83,7 @@ export function useWorkspaceEntryActions({
 
       const taskDef = activeConfig.tasks.find((t) => t.key === taskKey);
       const inputType = getTaskInputType(taskDef);
-      const safeValue = field === 'n' ? value.slice(0, 100) : value.trim();
+      const safeValue = field === 'n' ? value.toUpperCase().slice(0, 100) : value.trim();
 
       if (field === 'd' && safeValue) {
         if (inputType === 'month') {
@@ -277,7 +277,7 @@ export function useWorkspaceEntryActions({
         const prevDate = (ownPrev?.d || '').slice(0, 20);
         const prevNote = (ownPrev?.n || '').slice(0, 100);
         const cleanDate = (item.d || '').trim().slice(0, 20);
-        const cleanNote = (item.n || '').trim().slice(0, 100);
+        const cleanNote = (item.n || '').trim().toUpperCase().slice(0, 100);
         const isCleared = Boolean(item.cleared || (!cleanDate && !cleanNote));
         const action: InputLogItemAction = isCleared
           ? 'clear'
@@ -328,7 +328,7 @@ export function useWorkspaceEntryActions({
             const initialOutletEnt: Record<string, EntryItem> = {};
             for (const [taskKey, item] of entries) {
               const cleanDate = (item.d || '').trim();
-              const cleanNote = (item.n || '').slice(0, 100);
+              const cleanNote = (item.n || '').toUpperCase().slice(0, 100);
               if (!item.cleared && (cleanDate || cleanNote)) {
                 initialOutletEnt[`${day}|${taskKey}`] = {
                   d: cleanDate,
@@ -350,7 +350,7 @@ export function useWorkspaceEntryActions({
             const updateArgs: unknown[] = [];
             for (const [taskKey, item] of entries) {
               const cleanDate = (item.d || '').trim();
-              const cleanNote = (item.n || '').slice(0, 100);
+              const cleanNote = (item.n || '').toUpperCase().slice(0, 100);
               if (item.cleared || (!cleanDate && !cleanNote)) {
                 updateArgs.push(new FieldPath('ent', outlet, `${day}|${taskKey}`), deleteField());
               } else {
@@ -502,16 +502,16 @@ export function useWorkspaceEntryActions({
         .slice(0, 20)
         .map((entry, idx) => ({
           id: entry.id || `v_${idx + 1}`,
-          outlet: entry.outlet.trim().slice(0, 40),
+          outlet: entry.outlet.trim().toUpperCase().slice(0, 40),
           f: entry.f.slice(0, 10),
           t: entry.t.slice(0, 10),
-          n: entry.n.slice(0, 100),
+          n: entry.n.toUpperCase().slice(0, 100),
         }));
 
       const first = normalizedEntries[0];
       const normalizedVisit: VisitItem = {
         ok: Boolean(nextVisitInput.ok),
-        outlet: first?.outlet || nextVisitInput.outlet || '',
+        outlet: first?.outlet || (nextVisitInput.outlet || '').trim().toUpperCase() || '',
         f: first?.f || '',
         t: first?.t || '',
         n: first?.n || '',

@@ -1,4 +1,11 @@
-import { Bell, Calendar as CalendarIcon, CheckCircle2, Repeat, XCircle } from 'lucide-react';
+import {
+  Bell,
+  Calendar as CalendarIcon,
+  CalendarOff,
+  CheckCircle2,
+  Repeat,
+  XCircle,
+} from 'lucide-react';
 import { MouseEvent } from 'react';
 import {
   CALENDAR_TIME_SLOTS,
@@ -38,6 +45,14 @@ function getItemStyles(
   timeClass: string;
   titleClass: string;
 } {
+  if (item.kind === 'leave') {
+    return {
+      buttonClass:
+        'border-amber-300 bg-amber-50/95 text-amber-950 hover:border-amber-400 hover:bg-amber-100/90 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-100 dark:hover:bg-amber-900/60',
+      timeClass: 'text-amber-800 dark:text-amber-300',
+      titleClass: 'font-semibold',
+    };
+  }
   if (item.kind === 'personal') {
     return {
       buttonClass:
@@ -46,7 +61,11 @@ function getItemStyles(
       titleClass: '',
     };
   }
-  const resp = getEffectiveAssignResponse(item.event, isAdmin ? undefined : viewerPicUpper);
+  const resp = getEffectiveAssignResponse(
+    item.event,
+    isAdmin ? undefined : viewerPicUpper,
+    item.occurrenceDate
+  );
   if (resp.status === 'completed') {
     return {
       buttonClass:
@@ -89,6 +108,14 @@ export function KalenderGridViews({
   const monthWeekRowClass = monthGridDays.length > 35 ? 'grid-rows-6' : 'grid-rows-5';
 
   const renderTrailingIcon = (item: CalendarGridItem) => {
+    if (item.kind === 'leave') {
+      return (
+        <CalendarOff
+          aria-label="Cuti / Off disetujui"
+          className="h-3 w-3 shrink-0 text-amber-700 dark:text-amber-300"
+        />
+      );
+    }
     if (item.kind === 'personal') {
       return item.isRecurring ? (
         <Repeat
@@ -102,7 +129,11 @@ export function KalenderGridViews({
         />
       );
     }
-    const resp = getEffectiveAssignResponse(item.event, isAdmin ? undefined : viewerPicUpper);
+    const resp = getEffectiveAssignResponse(
+      item.event,
+      isAdmin ? undefined : viewerPicUpper,
+      item.occurrenceDate
+    );
     if (resp.status === 'completed') {
       return (
         <CheckCircle2
@@ -196,11 +227,13 @@ export function KalenderGridViews({
                         }}
                         className={`flex w-full items-center gap-1 rounded-md border px-1.5 py-[3px] text-left text-[11px] leading-tight transition-colors ${styles.buttonClass}`}
                       >
-                        <span
-                          className={`shrink-0 font-mono text-[10px] font-semibold tabular-nums ${styles.timeClass}`}
-                        >
-                          {formatTimeAmPm(item.startTime)}
-                        </span>
+                        {item.kind !== 'leave' && (
+                          <span
+                            className={`shrink-0 font-mono text-[10px] font-semibold tabular-nums ${styles.timeClass}`}
+                          >
+                            {formatTimeAmPm(item.startTime)}
+                          </span>
+                        )}
                         <span className={`min-w-0 flex-1 truncate font-medium ${styles.titleClass}`}>
                           {formatGridItemTitle(item)}
                         </span>
@@ -269,6 +302,42 @@ export function KalenderGridViews({
               })}
             </div>
 
+            {weekDays.some((d) => (itemsByDate.get(d) || []).some((i) => i.kind === 'leave')) && (
+              <div className="grid grid-cols-[72px_repeat(7,minmax(0,1fr))] border-b border-amber-200/80 bg-amber-50/40 dark:border-amber-900/60 dark:bg-amber-950/20">
+                <div className="flex items-center justify-end px-2 py-1.5 text-right text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                  CUTI/OFF
+                </div>
+                {weekDays.map((dayIso) => {
+                  const leaveItems = (itemsByDate.get(dayIso) || []).filter(
+                    (i) => i.kind === 'leave'
+                  );
+                  return (
+                    <div
+                      key={`${dayIso}-leave-band`}
+                      className="space-y-1 border-l border-slate-200 p-1 dark:border-slate-800"
+                    >
+                      {leaveItems.map((item) => {
+                        const styles = getItemStyles(item, isAdmin, viewerPicUpper);
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => onSelectItem(item)}
+                            className={`flex w-full items-center gap-1 rounded-md border px-1.5 py-1 text-left text-[11px] transition-colors ${styles.buttonClass}`}
+                          >
+                            <span className={`min-w-0 flex-1 truncate ${styles.titleClass}`}>
+                              {formatGridItemTitle(item)}
+                            </span>
+                            {renderTrailingIcon(item)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {CALENDAR_TIME_SLOTS.map((slot) => {
                 const isHourMark = slot.endsWith(':00');
@@ -286,7 +355,7 @@ export function KalenderGridViews({
 
                     {weekDays.map((dayIso) => {
                       const slotItems = (itemsByDate.get(dayIso) || []).filter(
-                        (item) => item.startTime === slot
+                        (item) => item.kind !== 'leave' && item.startTime === slot
                       );
                       const isToday = dayIso === today;
                       return (
@@ -357,10 +426,39 @@ export function KalenderGridViews({
         </span>
       </div>
 
+      {(() => {
+        const dayLeaveItems = (itemsByDate.get(cursorDate) || []).filter(
+          (item) => item.kind === 'leave'
+        );
+        if (dayLeaveItems.length === 0) return null;
+        return (
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-200/80 bg-amber-50/45 px-4 py-2.5 dark:border-amber-900/60 dark:bg-amber-950/20">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+              <CalendarOff className="h-3.5 w-3.5" />
+              <span>Cuti / Off Hari Ini:</span>
+            </span>
+            {dayLeaveItems.map((item) => {
+              const styles = getItemStyles(item, isAdmin, viewerPicUpper);
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => onSelectItem(item)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-xs transition-colors ${styles.buttonClass}`}
+                >
+                  <span className={styles.titleClass}>{formatGridItemTitle(item)}</span>
+                  {renderTrailingIcon(item)}
+                </button>
+              );
+            })}
+          </div>
+        );
+      })()}
+
       <div className="flex-1 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
         {CALENDAR_TIME_SLOTS.map((slot) => {
           const slotItems = (itemsByDate.get(cursorDate) || []).filter(
-            (item) => item.startTime === slot
+            (item) => item.kind !== 'leave' && item.startTime === slot
           );
           const isHourMark = slot.endsWith(':00');
 

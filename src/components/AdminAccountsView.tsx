@@ -64,7 +64,7 @@ export function AdminAccountsView({
     try {
       await onSaveAccount({
         email: cleanEmail,
-        name: name.trim(),
+        name: name.trim().toUpperCase(),
         role,
         picName: picName.trim().toUpperCase(),
         ...(role === 'accounting' ? { refPrefix } : {}),
@@ -219,9 +219,9 @@ export function AdminAccountsView({
               type="text"
               required
               value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Contoh: Peter"
-              className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              onChange={(e) => setName(e.target.value.toUpperCase())}
+              placeholder="CONTOH: PETER"
+              className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             />
           </div>
 
@@ -320,9 +320,9 @@ export function AdminAccountsView({
                 id="acc-pic"
                 type="text"
                 value={picName}
-                onChange={(e) => setPicName(e.target.value)}
-                placeholder="Contoh: PETER / MELVIN"
-                className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                onChange={(e) => setPicName(e.target.value.toUpperCase())}
+                placeholder="CONTOH: PETER / MELVIN"
+                className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               />
             )}
           </div>

@@ -1,4 +1,4 @@
-import { Bell, CheckCircle2, Plus, Repeat, X, XCircle } from 'lucide-react';
+import { Bell, CalendarOff, CheckCircle2, Plus, Repeat, X, XCircle } from 'lucide-react';
 import {
   fmtDateWeekdayLong,
   getEffectiveAssignResponse,
@@ -77,37 +77,57 @@ export function KalenderDayPopup({
 
         <div className="max-h-[260px] space-y-1 overflow-y-auto pr-0.5">
           {popupItems.map((item) => {
+            const isLeave = item.kind === 'leave';
             const isPersonal = item.kind === 'personal';
-            const status = !isPersonal
-              ? getEffectiveAssignResponse(item.event, isAdmin ? undefined : viewerPicUpper).status
-              : undefined;
-            const dotColor = isPersonal
-              ? 'bg-violet-600 dark:bg-violet-400'
-              : status === 'completed'
-                ? 'bg-emerald-600 dark:bg-emerald-400'
-                : status === 'cancelled'
-                  ? 'bg-rose-500 dark:bg-rose-400'
-                  : 'bg-blue-600 dark:bg-blue-400';
+            const status =
+              item.kind === 'assign'
+                ? getEffectiveAssignResponse(
+                    item.event,
+                    isAdmin ? undefined : viewerPicUpper,
+                    item.occurrenceDate
+                  ).status
+                : undefined;
+            const dotColor = isLeave
+              ? 'bg-amber-500 dark:bg-amber-400'
+              : isPersonal
+                ? 'bg-violet-600 dark:bg-violet-400'
+                : status === 'completed'
+                  ? 'bg-emerald-600 dark:bg-emerald-400'
+                  : status === 'cancelled'
+                    ? 'bg-rose-500 dark:bg-rose-400'
+                    : 'bg-blue-600 dark:bg-blue-400';
 
             return (
               <button
                 key={item.key}
                 type="button"
                 onClick={() => onSelectItem(item)}
-                className="flex w-full items-center gap-1.5 rounded-md border border-transparent bg-slate-50/70 px-2 py-1.5 text-left text-xs text-slate-900 transition-colors hover:border-blue-200 hover:bg-blue-50/90 dark:bg-slate-800/50 dark:text-slate-100 dark:hover:border-blue-800/70 dark:hover:bg-blue-950/50"
+                className={`flex w-full items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-xs transition-colors ${
+                  isLeave
+                    ? 'border-amber-200 bg-amber-50/85 text-amber-950 hover:border-amber-300 hover:bg-amber-100/80 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100 dark:hover:bg-amber-900/50'
+                    : 'border-transparent bg-slate-50/70 text-slate-900 hover:border-blue-200 hover:bg-blue-50/90 dark:bg-slate-800/50 dark:text-slate-100 dark:hover:border-blue-800/70 dark:hover:bg-blue-950/50'
+                }`}
               >
                 <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`} />
-                <span className="shrink-0 font-mono text-[11px] font-semibold text-blue-800 tabular-nums dark:text-blue-400">
-                  {formatTimeAmPm(item.startTime)}
-                </span>
+                {!isLeave && (
+                  <span className="shrink-0 font-mono text-[11px] font-semibold text-blue-800 tabular-nums dark:text-blue-400">
+                    {formatTimeAmPm(item.startTime)}
+                  </span>
+                )}
                 <span
-                  className={`min-w-0 flex-1 truncate font-medium ${
-                    status === 'cancelled' ? 'text-slate-400 line-through' : ''
+                  className={`min-w-0 flex-1 truncate ${
+                    isLeave
+                      ? 'font-semibold'
+                      : status === 'cancelled'
+                        ? 'font-medium text-slate-400 line-through'
+                        : 'font-medium'
                   }`}
                 >
                   {formatGridItemTitle(item)}
                 </span>
-                {isPersonal ? (
+                {isLeave ? (
+                  <CalendarOff className="h-3 w-3 shrink-0 text-amber-700 dark:text-amber-300" />
+                ) : isPersonal ? (
                   item.isRecurring ? (
                     <Repeat className="h-3 w-3 shrink-0 text-violet-600 dark:text-violet-400" />
                   ) : (

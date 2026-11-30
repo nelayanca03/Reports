@@ -2,6 +2,7 @@ import {
   AccountProfile,
   CalendarEvent,
   InputLogEntry,
+  LeaveRequest,
   OperationalRoleId,
   OutletStoreState,
   RoleConfig,
@@ -9,7 +10,11 @@ import {
 } from '../types/outlet';
 import { classifyVisitCategory } from './exportReports';
 import {
+  DAY_ADJUSTMENT_TYPE_LABELS,
+  LEAVE_STATUS_LABELS,
+  LEAVE_TYPE_LABELS,
   OPERATIONAL_ROLES,
+  ROLE_LABELS,
   buildMonthWorkingDays,
   buildMonthsWorkingDays,
   calcRecap,
@@ -20,6 +25,7 @@ import {
   formatTaskScheduleLabel,
   getActiveTasksForDay,
   getAdjustmentForPersonDay,
+  getEffectiveAssignResponse,
   getPersonList,
   getSelectableMonths,
   getTaskInputType,
@@ -38,9 +44,12 @@ export type DatasetTableId =
   | 'fact_pic_harian'
   | 'fact_kunjungan'
   | 'fact_input_log'
+  | 'fact_cuti_off'
+  | 'fact_assign_kalender'
+  | 'fact_saved_record'
   | 'dim_outlet'
   | 'dim_task'
-  | 'fact_saved_record'
+  | 'dim_day_adjustment'
   | 'dim_kalender'
   | 'dim_akun';
 
@@ -92,6 +101,26 @@ export const DATASET_TABLE_DEFINITIONS: DatasetTableMeta[] = [
       'Audit log riwayat penginputan & revisi terstruktur per item (nilai_lama, nilai_baru, aksi, revisi_ke).',
   },
   {
+    id: 'fact_cuti_off',
+    label: 'fact_cuti_off',
+    group: 'fact',
+    description:
+      'Data pengajuan Cuti, Off Day, Izin & Sakit lengkap dengan status approval, hari kerja, approver, dan dampak KPI.',
+  },
+  {
+    id: 'fact_assign_kalender',
+    label: 'fact_assign_kalender',
+    group: 'fact',
+    description:
+      'Penugasan Assign Kalender (PIC & Divisi) lengkap dengan status realisasi, jam pulang, durasi, dan pencocokan Kunjungan.',
+  },
+  {
+    id: 'fact_saved_record',
+    label: 'fact_saved_record',
+    group: 'fact',
+    description: 'Data record tersimpan dengan nomor referensi atomik SA/GL.',
+  },
+  {
     id: 'dim_outlet',
     label: 'dim_outlet',
     group: 'dim',
@@ -104,10 +133,11 @@ export const DATASET_TABLE_DEFINITIONS: DatasetTableMeta[] = [
     description: 'Tabel dimensi definisi tugas, tipe input, rumus, toleransi, dan dependensi.',
   },
   {
-    id: 'fact_saved_record',
-    label: 'fact_saved_record',
-    group: 'fact',
-    description: 'Data record tersimpan dengan nomor referensi atomik SA/GL.',
+    id: 'dim_day_adjustment',
+    label: 'dim_day_adjustment',
+    group: 'dim',
+    description:
+      'Daftar pengurang hari kerja efektif KPI (Libur Nasional, Cuti/Izin, Off Day, Dispensasi & Cuti Approved).',
   },
   {
     id: 'dim_kalender',
@@ -131,6 +161,7 @@ export interface BuildDatasetParams {
   savedRecords?: SavedRecord[];
   calendarEvents?: CalendarEvent[];
   managedAccounts?: AccountProfile[];
+  leaveRequests?: LeaveRequest[];
   availableDays: string[];
   today: string;
   dateFrom?: string;
@@ -199,6 +230,7 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
     savedRecords = [],
     calendarEvents = [],
     managedAccounts = [],
+    leaveRequests = [],
     availableDays,
     today,
     dateFrom,
@@ -567,9 +599,71 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
       updated_at_iso: rec.updatedAtIso || '',
     }));
 
-  // ==================== 8. dim_kalender ====================
+  // ==================== 8. fact_cuti_off ====================
+  const factCutiOffRows: Array<Record<string, DatasetCellValue>> = leaveRequests
+    .filter((lr) => {
+      if (roleFilter !== 'ALL' && lr.requesterRole !== roleFilter) return false;
+      const picUpper = (lr.requesterPic || lr.requesterName || '').trim().toUpperCase();
+      if (picFilter !== 'ALL' && picUpper !== picFilter) return false;
+      if (effFrom && lr.dateTo < effFrom) return false;
+      if (effTo && lr.dateFrom > effTo) return false;
+      return true;
+    })
+    .sort((a, b) => a.dateFrom.localeCompare(b.dateFrom) || a.id.localeCompare(b.id))
+    .map((lr) => ({
+      leave_id: lr.id,
+      requester_email: lr.requesterEmail,
+      requester_name: lr.requesterName,
+      pic: (lr.requesterPic || lr.requesterName || '').trim().toUpperCase(),
+      role_id: lr.requesterRole,
+      role_label: ROLE_LABELS[lr.requesterRole] || lr.requesterRole,
+      leave_type: lr.leaveType,
+      leave_type_label: LEAVE_TYPE_LABELS[lr.leaveType] || lr.leaveType,
+      date_from: lr.dateFrom,
+      date_to: lr.dateTo,
+      bulan: lr.dateFrom ? lr.dateFrom.slice(0, 7) : '',
+      working_days_count: lr.workingDaysCount,
+      status: lr.status,
+      status_label: LEAVE_STATUS_LABELS[lr.status] || lr.status,
+      mengurangi_kpi: lr.status === 'approved' ? 1 : 0,
+      reason: lr.reason || '',
+      reviewed_by_email: lr.reviewedByEmail || '',
+      reviewed_by_name: lr.reviewedByName || '',
+      review_note: lr.reviewNote || '',
+      reviewed_at_iso: lr.reviewedAtIso || '',
+      created_at_iso: lr.createdAtIso || '',
+    }));
+
+  // ==================== 9. dim_day_adjustment ====================
+  const dimDayAdjustmentRows: Array<Record<string, DatasetCellValue>> = [];
+  for (const rId of targetRoles) {
+    const cfg = roleConfigs[rId];
+    if (!cfg) continue;
+    for (const adj of cfg.dayAdjustments || []) {
+      if (picFilter !== 'ALL' && adj.scope === 'person' && adj.pic !== picFilter) continue;
+      if (effFrom && adj.dateTo < effFrom) continue;
+      if (effTo && adj.dateFrom > effTo) continue;
+      const isFromLeave = adj.id.startsWith('leave_');
+      dimDayAdjustmentRows.push({
+        adjustment_id: adj.id,
+        sumber: isFromLeave ? 'CUTI_APPROVED' : 'MASTER_ADJUSTMENT',
+        role_id: rId,
+        role_label: cfg.label,
+        type: adj.type,
+        type_label: DAY_ADJUSTMENT_TYPE_LABELS[adj.type] || adj.type,
+        scope: adj.scope,
+        pic: adj.scope === 'person' ? adj.pic || '' : 'SEMUA_PIC',
+        date_from: adj.dateFrom,
+        date_to: adj.dateTo,
+        note: adj.note || '',
+      });
+    }
+  }
+
+  // ==================== 10. dim_kalender & 11. fact_assign_kalender ====================
   const calStart = effFrom || evalDays[0] || baseWorkingDays[0] || today;
-  const calEnd = effTo || evalDays[evalDays.length - 1] || baseWorkingDays[baseWorkingDays.length - 1] || today;
+  const calEnd =
+    effTo || evalDays[evalDays.length - 1] || baseWorkingDays[baseWorkingDays.length - 1] || today;
   const scopedEvents = calendarEvents.filter(
     (evt) => roleFilter === 'ALL' || evt.visibleTo.includes(roleFilter)
   );
@@ -585,6 +679,10 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
     hari: getWeekdayShort(occ.occurrenceDate),
     start_time: occ.event.startTime,
     title: occ.event.title,
+    event_type: occ.event.eventType || 'general',
+    assign_scope: occ.event.assignScope || '',
+    assigned_pic: occ.event.assignedPic || '',
+    assigned_outlet: occ.event.assignedOutlet || '',
     visible_to: occ.event.visibleTo.join('|'),
     visible_to_count: occ.event.visibleTo.length,
     is_recurring: occ.isRecurring ? 1 : 0,
@@ -594,7 +692,101 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
     created_by_name: occ.event.createdByName,
   }));
 
-  // ==================== 9. dim_akun (non-sensitive fields only) ====================
+  const factAssignRows: Array<Record<string, DatasetCellValue>> = [];
+  for (const occ of expandedCal) {
+    const evt = occ.event;
+    if (evt.eventType !== 'assign') continue;
+    const d = occ.occurrenceDate;
+    const scope = evt.assignScope || 'pic';
+    const outlet = (evt.assignedOutlet || '').trim();
+    if (outletFilter !== 'ALL' && outlet !== outletFilter) continue;
+
+    if (scope === 'division') {
+      const divRole = (evt.assignedDivision || evt.assignedRole || 'stock_accounting') as OperationalRoleId;
+      if (roleFilter !== 'ALL' && divRole !== roleFilter) continue;
+      const divCfg = roleConfigs[divRole];
+      const divWs = allWorkspaces[divRole];
+      const divPics = divCfg ? getPersonList(divCfg.outlets) : [];
+      const targetPics = divPics.length > 0 ? divPics : ['(DIVISI)'];
+
+      for (const pic of targetPics) {
+        if (picFilter !== 'ALL' && pic !== picFilter) continue;
+        const effResp = getEffectiveAssignResponse(evt, pic);
+        const returnTime = effResp.returnTime || '';
+        const durasi = calcDurationMinutes(evt.startTime, returnTime);
+        const visitRecord = divWs?.visit?.[`${pic}|${d}`];
+        const visitEntries = visitRecord?.ok ? getVisitEntries(visitRecord) : [];
+        const matchedVisit = visitRecord?.ok
+          ? outlet
+            ? visitEntries.some((ve) => (ve.outlet || '').toUpperCase() === outlet.toUpperCase())
+            : true
+          : false;
+
+        factAssignRows.push({
+          event_id: evt.id,
+          tanggal: d,
+          bulan: d.slice(0, 7),
+          hari: getWeekdayShort(d),
+          jam_berangkat: evt.startTime,
+          assign_scope: 'division',
+          role_id: divRole,
+          role_label: divCfg?.label || divRole,
+          pic,
+          outlet,
+          judul_tugas: evt.title,
+          status_assign: effResp.status,
+          jam_pulang: returnTime,
+          durasi_menit: durasi,
+          tercatat_kunjungan: matchedVisit ? 1 : 0,
+          alasan_batal: effResp.cancelReason || '',
+          catatan: evt.notes || '',
+          created_by_email: evt.createdByEmail,
+          created_by_name: evt.createdByName,
+        });
+      }
+    } else {
+      const assignRole = (evt.assignedRole || 'stock_accounting') as OperationalRoleId;
+      if (roleFilter !== 'ALL' && assignRole !== roleFilter) continue;
+      const pic = (evt.assignedPicUpper || evt.assignedPic || '').trim().toUpperCase();
+      if (picFilter !== 'ALL' && pic !== picFilter) continue;
+      const roleCfg = roleConfigs[assignRole];
+      const roleWs = allWorkspaces[assignRole];
+      const effResp = getEffectiveAssignResponse(evt, pic);
+      const returnTime = effResp.returnTime || '';
+      const durasi = calcDurationMinutes(evt.startTime, returnTime);
+      const visitRecord = pic ? roleWs?.visit?.[`${pic}|${d}`] : undefined;
+      const visitEntries = visitRecord?.ok ? getVisitEntries(visitRecord) : [];
+      const matchedVisit = visitRecord?.ok
+        ? outlet
+          ? visitEntries.some((ve) => (ve.outlet || '').toUpperCase() === outlet.toUpperCase())
+          : true
+        : false;
+
+      factAssignRows.push({
+        event_id: evt.id,
+        tanggal: d,
+        bulan: d.slice(0, 7),
+        hari: getWeekdayShort(d),
+        jam_berangkat: evt.startTime,
+        assign_scope: 'pic',
+        role_id: assignRole,
+        role_label: roleCfg?.label || assignRole,
+        pic,
+        outlet,
+        judul_tugas: evt.title,
+        status_assign: effResp.status,
+        jam_pulang: returnTime,
+        durasi_menit: durasi,
+        tercatat_kunjungan: matchedVisit ? 1 : 0,
+        alasan_batal: effResp.cancelReason || '',
+        catatan: evt.notes || '',
+        created_by_email: evt.createdByEmail,
+        created_by_name: evt.createdByName,
+      });
+    }
+  }
+
+  // ==================== 12. dim_akun (non-sensitive fields only) ====================
   const dimAkunRows: Array<Record<string, DatasetCellValue>> = managedAccounts
     .filter((acc) => {
       if (roleFilter !== 'ALL' && acc.role !== roleFilter && acc.role !== 'admin') return false;
@@ -609,12 +801,17 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
       active: acc.active ? 1 : 0,
     }));
 
+  const metaById = Object.fromEntries(DATASET_TABLE_DEFINITIONS.map((d) => [d.id, d])) as Record<
+    DatasetTableId,
+    DatasetTableMeta
+  >;
+
   const tables: Record<DatasetTableId, DatasetTable> = {
     fact_task_harian: {
       id: 'fact_task_harian',
       label: 'fact_task_harian',
       group: 'fact',
-      description: DATASET_TABLE_DEFINITIONS[0].description,
+      description: metaById.fact_task_harian.description,
       columns: [
         'role_id',
         'role_label',
@@ -649,7 +846,7 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
       id: 'fact_pic_harian',
       label: 'fact_pic_harian',
       group: 'fact',
-      description: DATASET_TABLE_DEFINITIONS[1].description,
+      description: metaById.fact_pic_harian.description,
       columns: [
         'role_id',
         'role_label',
@@ -677,7 +874,7 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
       id: 'fact_kunjungan',
       label: 'fact_kunjungan',
       group: 'fact',
-      description: DATASET_TABLE_DEFINITIONS[2].description,
+      description: metaById.fact_kunjungan.description,
       columns: [
         'role_id',
         'role_label',
@@ -701,7 +898,7 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
       id: 'fact_input_log',
       label: 'fact_input_log',
       group: 'fact',
-      description: DATASET_TABLE_DEFINITIONS[3].description,
+      description: metaById.fact_input_log.description,
       columns: [
         'log_id',
         'client_ts',
@@ -729,41 +926,69 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
       ],
       rows: factInputLogRows,
     },
-    dim_outlet: {
-      id: 'dim_outlet',
-      label: 'dim_outlet',
-      group: 'dim',
-      description: DATASET_TABLE_DEFINITIONS[4].description,
-      columns: ['role_id', 'role_label', 'outlet_code', 'pic', 'urutan_outlet'],
-      rows: dimOutletRows,
-    },
-    dim_task: {
-      id: 'dim_task',
-      label: 'dim_task',
-      group: 'dim',
-      description: DATASET_TABLE_DEFINITIONS[5].description,
+    fact_cuti_off: {
+      id: 'fact_cuti_off',
+      label: 'fact_cuti_off',
+      group: 'fact',
+      description: metaById.fact_cuti_off.description,
       columns: [
+        'leave_id',
+        'requester_email',
+        'requester_name',
+        'pic',
         'role_id',
         'role_label',
-        'task_key',
-        'task_label',
-        'short_label',
-        'tipe_input',
-        'formula_type',
-        'tolerance_offset',
-        'ref_task_key',
-        'formula_note',
-        'jadwal_mode',
-        'jadwal_detail',
-        'urutan_tugas',
+        'leave_type',
+        'leave_type_label',
+        'date_from',
+        'date_to',
+        'bulan',
+        'working_days_count',
+        'status',
+        'status_label',
+        'mengurangi_kpi',
+        'reason',
+        'reviewed_by_email',
+        'reviewed_by_name',
+        'review_note',
+        'reviewed_at_iso',
+        'created_at_iso',
       ],
-      rows: dimTaskRows,
+      rows: factCutiOffRows,
+    },
+    fact_assign_kalender: {
+      id: 'fact_assign_kalender',
+      label: 'fact_assign_kalender',
+      group: 'fact',
+      description: metaById.fact_assign_kalender.description,
+      columns: [
+        'event_id',
+        'tanggal',
+        'bulan',
+        'hari',
+        'jam_berangkat',
+        'assign_scope',
+        'role_id',
+        'role_label',
+        'pic',
+        'outlet',
+        'judul_tugas',
+        'status_assign',
+        'jam_pulang',
+        'durasi_menit',
+        'tercatat_kunjungan',
+        'alasan_batal',
+        'catatan',
+        'created_by_email',
+        'created_by_name',
+      ],
+      rows: factAssignRows,
     },
     fact_saved_record: {
       id: 'fact_saved_record',
       label: 'fact_saved_record',
       group: 'fact',
-      description: DATASET_TABLE_DEFINITIONS[6].description,
+      description: metaById.fact_saved_record.description,
       columns: [
         'record_id',
         'ref_code',
@@ -783,11 +1008,61 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
       ],
       rows: factSavedRecordRows,
     },
+    dim_outlet: {
+      id: 'dim_outlet',
+      label: 'dim_outlet',
+      group: 'dim',
+      description: metaById.dim_outlet.description,
+      columns: ['role_id', 'role_label', 'outlet_code', 'pic', 'urutan_outlet'],
+      rows: dimOutletRows,
+    },
+    dim_task: {
+      id: 'dim_task',
+      label: 'dim_task',
+      group: 'dim',
+      description: metaById.dim_task.description,
+      columns: [
+        'role_id',
+        'role_label',
+        'task_key',
+        'task_label',
+        'short_label',
+        'tipe_input',
+        'formula_type',
+        'tolerance_offset',
+        'ref_task_key',
+        'formula_note',
+        'jadwal_mode',
+        'jadwal_detail',
+        'urutan_tugas',
+      ],
+      rows: dimTaskRows,
+    },
+    dim_day_adjustment: {
+      id: 'dim_day_adjustment',
+      label: 'dim_day_adjustment',
+      group: 'dim',
+      description: metaById.dim_day_adjustment.description,
+      columns: [
+        'adjustment_id',
+        'sumber',
+        'role_id',
+        'role_label',
+        'type',
+        'type_label',
+        'scope',
+        'pic',
+        'date_from',
+        'date_to',
+        'note',
+      ],
+      rows: dimDayAdjustmentRows,
+    },
     dim_kalender: {
       id: 'dim_kalender',
       label: 'dim_kalender',
       group: 'dim',
-      description: DATASET_TABLE_DEFINITIONS[7].description,
+      description: metaById.dim_kalender.description,
       columns: [
         'event_id',
         'occurrence_date',
@@ -795,6 +1070,10 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
         'hari',
         'start_time',
         'title',
+        'event_type',
+        'assign_scope',
+        'assigned_pic',
+        'assigned_outlet',
         'visible_to',
         'visible_to_count',
         'is_recurring',
@@ -809,7 +1088,7 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
       id: 'dim_akun',
       label: 'dim_akun',
       group: 'dim',
-      description: DATASET_TABLE_DEFINITIONS[8].description,
+      description: metaById.dim_akun.description,
       columns: ['email', 'nama', 'role', 'pic_name', 'active'],
       rows: dimAkunRows,
     },
@@ -842,6 +1121,30 @@ export function datasetTableToCsv(
   );
   const csv = [headerLine, ...bodyLines].join('\r\n');
   return bom ? `\uFEFF${csv}` : csv;
+}
+
+export function datasetTableToTsv(table: DatasetTable): string {
+  const cleanCell = (val: DatasetCellValue | undefined): string =>
+    String(val ?? '').replace(/[\t\r\n]+/g, ' ').trim();
+  const header = table.columns.map(cleanCell).join('\t');
+  const body = table.rows.map((row) =>
+    table.columns.map((col) => cleanCell(row[col])).join('\t')
+  );
+  return [header, ...body].join('\n');
+}
+
+export function datasetTableToJson(table: DatasetTable): string {
+  return JSON.stringify(
+    {
+      tableId: table.id,
+      description: table.description,
+      rowCount: table.rows.length,
+      columns: table.columns,
+      rows: table.rows,
+    },
+    null,
+    2
+  );
 }
 
 export function buildDatasetReadme(

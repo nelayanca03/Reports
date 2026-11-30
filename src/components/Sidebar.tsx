@@ -2,13 +2,13 @@ import {
   BarChart3,
   Calendar,
   CalendarCheck,
+  CalendarOff,
   ClipboardEdit,
   Download,
   HardDrive,
   History,
   LogOut,
   SlidersHorizontal,
-  Users,
   X,
 } from 'lucide-react';
 import {
@@ -30,6 +30,7 @@ interface SidebarProps {
   activeView: AppView;
   onSelectView: (view: AppView) => void;
   firebaseStorage: FirebaseStorageStats | null;
+  pendingLeaveCount?: number;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onSignOut: () => void;
@@ -41,6 +42,7 @@ const OPERATIONAL_NAV: Array<{
   icon: typeof ClipboardEdit;
 }> = [
   { id: 'calendar', label: 'Kalender', icon: Calendar },
+  { id: 'leave', label: 'Cuti/Off', icon: CalendarOff },
   { id: 'input', label: 'Input Harian', icon: ClipboardEdit },
   { id: 'rekap', label: 'Rekap & Ranking', icon: BarChart3 },
   { id: 'kunj', label: 'Kunjungan', icon: CalendarCheck },
@@ -52,8 +54,7 @@ const ADMIN_NAV: Array<{
   label: string;
   icon: typeof SlidersHorizontal;
 }> = [
-  { id: 'admin_tasks', label: 'Tugas & Outlet', icon: SlidersHorizontal },
-  { id: 'admin_accounts', label: 'Kelola Akun', icon: Users },
+  { id: 'admin_tasks', label: 'Master', icon: SlidersHorizontal },
   { id: 'admin_logs', label: 'Log History', icon: History },
 ];
 
@@ -64,6 +65,7 @@ export function Sidebar({
   activeView,
   onSelectView,
   firebaseStorage,
+  pendingLeaveCount = 0,
   mobileOpen,
   onCloseMobile,
   onSignOut,
@@ -131,7 +133,18 @@ export function Sidebar({
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className="flex-1">{item.label}</span>
+                {item.id === 'leave' && pendingLeaveCount > 0 && (
+                  <span
+                    className={`font-mono text-[11px] font-bold tabular-nums ${
+                      isActive
+                        ? 'text-white'
+                        : 'text-amber-700 dark:text-amber-400'
+                    }`}
+                  >
+                    {pendingLeaveCount}
+                  </span>
+                )}
               </button>
             );
           })}

@@ -258,6 +258,28 @@ async function seedBaselineData(): Promise<{
       createdByEmail: OWNER_EMAIL,
       createdByName: 'OWNER',
     });
+
+    await setDoc(doc(db, 'calendarMedia', 'img_stock_only'), {
+      imageDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      caption: 'Info Stock',
+      fileName: 'stock.png',
+      sortOrder: 1,
+      visibleTo: ['stock_accounting'],
+      updatedAt: Timestamp.now(),
+      updatedBy: OWNER_UID,
+      updatedByName: 'OWNER',
+    });
+
+    await setDoc(doc(db, 'calendarMedia', 'img_gl_only'), {
+      imageDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      caption: 'Info GL',
+      fileName: 'gl.png',
+      sortOrder: 2,
+      visibleTo: ['gl'],
+      updatedAt: Timestamp.now(),
+      updatedBy: OWNER_UID,
+      updatedByName: 'OWNER',
+    });
   });
 
   return { today, yesterday, currentMonth };
@@ -501,32 +523,57 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
       );
     });
 
-    it('enforces server-side past-day lock: allows first fill of past day & re-edit of today, denies overwriting filled past day', async () => {
+    it('enforces server-side strict today-only lock (Point 1B): allows today fill & re-edit, denies non-admin writing or modifying past days', async () => {
       const { today, yesterday, currentMonth } = await seedBaselineData();
       const stockCtx = testEnv.authenticatedContext(STOCK_UID, {
         email: STOCK_EMAIL,
         email_verified: true,
       });
+      const adminCtx = testEnv.authenticatedContext(ADMIN_UID, {
+        email: ADMIN_EMAIL,
+        email_verified: true,
+      });
       const db = asFirestore(stockCtx);
+      const adminDb = asFirestore(adminCtx);
       const wsDoc = doc(db, 'roleMonthlyWorkspaces', `stock_accounting_${currentMonth}`);
 
-      // 1. First fill of yesterday (unfilled past day) -> allowed
-      await assertSucceeds(
+      // 1. Non-admin attempting to fill yesterday (even when unfilled) -> PERMISSION_DENIED
+      await assertFails(
         updateDoc(wsDoc, {
           [`ent.NKPM`]: {
-            [`${yesterday}|ham`]: { d: yesterday, n: 'Initial fill', ts: new Date().toISOString() },
-            [`${today}|ham`]: { d: today, n: 'Today v1', ts: new Date().toISOString() },
+            [`${yesterday}|ham`]: { d: yesterday, n: 'Unfilled past day attempt', ts: new Date().toISOString() },
           },
           updatedAt: serverTimestamp(),
           updatedBy: STOCK_UID,
         })
       );
 
-      // 2. Re-editing today's entry while keeping yesterday's entry intact -> allowed
+      // 2. Admin backfilling yesterday -> allowed
+      await assertSucceeds(
+        updateDoc(doc(adminDb, 'roleMonthlyWorkspaces', `stock_accounting_${currentMonth}`), {
+          [`ent.NKPM`]: {
+            [`${yesterday}|ham`]: { d: yesterday, n: 'Admin backfill', ts: new Date().toISOString() },
+          },
+          updatedAt: serverTimestamp(),
+          updatedBy: ADMIN_UID,
+        })
+      );
+
+      // 3. Non-admin filling and re-editing today's entry while keeping yesterday's entry intact -> allowed
       await assertSucceeds(
         updateDoc(wsDoc, {
           [`ent.NKPM`]: {
-            [`${yesterday}|ham`]: { d: yesterday, n: 'Initial fill', ts: new Date().toISOString() },
+            [`${yesterday}|ham`]: { d: yesterday, n: 'Admin backfill', ts: new Date().toISOString() },
+            [`${today}|ham`]: { d: today, n: 'Today v1', ts: new Date().toISOString() },
+          },
+          updatedAt: serverTimestamp(),
+          updatedBy: STOCK_UID,
+        })
+      );
+      await assertSucceeds(
+        updateDoc(wsDoc, {
+          [`ent.NKPM`]: {
+            [`${yesterday}|ham`]: { d: yesterday, n: 'Admin backfill', ts: new Date().toISOString() },
             [`${today}|ham`]: { d: today, n: 'Today v2 edited', ts: new Date().toISOString() },
           },
           updatedAt: serverTimestamp(),
@@ -534,7 +581,7 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
         })
       );
 
-      // 3. Attempting to overwrite already-filled yesterday entry -> PERMISSION_DENIED
+      // 4. Non-admin attempting to overwrite or delete yesterday's entry -> PERMISSION_DENIED
       await assertFails(
         updateDoc(wsDoc, {
           [`ent.NKPM`]: {
@@ -545,8 +592,6 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
           updatedBy: STOCK_UID,
         })
       );
-
-      // 4. Attempting to delete already-filled yesterday entry -> PERMISSION_DENIED
       await assertFails(
         updateDoc(wsDoc, {
           [`ent.NKPM`]: {
@@ -801,6 +846,147 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
         )
       );
       assert.equal(visibleSnap.size, 1);
+
+      await assertSucceeds(getDoc(doc(stockDb, 'calendarMedia', 'img_stock_only')));
+      await assertFails(getDoc(doc(stockDb, 'calendarMedia', 'img_gl_only')));
+      await assertFails(getDocs(collection(stockDb, 'calendarMedia')));
+      const visibleMediaSnap = await assertSucceeds(
+        getDocs(
+          query(
+            collection(stockDb, 'calendarMedia'),
+            where('visibleTo', 'array-contains', 'stock_accounting')
+          )
+        )
+      );
+      assert.equal(visibleMediaSnap.size, 1);
+    });
+
+    it('enforces /appSettings/leaveApprovalFlow and /leaveRequests approval & visibility rules', async () => {
+      const { today } = await seedBaselineData();
+      const carinaEmail = 'carina@company.com';
+      const carinaUid = 'uid_carina_approver';
+
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = asFirestore(ctx);
+        await setDoc(doc(db, 'accounts', emailToAccountId(carinaEmail)), {
+          email: carinaEmail,
+          name: 'CARINA',
+          role: 'accounting',
+          picName: 'CARINA',
+          active: true,
+          createdAt: Timestamp.now(),
+          updatedAt: Timestamp.now(),
+          createdBy: OWNER_UID,
+        });
+        await setDoc(doc(db, 'appSettings', 'leaveApprovalFlow'), {
+          approverEmails: [OWNER_EMAIL, carinaEmail],
+          approverNames: ['CARINA'],
+          updatedAt: Timestamp.now(),
+          updatedBy: OWNER_UID,
+          updatedByName: 'OWNER',
+        });
+      });
+
+      const peterDb = asFirestore(
+        testEnv.authenticatedContext(STOCK_UID, { email: STOCK_EMAIL, email_verified: true })
+      );
+      const glDb = asFirestore(
+        testEnv.authenticatedContext(GL_UID, { email: GL_EMAIL, email_verified: true })
+      );
+      const carinaDb = asFirestore(
+        testEnv.authenticatedContext(carinaUid, { email: carinaEmail, email_verified: true })
+      );
+
+      // Non-admin cannot modify leaveApprovalFlow
+      await assertFails(
+        updateDoc(doc(peterDb, 'appSettings', 'leaveApprovalFlow'), {
+          approverEmails: [STOCK_EMAIL],
+          approverNames: [],
+          updatedAt: serverTimestamp(),
+          updatedBy: STOCK_UID,
+          updatedByName: 'PETER',
+        })
+      );
+
+      // Peter cannot self-approve on create
+      await assertFails(
+        setDoc(doc(peterDb, 'leaveRequests', 'lr_self_approve'), {
+          requesterUid: STOCK_UID,
+          requesterEmail: STOCK_EMAIL,
+          requesterName: 'PETER',
+          requesterPic: 'PETER',
+          requesterRole: 'stock_accounting',
+          leaveType: 'cuti',
+          dateFrom: today,
+          dateTo: today,
+          workingDaysCount: 1,
+          reason: 'URUSAN KELUARGA',
+          status: 'approved',
+          reviewedByUid: STOCK_UID,
+          reviewedByEmail: STOCK_EMAIL,
+          reviewedByName: 'PETER',
+          reviewNote: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      // Peter creates a valid pending leave request
+      await assertSucceeds(
+        setDoc(doc(peterDb, 'leaveRequests', 'lr_001'), {
+          requesterUid: STOCK_UID,
+          requesterEmail: STOCK_EMAIL,
+          requesterName: 'PETER',
+          requesterPic: 'PETER',
+          requesterRole: 'stock_accounting',
+          leaveType: 'cuti',
+          dateFrom: today,
+          dateTo: today,
+          workingDaysCount: 1,
+          reason: 'CUTI KELUARGA',
+          status: 'pending',
+          reviewedByUid: '',
+          reviewedByEmail: '',
+          reviewedByName: '',
+          reviewNote: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      // Pending request is hidden from non-approver colleague (GL), visible to approver (Carina)
+      await assertFails(getDoc(doc(glDb, 'leaveRequests', 'lr_001')));
+      await assertSucceeds(getDoc(doc(carinaDb, 'leaveRequests', 'lr_001')));
+
+      // Non-approver (GL) cannot approve
+      await assertFails(
+        updateDoc(doc(glDb, 'leaveRequests', 'lr_001'), {
+          status: 'approved',
+          reviewedByUid: GL_UID,
+          reviewedByEmail: GL_EMAIL,
+          reviewedByName: 'GL',
+          reviewNote: 'OK',
+          reviewedAtIso: new Date().toISOString(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      // Configured approver (Carina) approves the request -> succeeds
+      await assertSucceeds(
+        updateDoc(doc(carinaDb, 'leaveRequests', 'lr_001'), {
+          status: 'approved',
+          reviewedByUid: carinaUid,
+          reviewedByEmail: carinaEmail,
+          reviewedByName: 'CARINA',
+          reviewNote: 'DISETUJUI',
+          reviewedAtIso: new Date().toISOString(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      // Once approved, everyone (including GL) can read it for calendar & KPI display
+      await assertSucceeds(getDoc(doc(glDb, 'leaveRequests', 'lr_001')));
     });
   });
 });
+

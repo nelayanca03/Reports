@@ -23,6 +23,10 @@ import {
   CalendarEventType,
   FirebaseStorageStats,
   InputLogEntry,
+  LeaveApprovalFlowConfig,
+  LeaveRequest,
+  LeaveRequestStatus,
+  LeaveRequestType,
   OperationalRoleId,
   OutletStoreState,
   PersonalReminder,
@@ -39,6 +43,7 @@ import {
   buildOutletsByPicMap,
   estimateFirestoreDocBytes,
   getAccountPicUpper,
+  isAccountLeaveApprover,
   mergeAssignsIntoVisitMap,
   mergeWorkspaceStates,
   normalizeCalendarInterval,
@@ -72,6 +77,19 @@ function parseOutletsByPic(raw: unknown): Record<string, string[]> | undefined {
     );
   }
   return result;
+}
+
+function parseMasterOutlets(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw
+        .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+        .map((c) => c.trim().toUpperCase().slice(0, 40))
+    )
+  )
+    .sort((a, b) => a.localeCompare(b))
+    .slice(0, 150);
 }
 
 function areOutletsByPicEqual(
@@ -122,6 +140,8 @@ export function useWorkspaceListeners({
   const [personalReminders, setPersonalReminders] = useState<PersonalReminder[]>([]);
   const [calendarBanners, setCalendarBanners] = useState<CalendarBannerMedia[]>([]);
   const [savedRecords, setSavedRecords] = useState<SavedRecord[]>([]);
+  const [leaveApprovalFlow, setLeaveApprovalFlow] = useState<LeaveApprovalFlowConfig | null>(null);
+  const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
   const [adminWorkspaceBytes, setAdminWorkspaceBytes] = useState<Record<string, number>>({});
   const [adminLegacySlices, setAdminLegacySlices] = useState<
     Record<OperationalRoleId, WorkspaceSlice>
@@ -144,6 +164,7 @@ export function useWorkspaceListeners({
     const parseAndStoreRoleConfig = (rId: OperationalRoleId, d: Record<string, unknown>) => {
       const unlockedPastMonths = parseUnlockedPastMonths(d.unlockedPastMonths);
       const parsedOutletsByPic = parseOutletsByPic(d.outletsByPic);
+      const parsedMasterOutlets = parseMasterOutlets(d.masterOutlets);
       const parsedDayAdjustments = parseDayAdjustments(d.dayAdjustments);
       const parsed: RoleConfig = {
         roleId: rId,
@@ -156,6 +177,7 @@ export function useWorkspaceListeners({
         ...(unlockedPastMonths.length > 0 ? { unlockedPastMonths } : {}),
         tasks: sanitizeTaskDefinitions(d.tasks),
         outlets: Array.isArray(d.outlets) ? d.outlets : [],
+        ...(parsedMasterOutlets.length > 0 ? { masterOutlets: parsedMasterOutlets } : {}),
         ...(parsedOutletsByPic ? { outletsByPic: parsedOutletsByPic } : {}),
         ...(parsedDayAdjustments.length > 0 ? { dayAdjustments: parsedDayAdjustments } : {}),
       };
@@ -291,12 +313,14 @@ export function useWorkspaceListeners({
       if (d.picResponses && typeof d.picResponses === 'object' && !Array.isArray(d.picResponses)) {
         for (const [picKey, val] of Object.entries(d.picResponses as Record<string, unknown>)) {
           if (!val || typeof val !== 'object') continue;
+          const cleanKey = picKey.trim().toUpperCase();
+          if (!cleanKey || cleanKey.endsWith('|LATEST')) continue;
           const entry = val as Record<string, unknown>;
           const status: CalendarAssignStatus =
             entry.status === 'completed' || entry.status === 'cancelled'
               ? entry.status
               : 'assigned';
-          picResponses[picKey.trim().toUpperCase()] = {
+          picResponses[cleanKey] = {
             status,
             returnTime: typeof entry.returnTime === 'string' ? entry.returnTime : '',
             cancelReason: typeof entry.cancelReason === 'string' ? entry.cancelReason : '',
@@ -527,7 +551,14 @@ export function useWorkspaceListeners({
       )
     );
 
-    const mediaQuery = query(collection(db, 'calendarMedia'), limit(30));
+    const mediaQuery =
+      currentAccount.role === 'admin'
+        ? query(collection(db, 'calendarMedia'), limit(30))
+        : query(
+            collection(db, 'calendarMedia'),
+            where('visibleTo', 'array-contains', currentAccount.role),
+            limit(30)
+          );
     unsubs.push(
       onSnapshot(
         mediaQuery,
@@ -545,12 +576,21 @@ export function useWorkspaceListeners({
               typeof d.sortOrder === 'number' && Number.isFinite(d.sortOrder)
                 ? Math.max(0, Math.floor(d.sortOrder))
                 : 0;
+            const rawVisibleTo = Array.isArray(d.visibleTo)
+              ? d.visibleTo.filter((r): r is OperationalRoleId =>
+                  ['stock_accounting', 'gl', 'accounting'].includes(String(r))
+                )
+              : [];
             list.push({
               id: docSnap.id,
               imageDataUrl,
               caption: typeof d.caption === 'string' ? d.caption : '',
               fileName: typeof d.fileName === 'string' ? d.fileName : '',
               sortOrder,
+              visibleTo:
+                rawVisibleTo.length > 0
+                  ? rawVisibleTo
+                  : ['stock_accounting', 'gl', 'accounting'],
               updatedBy: String(d.updatedBy || ''),
               updatedByName: String(d.updatedByName || ''),
               updatedAtIso,
@@ -573,6 +613,166 @@ export function useWorkspaceListeners({
     };
   }, [authStatus, currentAccount, setRoleConfigs]);
 
+  // Listen to appSettings/leaveApprovalFlow
+  useEffect(() => {
+    if (authStatus !== 'ready' || !currentAccount) return;
+    const flowPath = 'appSettings/leaveApprovalFlow';
+    const unsub = onSnapshot(
+      doc(db, 'appSettings', 'leaveApprovalFlow'),
+      (snap) => {
+        if (!snap.exists()) {
+          setLeaveApprovalFlow(null);
+          return;
+        }
+        const d = snap.data();
+        const approverEmails = Array.isArray(d.approverEmails)
+          ? Array.from(
+              new Set(
+                d.approverEmails
+                  .filter((e): e is string => typeof e === 'string' && e.trim().length > 0)
+                  .map((e) => e.trim().toLowerCase())
+              )
+            )
+          : [];
+        const approverNames = Array.isArray(d.approverNames)
+          ? Array.from(
+              new Set(
+                d.approverNames
+                  .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+                  .map((n) => n.trim().toUpperCase())
+              )
+            )
+          : [];
+        const updatedAtIso =
+          d.updatedAt instanceof Timestamp ? d.updatedAt.toDate().toISOString() : undefined;
+        setLeaveApprovalFlow({
+          approverEmails,
+          approverNames,
+          updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : '',
+          updatedByName: typeof d.updatedByName === 'string' ? d.updatedByName : '',
+          updatedAtIso,
+        });
+      },
+      (error) => handleFirestoreError(error, OperationType.GET, flowPath)
+    );
+    return () => unsub();
+  }, [authStatus, currentAccount]);
+
+  // Listen to leaveRequests (approvers & admin see all; regular users see own + approved)
+  useEffect(() => {
+    if (authStatus !== 'ready' || !currentAccount) return;
+
+    const uid = auth.currentUser?.uid;
+    const canSeeAllLeaves =
+      currentAccount.role === 'admin' || isAccountLeaveApprover(currentAccount, leaveApprovalFlow);
+
+    const mapLeaveDoc = (docSnap: {
+      id: string;
+      data: () => Record<string, unknown>;
+    }): LeaveRequest => {
+      const d = docSnap.data();
+      const createdAtIso =
+        d.createdAt instanceof Timestamp ? d.createdAt.toDate().toISOString() : undefined;
+      const updatedAtIso =
+        d.updatedAt instanceof Timestamp ? d.updatedAt.toDate().toISOString() : undefined;
+      const leaveType: LeaveRequestType =
+        d.leaveType === 'off_day' || d.leaveType === 'izin' || d.leaveType === 'sakit'
+          ? d.leaveType
+          : 'cuti';
+      const status: LeaveRequestStatus =
+        d.status === 'approved' || d.status === 'rejected' || d.status === 'cancelled'
+          ? d.status
+          : 'pending';
+      return {
+        id: docSnap.id,
+        requesterUid: String(d.requesterUid || ''),
+        requesterEmail: String(d.requesterEmail || ''),
+        requesterName: String(d.requesterName || ''),
+        requesterPic: String(d.requesterPic || ''),
+        requesterRole: (d.requesterRole as AccountRole) || 'stock_accounting',
+        leaveType,
+        dateFrom: String(d.dateFrom || ''),
+        dateTo: String(d.dateTo || ''),
+        workingDaysCount: Math.max(1, Number(d.workingDaysCount || 1)),
+        reason: String(d.reason || ''),
+        status,
+        reviewedByUid: String(d.reviewedByUid || ''),
+        reviewedByEmail: String(d.reviewedByEmail || ''),
+        reviewedByName: String(d.reviewedByName || ''),
+        reviewNote: String(d.reviewNote || ''),
+        reviewedAtIso: typeof d.reviewedAtIso === 'string' ? d.reviewedAtIso : undefined,
+        createdAtIso,
+        updatedAtIso,
+      };
+    };
+
+    const sortLeaves = (list: LeaveRequest[]) =>
+      list.sort(
+        (a, b) =>
+          (b.createdAtIso || b.dateFrom).localeCompare(a.createdAtIso || a.dateFrom) ||
+          b.dateFrom.localeCompare(a.dateFrom) ||
+          a.id.localeCompare(b.id)
+      );
+
+    if (canSeeAllLeaves) {
+      const unsub = onSnapshot(
+        query(collection(db, 'leaveRequests'), limit(500)),
+        (snap) => {
+          setLeaveRequests(sortLeaves(snap.docs.map(mapLeaveDoc)));
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'leaveRequests')
+      );
+      return () => unsub();
+    }
+
+    const unsubs: Array<() => void> = [];
+    const buckets: Record<'own' | 'approved', Map<string, LeaveRequest>> = {
+      own: new Map(),
+      approved: new Map(),
+    };
+    const flushMerged = () => {
+      const merged = new Map<string, LeaveRequest>();
+      for (const map of [buckets.own, buckets.approved]) {
+        for (const [id, item] of map.entries()) {
+          merged.set(id, item);
+        }
+      }
+      setLeaveRequests(sortLeaves(Array.from(merged.values())));
+    };
+
+    if (uid) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'leaveRequests'), where('requesterUid', '==', uid), limit(100)),
+          (snap) => {
+            const next = new Map<string, LeaveRequest>();
+            snap.docs.forEach((docSnap) => next.set(docSnap.id, mapLeaveDoc(docSnap)));
+            buckets.own = next;
+            flushMerged();
+          },
+          (error) => handleFirestoreError(error, OperationType.LIST, 'leaveRequests')
+        )
+      );
+    }
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'leaveRequests'), where('status', '==', 'approved'), limit(300)),
+        (snap) => {
+          const next = new Map<string, LeaveRequest>();
+          snap.docs.forEach((docSnap) => next.set(docSnap.id, mapLeaveDoc(docSnap)));
+          buckets.approved = next;
+          flushMerged();
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'leaveRequests')
+      )
+    );
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authStatus, currentAccount, leaveApprovalFlow]);
+
   // Admin-only listeners: all 3 roleConfigs (outletsByPic sync) + workspaces + adminRegistry + inputLogs
   useEffect(() => {
     if (authStatus !== 'ready' || currentAccount?.role !== 'admin') return;
@@ -590,6 +790,7 @@ export function useWorkspaceListeners({
               const d = snap.data();
               const unlockedPastMonths = parseUnlockedPastMonths(d.unlockedPastMonths);
               const parsedOutlets = Array.isArray(d.outlets) ? d.outlets : [];
+              const parsedMasterOutlets = parseMasterOutlets(d.masterOutlets);
               const parsedOutletsByPic = parseOutletsByPic(d.outletsByPic);
               const parsedDayAdjustments = parseDayAdjustments(d.dayAdjustments);
               const expectedOutletsByPic = buildOutletsByPicMap(parsedOutlets);
@@ -613,6 +814,7 @@ export function useWorkspaceListeners({
                   ...(unlockedPastMonths.length > 0 ? { unlockedPastMonths } : {}),
                   tasks: sanitizeTaskDefinitions(d.tasks),
                   outlets: parsedOutlets,
+                  ...(parsedMasterOutlets.length > 0 ? { masterOutlets: parsedMasterOutlets } : {}),
                   outletsByPic: areOutletsByPicEqual(parsedOutletsByPic, expectedOutletsByPic)
                     ? parsedOutletsByPic || expectedOutletsByPic
                     : expectedOutletsByPic,
@@ -909,6 +1111,16 @@ export function useWorkspaceListeners({
       totalDocs += 1;
     }
 
+    if (leaveApprovalFlow) {
+      usedBytes += estimateFirestoreDocBytes('appSettings/leaveApprovalFlow', leaveApprovalFlow);
+      totalDocs += 1;
+    }
+
+    for (const req of leaveRequests) {
+      usedBytes += estimateFirestoreDocBytes(`leaveRequests/${req.id}`, req);
+      totalDocs += 1;
+    }
+
     const limitBytes = FIRESTORE_SPARK_LIMIT_BYTES;
     const remainingBytes = Math.max(0, limitBytes - usedBytes);
     const usedPercent = Math.min(100, (usedBytes / limitBytes) * 100);
@@ -931,6 +1143,8 @@ export function useWorkspaceListeners({
     personalReminders,
     calendarBanners,
     savedRecords,
+    leaveApprovalFlow,
+    leaveRequests,
   ]);
 
   return {
@@ -944,6 +1158,8 @@ export function useWorkspaceListeners({
     personalReminders,
     calendarBanners,
     savedRecords,
+    leaveApprovalFlow,
+    leaveRequests,
     firebaseStorage,
   };
 }

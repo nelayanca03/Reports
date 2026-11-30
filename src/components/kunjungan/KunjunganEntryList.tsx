@@ -207,12 +207,12 @@ export function KunjunganEntryList({
                 placeholder={
                   canEditSelectedCell
                     ? parsedNote.category && parsedNote.category !== CUSTOM_REASON_VALUE
-                      ? 'Catatan tambahan (opsional)'
-                      : 'Isi keterangan sendiri...'
+                      ? 'CATATAN TAMBAHAN (OPSIONAL)'
+                      : 'ISI KETERANGAN SENDIRI...'
                     : 'Terkunci'
                 }
                 onChange={(e) => {
-                  const val = e.target.value;
+                  const val = e.target.value.toUpperCase();
                   if (!parsedNote.category) {
                     onSetCustomMode(entry.id, true);
                     onUpdateRow(entry.id, { n: val });
@@ -224,7 +224,7 @@ export function KunjunganEntryList({
                     });
                   }
                 }}
-                className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 disabled:cursor-not-allowed disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500"
+                className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs uppercase text-slate-900 placeholder:text-slate-400 disabled:cursor-not-allowed disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500"
               />
             </div>
 
