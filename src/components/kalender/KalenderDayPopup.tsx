@@ -1,4 +1,5 @@
 import { Bell, CalendarOff, CheckCircle2, MapPin, Plus, Repeat, X, XCircle } from 'lucide-react';
+import { OperationalRoleId, RoleConfig } from '../../types/outlet';
 import {
   fmtDateWeekdayLong,
   getEffectiveAssignResponse,
@@ -16,6 +17,7 @@ interface KalenderDayPopupProps {
   today: string;
   isAdmin: boolean;
   viewerPicUpper: string;
+  roleConfigs?: Record<OperationalRoleId, RoleConfig>;
   popupItems: CalendarGridItem[];
   onClose: () => void;
   onJumpToDayView: (date: string) => void;
@@ -28,6 +30,7 @@ export function KalenderDayPopup({
   today,
   isAdmin,
   viewerPicUpper,
+  roleConfigs,
   popupItems,
   onClose,
   onJumpToDayView,
@@ -112,7 +115,7 @@ export function KalenderDayPopup({
               <button
                 key={item.key}
                 type="button"
-                title={formatGridItemTitle(item)}
+                title={formatGridItemTitle(item, roleConfigs)}
                 onClick={() => onSelectItem(item)}
                 className={`flex w-full items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-xs transition-colors ${
                   isHolidayAdjustment
@@ -145,7 +148,7 @@ export function KalenderDayPopup({
                         : 'font-medium'
                   }`}
                 >
-                  {formatGridItemTitle(item)}
+                  {formatGridItemTitle(item, roleConfigs)}
                 </span>
                 {isHolidayAdjustment ? (
                   <CalendarOff className="h-3 w-3 shrink-0 text-rose-700 dark:text-rose-300" />

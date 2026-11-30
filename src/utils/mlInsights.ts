@@ -7,7 +7,6 @@ import {
   TaskDefinition,
 } from '../types/outlet';
 import {
-  OPERATIONAL_ROLES,
   buildMonthWorkingDays,
   buildMonthsWorkingDays,
   calcTask,
@@ -16,6 +15,8 @@ import {
   fmtDate,
   fmtDateLong,
   getEffectiveWorkingDaysForPerson,
+  getOrderedOperationalRoles,
+  getOrderedRoleIds,
   getPersonList,
   getSelectableMonths,
   getTaskInputType,
@@ -492,13 +493,14 @@ export function computeMlInsightsSuite(params: ComputeMlSuiteParams): MlInsights
       ? `${fmtDate(safeEvalDays[0])} – ${fmtDateLong(anchorDay)} (${safeEvalDays.length} hari kerja)`
       : fmtDateLong(today);
 
+  const orderedOperationalRoles = getOrderedOperationalRoles(roleConfigs);
   const targetRoles: OperationalRoleId[] =
-    roleFilter === 'ALL' ? OPERATIONAL_ROLES.map((r) => r.id) : [roleFilter];
+    roleFilter === 'ALL' ? getOrderedRoleIds(roleConfigs) : [roleFilter];
   const roleSlug = roleFilter === 'ALL' ? 'semua-role' : roleFilter;
   const targetKpi = clamp(kpiTargetPct || 90, 50, 100);
 
-  // Role coverage summary across all 3 operational roles (so user sees Stock Accounting, GL, Accounting status)
-  const roleCoverage: MlRoleCoverage[] = OPERATIONAL_ROLES.map((r) => {
+  // Role coverage summary across all operational roles (built-in + custom)
+  const roleCoverage: MlRoleCoverage[] = orderedOperationalRoles.map((r) => {
     const cfg = roleConfigs[r.id];
     const ws = allWorkspaces[r.id];
     const entryCount = Object.values(ws?.ent || {}).reduce(

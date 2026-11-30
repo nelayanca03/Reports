@@ -87,6 +87,8 @@ export default function App() {
     saveVisitDay,
     saveManualVisitReturnTime,
     saveRoleConfig,
+    createRoleConfig,
+    deleteCustomRole,
     saveMasterOutletsAllRoles,
     saveLeaveApprovalFlow,
     saveOpenUntilMonthAllRoles,
@@ -430,6 +432,7 @@ export default function App() {
         notifications={pendingAssignNotifications}
         isAdmin={isAdmin}
         sessionKey={`${firebaseUser?.uid || ''}|${currentAccount.id}`}
+        roleConfigs={roleConfigs}
         onOpenEvent={(evt, occurrenceDate) => {
           setCalendarFocusAssign((prev) => ({
             eventId: evt.id,
@@ -530,6 +533,7 @@ export default function App() {
                 currentUid={firebaseUser?.uid || ''}
                 leaveRequests={leaveRequests}
                 isLeaveApprover={isLeaveApprover}
+                roleConfigs={roleConfigs}
                 onCreateLeaveRequest={createLeaveRequest}
                 onReviewLeaveRequest={reviewLeaveRequest}
                 onCancelOwnLeaveRequest={cancelOwnLeaveRequest}
@@ -646,6 +650,8 @@ export default function App() {
                   isPrimaryAdmin={isPrimaryAdmin}
                   leaveApprovalFlow={leaveApprovalFlow}
                   onSaveRoleConfig={saveRoleConfig}
+                  onCreateRole={createRoleConfig}
+                  onDeleteCustomRole={deleteCustomRole}
                   onSaveMasterOutletsAllRoles={saveMasterOutletsAllRoles}
                   onSaveLeaveApprovalFlow={saveLeaveApprovalFlow}
                   onSaveOpenUntilMonthAllRoles={saveOpenUntilMonthAllRoles}

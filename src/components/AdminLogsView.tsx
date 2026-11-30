@@ -9,11 +9,11 @@ import {
 } from '../types/outlet';
 import { downloadXlsxWorkbook } from '../utils/exportXlsx';
 import {
-  OPERATIONAL_ROLES,
-  ROLE_LABELS,
   buildInputLogsTable,
   fmtDateLong,
   fmtDateTimeWithSeconds,
+  getOrderedOperationalRoles,
+  getRoleDisplayLabel,
   todayIso,
 } from '../utils/outletLogic';
 import { DateRangeFilterPopover } from './records/DateRangeFilterPopover';
@@ -264,7 +264,7 @@ export function AdminLogsView({ logs, accounts, roleConfigs }: AdminLogsViewProp
               className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             >
               <option value="ALL">Semua Role</option>
-              {OPERATIONAL_ROLES.map((r) => (
+              {getOrderedOperationalRoles(roleConfigs).map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.label}
                 </option>
@@ -438,7 +438,7 @@ export function AdminLogsView({ logs, accounts, roleConfigs }: AdminLogsViewProp
                         {log.userEmail}
                       </div>
                       <div className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
-                        {ROLE_LABELS[log.userRole] || log.userRole}
+                        {getRoleDisplayLabel(log.userRole, roleConfigs)}
                       </div>
                     </td>
                     <td className="px-4 py-3.5 whitespace-nowrap">

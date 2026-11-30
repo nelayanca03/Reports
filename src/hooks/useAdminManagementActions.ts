@@ -38,12 +38,19 @@ import {
   LEGACY_STORAGE_KEY,
   MIN_WORKSPACE_MONTH,
   buildOutletsByPicMap,
+  collectAllMasterOutlets,
+  createDefaultCustomRoleConfig,
   currentMonthKey,
+  getOrderedRoleIds,
+  getRoleDisplayLabel,
   getRoleRefPrefix,
+  isBuiltInRoleId,
   isValidRecordPrefix,
+  isValidRoleId,
   parseDayAdjustments,
   sanitizeTaskDefinitions,
   shiftMonthKey,
+  slugifyRoleId,
   todayIso,
 } from '../utils/outletLogic';
 import { createResetPasswordRecord } from '../utils/resetPasswordCrypto';
@@ -116,7 +123,10 @@ export function useAdminManagementActions({
         : undefined;
       await setDoc(doc(db, 'roleConfigs', roleId), {
         roleId,
-        label: nextConfig.label.trim().slice(0, 60) || DEFAULT_ROLE_CONFIGS[roleId].label,
+        label:
+          nextConfig.label.trim().slice(0, 60) ||
+          DEFAULT_ROLE_CONFIGS[roleId]?.label ||
+          getRoleDisplayLabel(roleId),
         ...(cleanRefPrefix ? { refPrefix: cleanRefPrefix } : {}),
         start: nextConfig.start,
         ndays: Math.max(1, Math.min(60, Math.round(nextConfig.ndays))),
@@ -135,6 +145,113 @@ export function useAdminManagementActions({
     }
   }, []);
 
+  const createRoleConfig = useCallback(
+    async (input: { label: string; refPrefix: string; roleId?: string }): Promise<OperationalRoleId> => {
+      const uid = auth.currentUser?.uid;
+      if (!uid || currentAccount?.role !== 'admin') {
+        throw new Error('Hanya Admin yang dapat menambahkan role baru.');
+      }
+      const cleanLabel = (input.label || '').trim().slice(0, 60);
+      if (cleanLabel.length < 2) {
+        throw new Error('Nama Role minimal 2 karakter.');
+      }
+      const cleanPrefix = (input.refPrefix || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+      if (!isValidRecordPrefix(cleanPrefix)) {
+        throw new Error(
+          'Prefix Kode Ref harus 2–6 karakter huruf kapital/angka dan diawali huruf (contoh: TAX, FIN, WH).'
+        );
+      }
+      const candidateRoleId = (input.roleId || '').trim()
+        ? (input.roleId || '').trim().toLowerCase()
+        : slugifyRoleId(cleanLabel);
+      if (!isValidRoleId(candidateRoleId)) {
+        throw new Error(
+          'Kode ID Role harus 2–30 karakter huruf kecil, angka, atau garis bawah (_), diawali huruf, dan bukan "admin" atau "all".'
+        );
+      }
+
+      const existingIds = getOrderedRoleIds(roleConfigs);
+      if (existingIds.length >= 30) {
+        throw new Error('Jumlah role operasional sudah mencapai batas maksimum (30 role).');
+      }
+      if (existingIds.includes(candidateRoleId)) {
+        throw new Error(`Kode Role "${candidateRoleId}" sudah terdaftar. Gunakan nama/kode lain.`);
+      }
+
+      const cfgRef = doc(db, 'roleConfigs', candidateRoleId);
+      try {
+        const existingSnap = await getDoc(cfgRef);
+        if (existingSnap.exists()) {
+          throw new Error(`Kode Role "${candidateRoleId}" sudah ada di database.`);
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('sudah ada')) {
+          throw err;
+        }
+        handleFirestoreError(err, OperationType.GET, `roleConfigs/${candidateRoleId}`);
+      }
+
+      const templateBase = roleConfigs.stock_accounting || DEFAULT_ROLE_CONFIGS.stock_accounting;
+      const sharedMasterOutlets = collectAllMasterOutlets(roleConfigs);
+      const nextCfg = createDefaultCustomRoleConfig({
+        roleId: candidateRoleId,
+        label: cleanLabel,
+        refPrefix: cleanPrefix,
+        baseConfig: {
+          start: templateBase.start,
+          ndays: templateBase.ndays,
+          openUntilMonth: templateBase.openUntilMonth,
+          unlockedPastMonths: templateBase.unlockedPastMonths,
+          masterOutlets: sharedMasterOutlets,
+        },
+      });
+      await saveRoleConfig(candidateRoleId, nextCfg);
+      return candidateRoleId;
+    },
+    [currentAccount?.role, roleConfigs, saveRoleConfig]
+  );
+
+  const deleteCustomRole = useCallback(
+    async (roleId: OperationalRoleId) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid || currentAccount?.role !== 'admin') {
+        throw new Error('Hanya Admin yang dapat menghapus role.');
+      }
+      if (isBuiltInRoleId(roleId)) {
+        throw new Error('Role bawaan sistem tidak dapat dihapus.');
+      }
+      if (!isValidRoleId(roleId)) {
+        throw new Error('Kode Role tidak valid.');
+      }
+
+      // Guard: ensure no registered accounts are still assigned to this role
+      try {
+        const regSnap = await getDoc(doc(db, 'adminRegistry', 'accounts'));
+        if (regSnap.exists()) {
+          const accMap = (regSnap.data().accounts || {}) as Record<string, { role?: string }>;
+          const assignedCount = Object.values(accMap).filter((a) => a?.role === roleId).length;
+          if (assignedCount > 0) {
+            throw new Error(
+              `Role ini masih digunakan oleh ${assignedCount} akun user. Pindahkan atau ubah role user tersebut di menu User terlebih dahulu.`
+            );
+          }
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('masih digunakan')) {
+          throw err;
+        }
+        handleFirestoreError(err, OperationType.GET, 'adminRegistry/accounts');
+      }
+
+      try {
+        await deleteDoc(doc(db, 'roleConfigs', roleId));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `roleConfigs/${roleId}`);
+      }
+    },
+    [currentAccount?.role]
+  );
+
   const saveMasterOutletsAllRoles = useCallback(
     async (nextMasterOutlets: string[]) => {
       const uid = auth.currentUser?.uid;
@@ -149,9 +266,10 @@ export function useAdminManagementActions({
         .sort((a, b) => a.localeCompare(b))
         .slice(0, 150);
       const allowedSet = new Set(cleanList);
-      const roleIds: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+      const roleIds = getOrderedRoleIds(roleConfigs);
       for (const rId of roleIds) {
         const currentCfg = roleConfigs[rId] || DEFAULT_ROLE_CONFIGS[rId];
+        if (!currentCfg) continue;
         const nextOutlets = (currentCfg.outlets || []).filter((o) =>
           allowedSet.has((o.code || '').trim().toUpperCase())
         );
@@ -222,9 +340,10 @@ export function useAdminManagementActions({
       if (!uid || currentAccount?.role !== 'admin') return;
       const validOpenMonth =
         openUntilMonth && /^\d{4}-\d{2}$/.test(openUntilMonth) ? openUntilMonth : undefined;
-      const roleIds: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+      const roleIds = getOrderedRoleIds(roleConfigs);
       for (const rId of roleIds) {
         const currentCfg = roleConfigs[rId] || DEFAULT_ROLE_CONFIGS[rId];
+        if (!currentCfg) continue;
         await saveRoleConfig(rId, {
           ...currentCfg,
           openUntilMonth: validOpenMonth,
@@ -240,9 +359,10 @@ export function useAdminManagementActions({
       if (!uid || currentAccount?.role !== 'admin') return;
       const curMonth = currentMonthKey(todayIso());
       if (!/^\d{4}-\d{2}$/.test(monthKey) || monthKey >= curMonth) return;
-      const roleIds: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+      const roleIds = getOrderedRoleIds(roleConfigs);
       for (const rId of roleIds) {
         const currentCfg = roleConfigs[rId] || DEFAULT_ROLE_CONFIGS[rId];
+        if (!currentCfg) continue;
         const prevList = currentCfg.unlockedPastMonths || [];
         const nextList = open
           ? Array.from(new Set([...prevList, monthKey])).sort()
@@ -263,9 +383,10 @@ export function useAdminManagementActions({
       const sanitized = parseDayAdjustments([adjustment]);
       if (sanitized.length === 0) return;
       const entry = sanitized[0];
-      const roleIds: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+      const roleIds = getOrderedRoleIds(roleConfigs);
       for (const rId of roleIds) {
         const currentCfg = roleConfigs[rId] || DEFAULT_ROLE_CONFIGS[rId];
+        if (!currentCfg) continue;
         const prevList = currentCfg.dayAdjustments || [];
         const nextList = [entry, ...prevList.filter((a) => a.id !== entry.id)];
         await saveRoleConfig(rId, {
@@ -296,6 +417,7 @@ export function useAdminManagementActions({
       for (const [rId, additions] of byRole.entries()) {
         if (additions.length === 0) continue;
         const currentCfg = roleConfigs[rId] || DEFAULT_ROLE_CONFIGS[rId];
+        if (!currentCfg) continue;
         const prevList = currentCfg.dayAdjustments || [];
         const newIds = new Set(additions.map((a) => a.id));
         const nextList = [...additions, ...prevList.filter((a) => !newIds.has(a.id))];
@@ -312,9 +434,10 @@ export function useAdminManagementActions({
     async (adjustmentId: string) => {
       const uid = auth.currentUser?.uid;
       if (!uid || currentAccount?.role !== 'admin') return;
-      const roleIds: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+      const roleIds = getOrderedRoleIds(roleConfigs);
       for (const rId of roleIds) {
         const currentCfg = roleConfigs[rId] || DEFAULT_ROLE_CONFIGS[rId];
+        if (!currentCfg) continue;
         const prevList = currentCfg.dayAdjustments || [];
         if (!prevList.some((a) => a.id === adjustmentId)) continue;
         await saveRoleConfig(rId, {
@@ -621,7 +744,7 @@ export function useAdminManagementActions({
         throw new Error('Hanya Admin yang dapat mereset seluruh data input user.');
       }
 
-      const roleIds: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+      const roleIds = getOrderedRoleIds(roleConfigs);
       const seenMonths = new Set<string>([activeMonth, ...selectableMonths]);
       const seenCounters = new Set<string>();
 
@@ -861,6 +984,8 @@ export function useAdminManagementActions({
 
   return {
     saveRoleConfig,
+    createRoleConfig,
+    deleteCustomRole,
     saveMasterOutletsAllRoles,
     saveLeaveApprovalFlow,
     saveOpenUntilMonthAllRoles,

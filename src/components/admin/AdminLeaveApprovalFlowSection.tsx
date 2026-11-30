@@ -1,16 +1,22 @@
 import { Check, Plus, RotateCcw, Save, ShieldCheck, X } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../../firebase';
-import { AccountProfile, LeaveApprovalFlowConfig } from '../../types/outlet';
+import {
+  AccountProfile,
+  LeaveApprovalFlowConfig,
+  OperationalRoleId,
+  RoleConfig,
+} from '../../types/outlet';
 import {
   DEFAULT_LEAVE_APPROVER_EMAILS,
   DEFAULT_LEAVE_APPROVER_NAMES,
-  ROLE_LABELS,
+  getRoleDisplayLabel,
 } from '../../utils/outletLogic';
 
 interface AdminLeaveApprovalFlowSectionProps {
   accounts: AccountProfile[];
   approvalFlow: LeaveApprovalFlowConfig | null;
+  roleConfigs?: Record<OperationalRoleId, RoleConfig>;
   busy: boolean;
   onSaveApprovalFlow: (input: {
     approverEmails: string[];
@@ -22,6 +28,7 @@ interface AdminLeaveApprovalFlowSectionProps {
 export function AdminLeaveApprovalFlowSection({
   accounts,
   approvalFlow,
+  roleConfigs,
   busy,
   onSaveApprovalFlow,
   onFeedback,
@@ -197,7 +204,7 @@ export function AdminLeaveApprovalFlowSection({
                             : ''}
                         </div>
                         <div className="truncate font-mono text-xs text-slate-500 dark:text-slate-400">
-                          {acc.email} · {ROLE_LABELS[acc.role]}
+                          {acc.email} · {getRoleDisplayLabel(acc.role, roleConfigs)}
                         </div>
                       </div>
                     </div>

@@ -27,7 +27,6 @@ import {
 } from '../types/outlet';
 import {
   DAY_ADJUSTMENT_TYPE_LABELS,
-  OPERATIONAL_ROLES,
   STOCK_ACCOUNTING_OUTLETS,
   STOCK_ACCOUNTING_TASKS,
   buildFormulaNote,
@@ -36,6 +35,7 @@ import {
   currentMonthKey,
   fmtMonth,
   formatTaskScheduleLabel,
+  getOrderedOperationalRoles,
   getPastMonths,
   getPeopleMap,
   getPersonList,
@@ -89,6 +89,12 @@ interface AdminTasksOutletsViewProps {
   isPrimaryAdmin: boolean;
   leaveApprovalFlow: LeaveApprovalFlowConfig | null;
   onSaveRoleConfig: (roleId: OperationalRoleId, nextConfig: RoleConfig) => Promise<void>;
+  onCreateRole: (input: {
+    label: string;
+    refPrefix: string;
+    roleId?: string;
+  }) => Promise<OperationalRoleId>;
+  onDeleteCustomRole: (roleId: OperationalRoleId) => Promise<void>;
   onSaveMasterOutletsAllRoles: (nextMasterOutlets: string[]) => Promise<void>;
   onSaveLeaveApprovalFlow: (input: {
     approverEmails: string[];
@@ -138,6 +144,8 @@ export function AdminTasksOutletsView({
   isPrimaryAdmin,
   leaveApprovalFlow,
   onSaveRoleConfig,
+  onCreateRole,
+  onDeleteCustomRole,
   onSaveMasterOutletsAllRoles,
   onSaveLeaveApprovalFlow,
   onSaveOpenUntilMonthAllRoles,
@@ -150,8 +158,12 @@ export function AdminTasksOutletsView({
 }: AdminTasksOutletsViewProps) {
   const [activeSection, setActiveSection] = useState<MasterSectionId>(initialSection);
   const [targetRole, setTargetRole] = useState<OperationalRoleId>(initialRoleId);
-  const config = roleConfigs[targetRole];
-  const effectiveConfig = effectiveRoleConfigs[targetRole] || config;
+  const orderedRoles = useMemo(() => getOrderedOperationalRoles(roleConfigs), [roleConfigs]);
+  const safeTargetRole: OperationalRoleId = roleConfigs[targetRole]
+    ? targetRole
+    : orderedRoles[0]?.id || 'stock_accounting';
+  const config = roleConfigs[safeTargetRole] || roleConfigs.stock_accounting;
+  const effectiveConfig = effectiveRoleConfigs[safeTargetRole] || config;
 
   const [feedback, setFeedback] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -656,9 +668,9 @@ export function AdminTasksOutletsView({
             activeSection === 'pic_outlets' ||
             activeSection === 'tasks' ||
             activeSection === 'adjustments') && (
-            <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
-              {OPERATIONAL_ROLES.map((r) => {
-                const isSelected = targetRole === r.id;
+            <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+              {orderedRoles.map((r) => {
+                const isSelected = safeTargetRole === r.id;
                 const liveLabel = roleConfigs[r.id]?.label?.trim() || r.label;
                 return (
                   <button
@@ -725,7 +737,7 @@ export function AdminTasksOutletsView({
                   : 'hover:bg-blue-100 dark:hover:bg-blue-900/50'
               }`}
             >
-              1. Master Role &amp; Prefix ({OPERATIONAL_ROLES.length})
+              1. Master Role &amp; Prefix ({orderedRoles.length})
             </button>
             <ArrowRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
             <button
@@ -901,10 +913,10 @@ export function AdminTasksOutletsView({
             <div className="mt-3 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-slate-50/60 dark:divide-slate-800 dark:border-slate-700 dark:bg-slate-800/30">
               {pastMonths.map((mKey) => {
                 const isOpenForRole = unlockedPastSet.has(mKey);
-                const openRolesCount = OPERATIONAL_ROLES.filter((r) =>
+                const openRolesCount = orderedRoles.filter((r) =>
                   (roleConfigs[r.id]?.unlockedPastMonths || []).includes(mKey)
                 ).length;
-                const allRolesOpen = openRolesCount === OPERATIONAL_ROLES.length;
+                const allRolesOpen = openRolesCount === orderedRoles.length;
 
                 return (
                   <div
@@ -934,7 +946,7 @@ export function AdminTasksOutletsView({
                         </span>
                       </span>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {openRolesCount}/{OPERATIONAL_ROLES.length} role terbuka
+                        {openRolesCount}/{orderedRoles.length} role terbuka
                       </span>
                     </div>
 
@@ -998,6 +1010,25 @@ export function AdminTasksOutletsView({
             setBusy(true);
             try {
               await onSaveRoleConfig(rId, nextCfg);
+            } finally {
+              setBusy(false);
+            }
+          }}
+          onCreateRole={async (input) => {
+            setBusy(true);
+            try {
+              return await onCreateRole(input);
+            } finally {
+              setBusy(false);
+            }
+          }}
+          onDeleteCustomRole={async (rId) => {
+            setBusy(true);
+            try {
+              await onDeleteCustomRole(rId);
+              if (targetRole === rId) {
+                setTargetRole('stock_accounting');
+              }
             } finally {
               setBusy(false);
             }
@@ -1640,6 +1671,7 @@ export function AdminTasksOutletsView({
         <AdminLeaveApprovalFlowSection
           accounts={accounts}
           approvalFlow={leaveApprovalFlow}
+          roleConfigs={roleConfigs}
           busy={busy}
           onSaveApprovalFlow={onSaveLeaveApprovalFlow}
           onFeedback={setFeedback}

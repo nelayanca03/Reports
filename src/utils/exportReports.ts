@@ -11,8 +11,6 @@ import {
   DAY_ADJUSTMENT_TYPE_LABELS,
   LEAVE_STATUS_LABELS,
   LEAVE_TYPE_LABELS,
-  OPERATIONAL_ROLES,
-  ROLE_LABELS,
   buildMonthsWorkingDays,
   calcRecap,
   calcTask,
@@ -29,8 +27,10 @@ import {
   getActiveTasksForDay,
   getAdjustmentForPersonDay,
   getEffectiveAssignResponse,
+  getOrderedRoleIds,
   getPeopleMap,
   getPersonList,
+  getRoleDisplayLabel,
   getSelectableMonths,
   getTaskInputType,
   getTaskTolerance,
@@ -346,10 +346,11 @@ export interface BuildExportReportParams {
   searchQuery: string;
 }
 
-function getRoleTargetIds(roleFilter: 'ALL' | OperationalRoleId): OperationalRoleId[] {
-  return roleFilter === 'ALL'
-    ? OPERATIONAL_ROLES.map((r) => r.id)
-    : [roleFilter];
+function getRoleTargetIds(
+  roleFilter: 'ALL' | OperationalRoleId,
+  roleConfigs?: Partial<Record<OperationalRoleId, RoleConfig>>
+): OperationalRoleId[] {
+  return roleFilter === 'ALL' ? getOrderedRoleIds(roleConfigs) : [roleFilter];
 }
 
 function applyRowFilters(
@@ -400,7 +401,7 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
       ? availableDays
       : buildMonthsWorkingDays(getSelectableMonths(today));
   const meta = EXPORT_REPORT_OPTIONS.find((o) => o.id === reportId) || EXPORT_REPORT_OPTIONS[0];
-  const targetRoleIds = getRoleTargetIds(roleFilter);
+  const targetRoleIds = getRoleTargetIds(roleFilter, roleConfigs);
   const roleSlug = roleFilter === 'ALL' ? 'semua-role' : roleFilter;
 
   const hasCustomRange = dateMode === 'range' && Boolean(rangeFrom || rangeTo);
@@ -653,7 +654,7 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
           fmtDateTimeWithSeconds(log.clientTs) || log.clientTs,
           log.userName,
           log.userEmail,
-          ROLE_LABELS[log.userRole] || log.userRole,
+          getRoleDisplayLabel(log.userRole, roleConfigs),
           log.actionType === 'kunjungan' ? 'Kunjungan' : 'Input Harian',
           log.roleLabel,
           fmtDateLong(log.day),
@@ -1579,7 +1580,7 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
         status: lr.status === 'approved' ? 'UPDATE' : 'PENDING',
         cells: [
           'PENGAJUAN CUTI/OFF',
-          ROLE_LABELS[lr.requesterRole] || lr.requesterRole,
+          getRoleDisplayLabel(lr.requesterRole, roleConfigs),
           pic,
           LEAVE_TYPE_LABELS[lr.leaveType] || lr.leaveType,
           fmtDateLong(lr.dateFrom),
@@ -1597,6 +1598,7 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
     const seenManualAdj = new Set<string>();
     for (const rId of targetRoleIds) {
       const cfg = roleConfigs[rId];
+      if (!cfg) continue;
       for (const adj of cfg.dayAdjustments || []) {
         if (adj.id.startsWith('leave_')) continue;
         const dedupKey = `${adj.type}|${adj.scope}|${adj.pic || 'ALL'}|${adj.dateFrom}|${adj.dateTo}`;
@@ -1797,7 +1799,7 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
           rec.refCode,
           rec.prefix,
           rec.yymm,
-          ROLE_LABELS[rec.department] || rec.department,
+          getRoleDisplayLabel(rec.department, roleConfigs),
           fmtDateLong(rec.date),
           rec.pic,
           rec.outlet,

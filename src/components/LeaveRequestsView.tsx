@@ -13,12 +13,14 @@ import {
   LeaveRequest,
   LeaveRequestStatus,
   LeaveRequestType,
+  OperationalRoleId,
+  RoleConfig,
 } from '../types/outlet';
 import {
   LEAVE_STATUS_LABELS,
   LEAVE_TYPE_LABELS,
-  ROLE_LABELS,
   fmtDateSlash,
+  getRoleDisplayLabel,
   isSunday,
   shiftIsoDays,
   todayIso,
@@ -30,6 +32,7 @@ interface LeaveRequestsViewProps {
   currentUid: string;
   leaveRequests: LeaveRequest[];
   isLeaveApprover: boolean;
+  roleConfigs?: Record<OperationalRoleId, RoleConfig>;
   onCreateLeaveRequest: (input: {
     leaveType: LeaveRequestType;
     dateFrom: string;
@@ -78,6 +81,7 @@ export function LeaveRequestsView({
   currentUid,
   leaveRequests,
   isLeaveApprover,
+  roleConfigs,
   onCreateLeaveRequest,
   onReviewLeaveRequest,
   onCancelOwnLeaveRequest,
@@ -309,7 +313,7 @@ export function LeaveRequestsView({
               Pemohon: <strong className="text-slate-900 dark:text-slate-100">{account.name}</strong>
             </div>
             <div>
-              {ROLE_LABELS[account.role]}
+              {getRoleDisplayLabel(account.role, roleConfigs)}
               {account.picName ? ` · PIC ${account.picName}` : ''}
             </div>
           </div>
@@ -444,7 +448,7 @@ export function LeaveRequestsView({
                       <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
                         <span>{req.requesterPic}</span>
                         <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                          ({req.requesterName} · {ROLE_LABELS[req.requesterRole]})
+                          ({req.requesterName} · {getRoleDisplayLabel(req.requesterRole, roleConfigs)})
                         </span>
                         <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">
                           · {LEAVE_TYPE_LABELS[req.leaveType]}
@@ -596,7 +600,7 @@ export function LeaveRequestsView({
                           {req.requesterPic}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {req.requesterName} · {ROLE_LABELS[req.requesterRole]}
+                          {req.requesterName} · {getRoleDisplayLabel(req.requesterRole, roleConfigs)}
                         </div>
                       </td>
                       <td className="px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-200">

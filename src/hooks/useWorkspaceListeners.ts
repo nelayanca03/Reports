@@ -36,15 +36,22 @@ import {
   SavedRecord,
 } from '../types/outlet';
 import {
+  BUILT_IN_ROLE_IDS,
   DEFAULT_ROLE_CONFIGS,
   DEFAULT_START,
   FIRESTORE_SPARK_LIMIT_BYTES,
   buildMonthWorkingDays,
   buildOutletsByPicMap,
+  createDefaultCustomRoleConfig,
   estimateFirestoreDocBytes,
   getAccountPicUpper,
+  getOrderedRoleIds,
+  getRoleDisplayLabel,
+  getRoleRefPrefix,
   isAccountLeaveApprover,
+  isBuiltInRoleId,
   isValidRecordPrefix,
+  isValidRoleId,
   mergeAssignsIntoVisitMap,
   mergeWorkspaceStates,
   normalizeCalendarInterval,
@@ -154,27 +161,47 @@ export function useWorkspaceListeners({
   const [adminMonthlySlices, setAdminMonthlySlices] = useState<Record<string, WorkspaceSlice>>({});
   const [totalInputLogCount, setTotalInputLogCount] = useState<number>(0);
 
-  // Listen to active role config & workspace (legacy + prevMonth + activeMonth)
+  const roleIdsKey = useMemo(() => getOrderedRoleIds(roleConfigs).join(','), [roleConfigs]);
+  const orderedRoleIds = useMemo<OperationalRoleId[]>(
+    () => (roleIdsKey ? roleIdsKey.split(',') : [...BUILT_IN_ROLE_IDS]),
+    [roleIdsKey]
+  );
+
+  // Listen to roleConfigs (collection for Admin/Accounting to discover custom roles live; single doc for regular users)
   useEffect(() => {
     if (authStatus !== 'ready' || !currentAccount) return;
 
-    const targetRole: OperationalRoleId =
-      currentAccount.role === 'admin' ? effectiveRoleId : currentAccount.role;
-    const prevMonth = shiftMonthKey(activeMonth, -1);
-
-    const parseAndStoreRoleConfig = (rId: OperationalRoleId, d: Record<string, unknown>) => {
+    const parseRoleConfigDoc = (
+      rId: OperationalRoleId,
+      d: Record<string, unknown>,
+      syncOutletsByPicForAdmin: boolean
+    ): RoleConfig => {
       const unlockedPastMonths = parseUnlockedPastMonths(d.unlockedPastMonths);
+      const parsedOutlets = Array.isArray(d.outlets) ? d.outlets : [];
       const parsedOutletsByPic = parseOutletsByPic(d.outletsByPic);
       const parsedMasterOutlets = parseMasterOutlets(d.masterOutlets);
       const parsedDayAdjustments = parseDayAdjustments(d.dayAdjustments);
-      const parsed: RoleConfig = {
+      const expectedOutletsByPic = buildOutletsByPicMap(parsedOutlets);
+      if (
+        syncOutletsByPicForAdmin &&
+        !areOutletsByPicEqual(parsedOutletsByPic, expectedOutletsByPic) &&
+        auth.currentUser?.uid
+      ) {
+        void updateDoc(doc(db, 'roleConfigs', rId), {
+          outletsByPic: expectedOutletsByPic,
+          updatedAt: serverTimestamp(),
+          updatedBy: auth.currentUser.uid,
+        }).catch(() => {});
+      }
+      const builtInFallback = isBuiltInRoleId(rId) ? DEFAULT_ROLE_CONFIGS[rId] : undefined;
+      return {
         roleId: rId,
-        label: String(d.label || DEFAULT_ROLE_CONFIGS[rId].label),
+        label: String(d.label || builtInFallback?.label || getRoleDisplayLabel(rId)),
         ...(isValidRecordPrefix(d.refPrefix)
           ? { refPrefix: d.refPrefix.trim().toUpperCase() }
-          : DEFAULT_ROLE_CONFIGS[rId].refPrefix
-            ? { refPrefix: DEFAULT_ROLE_CONFIGS[rId].refPrefix }
-            : {}),
+          : builtInFallback?.refPrefix
+            ? { refPrefix: builtInFallback.refPrefix }
+            : { refPrefix: getRoleRefPrefix(rId) }),
         start: String(d.start || DEFAULT_START),
         ndays: Number(d.ndays || 25),
         ...(typeof d.openUntilMonth === 'string' && /^\d{4}-\d{2}$/.test(d.openUntilMonth)
@@ -182,43 +209,86 @@ export function useWorkspaceListeners({
           : {}),
         ...(unlockedPastMonths.length > 0 ? { unlockedPastMonths } : {}),
         tasks: sanitizeTaskDefinitions(d.tasks),
-        outlets: Array.isArray(d.outlets) ? d.outlets : [],
+        outlets: parsedOutlets,
         ...(parsedMasterOutlets.length > 0 ? { masterOutlets: parsedMasterOutlets } : {}),
-        ...(parsedOutletsByPic ? { outletsByPic: parsedOutletsByPic } : {}),
+        ...(syncOutletsByPicForAdmin
+          ? {
+              outletsByPic: areOutletsByPicEqual(parsedOutletsByPic, expectedOutletsByPic)
+                ? parsedOutletsByPic || expectedOutletsByPic
+                : expectedOutletsByPic,
+            }
+          : parsedOutletsByPic
+            ? { outletsByPic: parsedOutletsByPic }
+            : {}),
         ...(parsedDayAdjustments.length > 0 ? { dayAdjustments: parsedDayAdjustments } : {}),
       };
-      setRoleConfigs((prev) => ({ ...prev, [rId]: parsed }));
     };
 
+    const canListAllRoleConfigs =
+      currentAccount.role === 'admin' || currentAccount.role === 'accounting';
+
+    if (canListAllRoleConfigs) {
+      const syncOutlets = currentAccount.role === 'admin';
+      const unsubAllCfgs = onSnapshot(
+        query(collection(db, 'roleConfigs'), limit(40)),
+        (snap) => {
+          const nextMap: Record<OperationalRoleId, RoleConfig> = { ...DEFAULT_ROLE_CONFIGS };
+          for (const docSnap of snap.docs) {
+            const rId = docSnap.id;
+            if (!isValidRoleId(rId)) continue;
+            nextMap[rId] = parseRoleConfigDoc(
+              rId,
+              docSnap.data() as Record<string, unknown>,
+              syncOutlets
+            );
+          }
+          setRoleConfigs(nextMap);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'roleConfigs')
+      );
+      return () => {
+        unsubAllCfgs();
+      };
+    }
+
+    const targetRole: OperationalRoleId = currentAccount.role;
     const cfgPath = `roleConfigs/${targetRole}`;
     const unsubCfg = onSnapshot(
       doc(db, 'roleConfigs', targetRole),
       (snap) => {
         if (snap.exists()) {
-          parseAndStoreRoleConfig(targetRole, snap.data() as Record<string, unknown>);
+          const parsed = parseRoleConfigDoc(
+            targetRole,
+            snap.data() as Record<string, unknown>,
+            false
+          );
+          setRoleConfigs((prev) => ({ ...prev, [targetRole]: parsed }));
         } else {
-          setRoleConfigs((prev) => ({ ...prev, [targetRole]: DEFAULT_ROLE_CONFIGS[targetRole] }));
+          const fallback =
+            (isBuiltInRoleId(targetRole) ? DEFAULT_ROLE_CONFIGS[targetRole] : undefined) ||
+            createDefaultCustomRoleConfig({
+              roleId: targetRole,
+              label: getRoleDisplayLabel(targetRole),
+              refPrefix: getRoleRefPrefix(targetRole),
+            });
+          setRoleConfigs((prev) => ({ ...prev, [targetRole]: fallback }));
         }
       },
       (error) => handleFirestoreError(error, OperationType.GET, cfgPath)
     );
 
-    const extraConfigRoles: OperationalRoleId[] =
-      currentAccount.role === 'accounting' ? ['stock_accounting', 'gl'] : [];
-    const unsubExtraCfgs = extraConfigRoles.map((extraRole) => {
-      const extraPath = `roleConfigs/${extraRole}`;
-      return onSnapshot(
-        doc(db, 'roleConfigs', extraRole),
-        (snap) => {
-          if (snap.exists()) {
-            parseAndStoreRoleConfig(extraRole, snap.data() as Record<string, unknown>);
-          } else {
-            setRoleConfigs((prev) => ({ ...prev, [extraRole]: DEFAULT_ROLE_CONFIGS[extraRole] }));
-          }
-        },
-        (error) => handleFirestoreError(error, OperationType.GET, extraPath)
-      );
-    });
+    return () => {
+      unsubCfg();
+    };
+  }, [authStatus, currentAccount, setRoleConfigs]);
+
+  // Listen to active role workspace (legacy + prevMonth + activeMonth)
+  useEffect(() => {
+    if (authStatus !== 'ready' || !currentAccount) return;
+
+    const targetRole: OperationalRoleId =
+      currentAccount.role === 'admin' ? effectiveRoleId : currentAccount.role;
+    const prevMonth = shiftMonthKey(activeMonth, -1);
 
     const legacyPath = `roleWorkspaces/${targetRole}`;
     const unsubLegacy = onSnapshot(
@@ -257,12 +327,10 @@ export function useWorkspaceListeners({
     });
 
     return () => {
-      unsubCfg();
-      unsubExtraCfgs.forEach((u) => u());
       unsubLegacy();
       unsubMonths.forEach((u) => u());
     };
-  }, [authStatus, currentAccount, effectiveRoleId, activeMonth, setRoleConfigs]);
+  }, [authStatus, currentAccount, effectiveRoleId, activeMonth]);
 
   // Listen to calendarEvents, personalReminders, savedRecords, and calendarMedia
   useEffect(() => {
@@ -296,22 +364,16 @@ export function useWorkspaceListeners({
       const excludedDates = normalizeExcludedDates(d.excludedDates);
       const eventType: CalendarEventType = d.eventType === 'assign' ? 'assign' : 'general';
       const assignScope = d.assignScope === 'division' ? 'division' : 'pic';
-      const assignedDivision: OperationalRoleId | '' =
-        d.assignedDivision === 'stock_accounting' ||
-        d.assignedDivision === 'gl' ||
-        d.assignedDivision === 'accounting'
-          ? d.assignedDivision
-          : '';
+      const assignedDivision: OperationalRoleId | '' = isValidRoleId(d.assignedDivision)
+        ? d.assignedDivision
+        : '';
       const assignStatus: CalendarAssignStatus =
         d.assignStatus === 'completed' || d.assignStatus === 'cancelled'
           ? d.assignStatus
           : 'assigned';
-      const assignedRole: OperationalRoleId | undefined =
-        d.assignedRole === 'stock_accounting' ||
-        d.assignedRole === 'gl' ||
-        d.assignedRole === 'accounting'
-          ? d.assignedRole
-          : assignedDivision || undefined;
+      const assignedRole: OperationalRoleId | undefined = isValidRoleId(d.assignedRole)
+        ? d.assignedRole
+        : assignedDivision || undefined;
       const dismissedBy = Array.isArray(d.dismissedBy)
         ? d.dismissedBy.filter((item): item is string => typeof item === 'string' && item.length > 0)
         : [];
@@ -538,7 +600,7 @@ export function useWorkspaceListeners({
                   ? d.prefix.trim().toUpperCase()
                   : 'SA') as RecordPrefix,
                 yymm: String(d.yymm || ''),
-                department: (d.department === 'gl' || d.department === 'accounting'
+                department: (isValidRoleId(d.department)
                   ? d.department
                   : 'stock_accounting') as RecordDepartment,
                 date: String(d.date || ''),
@@ -587,9 +649,7 @@ export function useWorkspaceListeners({
                 ? Math.max(0, Math.floor(d.sortOrder))
                 : 0;
             const rawVisibleTo = Array.isArray(d.visibleTo)
-              ? d.visibleTo.filter((r): r is OperationalRoleId =>
-                  ['stock_accounting', 'gl', 'accounting'].includes(String(r))
-                )
+              ? d.visibleTo.filter((r): r is OperationalRoleId => isValidRoleId(String(r)))
               : [];
             list.push({
               id: docSnap.id,
@@ -598,9 +658,7 @@ export function useWorkspaceListeners({
               fileName: typeof d.fileName === 'string' ? d.fileName : '',
               sortOrder,
               visibleTo:
-                rawVisibleTo.length > 0
-                  ? rawVisibleTo
-                  : ['stock_accounting', 'gl', 'accounting'],
+                rawVisibleTo.length > 0 ? rawVisibleTo : [...BUILT_IN_ROLE_IDS],
               updatedBy: String(d.updatedBy || ''),
               updatedByName: String(d.updatedByName || ''),
               updatedAtIso,
@@ -783,67 +841,13 @@ export function useWorkspaceListeners({
     };
   }, [authStatus, currentAccount, leaveApprovalFlow]);
 
-  // Admin-only listeners: all 3 roleConfigs (outletsByPic sync) + workspaces + adminRegistry + inputLogs
+  // Admin-only listeners: workspaces across all operational roles (built-in + custom)
   useEffect(() => {
     if (authStatus !== 'ready' || currentAccount?.role !== 'admin') return;
 
     const unsubs: Array<() => void> = [];
-    const roleIds: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
 
-    for (const rId of roleIds) {
-      const path = `roleConfigs/${rId}`;
-      unsubs.push(
-        onSnapshot(
-          doc(db, 'roleConfigs', rId),
-          (snap) => {
-            if (snap.exists()) {
-              const d = snap.data();
-              const unlockedPastMonths = parseUnlockedPastMonths(d.unlockedPastMonths);
-              const parsedOutlets = Array.isArray(d.outlets) ? d.outlets : [];
-              const parsedMasterOutlets = parseMasterOutlets(d.masterOutlets);
-              const parsedOutletsByPic = parseOutletsByPic(d.outletsByPic);
-              const parsedDayAdjustments = parseDayAdjustments(d.dayAdjustments);
-              const expectedOutletsByPic = buildOutletsByPicMap(parsedOutlets);
-              if (!areOutletsByPicEqual(parsedOutletsByPic, expectedOutletsByPic) && auth.currentUser?.uid) {
-                void updateDoc(doc(db, 'roleConfigs', rId), {
-                  outletsByPic: expectedOutletsByPic,
-                  updatedAt: serverTimestamp(),
-                  updatedBy: auth.currentUser.uid,
-                }).catch(() => {});
-              }
-              setRoleConfigs((prev) => ({
-                ...prev,
-                [rId]: {
-                  roleId: rId,
-                  label: String(d.label || DEFAULT_ROLE_CONFIGS[rId].label),
-                  ...(isValidRecordPrefix(d.refPrefix)
-                    ? { refPrefix: d.refPrefix.trim().toUpperCase() }
-                    : DEFAULT_ROLE_CONFIGS[rId].refPrefix
-                      ? { refPrefix: DEFAULT_ROLE_CONFIGS[rId].refPrefix }
-                      : {}),
-                  start: String(d.start || DEFAULT_START),
-                  ndays: Number(d.ndays || 25),
-                  ...(typeof d.openUntilMonth === 'string' && /^\d{4}-\d{2}$/.test(d.openUntilMonth)
-                    ? { openUntilMonth: d.openUntilMonth }
-                    : {}),
-                  ...(unlockedPastMonths.length > 0 ? { unlockedPastMonths } : {}),
-                  tasks: sanitizeTaskDefinitions(d.tasks),
-                  outlets: parsedOutlets,
-                  ...(parsedMasterOutlets.length > 0 ? { masterOutlets: parsedMasterOutlets } : {}),
-                  outletsByPic: areOutletsByPicEqual(parsedOutletsByPic, expectedOutletsByPic)
-                    ? parsedOutletsByPic || expectedOutletsByPic
-                    : expectedOutletsByPic,
-                  ...(parsedDayAdjustments.length > 0
-                    ? { dayAdjustments: parsedDayAdjustments }
-                    : {}),
-                },
-              }));
-            }
-          },
-          (error) => handleFirestoreError(error, OperationType.GET, path)
-        )
-      );
-
+    for (const rId of orderedRoleIds) {
       unsubs.push(
         onSnapshot(
           doc(db, 'roleWorkspaces', rId),
@@ -892,6 +896,17 @@ export function useWorkspaceListeners({
         );
       }
     }
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authStatus, currentAccount, selectableMonths, orderedRoleIds]);
+
+  // Admin-only listeners: adminRegistry + inputLogs
+  useEffect(() => {
+    if (authStatus !== 'ready' || currentAccount?.role !== 'admin') return;
+
+    const unsubs: Array<() => void> = [];
 
     const regPath = 'adminRegistry/accounts';
     unsubs.push(
@@ -1013,7 +1028,7 @@ export function useWorkspaceListeners({
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [authStatus, currentAccount, selectableMonths, setRoleConfigs]);
+  }, [authStatus, currentAccount]);
 
   const days = useMemo(() => buildMonthWorkingDays(activeMonth), [activeMonth]);
 
@@ -1034,8 +1049,7 @@ export function useWorkspaceListeners({
 
   const adminAllWorkspaces: Record<OperationalRoleId, OutletStoreState> = useMemo(() => {
     const result = {} as Record<OperationalRoleId, OutletStoreState>;
-    const roleIds: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
-    for (const rId of roleIds) {
+    for (const rId of orderedRoleIds) {
       const monthStates = selectableMonths.map((m) => adminMonthlySlices[`${rId}_${m}`]);
       const merged = mergeWorkspaceStates(adminLegacySlices[rId], ...monthStates);
       const outlets = roleConfigs[rId]?.outlets || [];
@@ -1046,16 +1060,15 @@ export function useWorkspaceListeners({
       };
     }
     return result;
-  }, [adminLegacySlices, adminMonthlySlices, selectableMonths, activeMonth, calendarEvents, roleConfigs]);
+  }, [adminLegacySlices, adminMonthlySlices, selectableMonths, activeMonth, calendarEvents, roleConfigs, orderedRoleIds]);
 
   const firebaseStorage: FirebaseStorageStats | null = useMemo(() => {
     if (currentAccount?.role !== 'admin') return null;
 
-    const roleIds: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
     let usedBytes = 0;
     let totalDocs = 0;
 
-    for (const rId of roleIds) {
+    for (const rId of orderedRoleIds) {
       usedBytes += estimateFirestoreDocBytes(`roleConfigs/${rId}`, roleConfigs[rId]);
       totalDocs += 1;
     }
@@ -1150,6 +1163,7 @@ export function useWorkspaceListeners({
   }, [
     currentAccount?.role,
     roleConfigs,
+    orderedRoleIds,
     adminWorkspaceBytes,
     managedAccounts,
     inputLogs,

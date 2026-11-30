@@ -1,6 +1,7 @@
 import {
   AccountProfile,
   AccountRole,
+  BuiltInOperationalRoleId,
   CalculatedTask,
   CalendarEvent,
   CalendarRecurrenceFreq,
@@ -32,14 +33,70 @@ import {
 } from '../types/outlet';
 import { APP_CONFIG } from '../config/appConfig';
 
-export const ROLE_LABELS: Record<AccountRole, string> = {
+export const BUILT_IN_ROLE_IDS: BuiltInOperationalRoleId[] = [
+  'stock_accounting',
+  'gl',
+  'accounting',
+];
+
+export const ROLE_ID_REGEX = /^[a-z][a-z0-9_]{1,29}$/;
+
+export function isBuiltInRoleId(roleId: string): roleId is BuiltInOperationalRoleId {
+  return (BUILT_IN_ROLE_IDS as string[]).includes(roleId);
+}
+
+export function isValidRoleId(raw: unknown): raw is OperationalRoleId {
+  if (typeof raw !== 'string') return false;
+  const clean = raw.trim().toLowerCase();
+  if (clean === 'admin' || clean === 'all') return false;
+  return ROLE_ID_REGEX.test(clean);
+}
+
+export function slugifyRoleId(label: string): string {
+  const cleaned = (label || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .replace(/_+/g, '_');
+  if (!cleaned) return '';
+  const prefixed = /^[a-z]/.test(cleaned) ? cleaned : `r_${cleaned}`;
+  const trimmed = prefixed.slice(0, 30).replace(/_+$/g, '');
+  if (trimmed === 'admin' || trimmed === 'all') return `${trimmed}_div`;
+  return trimmed;
+}
+
+export function suggestPrefixFromRoleLabel(label: string): RecordPrefix {
+  const words = (label || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return '';
+  if (words.length >= 2) {
+    const initials = words
+      .map((w) => w[0])
+      .join('')
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 4);
+    if (isValidRecordPrefix(initials)) return initials;
+  }
+  const compact = words.join('').replace(/[^A-Z0-9]/g, '').slice(0, 3);
+  if (isValidRecordPrefix(compact)) return compact;
+  const alphaOnly = words.join('').replace(/[^A-Z]/g, '');
+  if (alphaOnly.length >= 2) return alphaOnly.slice(0, 3);
+  return '';
+}
+
+export const ROLE_LABELS: Record<string, string> = {
   admin: 'Admin',
   stock_accounting: 'Stock Accounting',
   gl: 'GL',
   accounting: 'Accounting',
 };
 
-export const DEFAULT_ROLE_REF_PREFIXES: Record<OperationalRoleId, RecordPrefix> = {
+export const DEFAULT_ROLE_REF_PREFIXES: Record<string, RecordPrefix> = {
   stock_accounting: 'SA',
   gl: 'GL',
   accounting: 'ACC',
@@ -65,7 +122,11 @@ export function getRoleRefPrefix(
   if (isValidRecordPrefix(configured)) {
     return configured.trim().toUpperCase();
   }
-  return DEFAULT_ROLE_REF_PREFIXES[roleId];
+  if (DEFAULT_ROLE_REF_PREFIXES[roleId]) {
+    return DEFAULT_ROLE_REF_PREFIXES[roleId];
+  }
+  const derived = suggestPrefixFromRoleLabel(roleId.replace(/_/g, ' '));
+  return isValidRecordPrefix(derived) ? derived : 'SA';
 }
 
 export function getRoleDisplayLabel(
@@ -74,7 +135,13 @@ export function getRoleDisplayLabel(
 ): string {
   if (role === 'admin') return ROLE_LABELS.admin;
   const configured = roleConfigs?.[role]?.label?.trim();
-  return configured || ROLE_LABELS[role] || role;
+  if (configured) return configured;
+  if (ROLE_LABELS[role]) return ROLE_LABELS[role];
+  return role
+    .split('_')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
 }
 
 export const OPERATIONAL_ROLES: Array<{ id: OperationalRoleId; label: string }> = [
@@ -82,6 +149,68 @@ export const OPERATIONAL_ROLES: Array<{ id: OperationalRoleId; label: string }> 
   { id: 'gl', label: 'GL' },
   { id: 'accounting', label: 'Accounting' },
 ];
+
+export interface OperationalRoleMeta {
+  id: OperationalRoleId;
+  label: string;
+  refPrefix: RecordPrefix;
+  isBuiltIn: boolean;
+}
+
+export function getOrderedRoleIds(
+  roleConfigs?: Partial<Record<OperationalRoleId, Partial<RoleConfig>>> | null
+): OperationalRoleId[] {
+  const result: OperationalRoleId[] = [...BUILT_IN_ROLE_IDS];
+  if (roleConfigs) {
+    const customIds = Object.keys(roleConfigs)
+      .filter((id) => isValidRoleId(id) && !isBuiltInRoleId(id) && Boolean(roleConfigs[id]))
+      .sort((a, b) => {
+        const labelA = getRoleDisplayLabel(a, roleConfigs as Record<string, Pick<RoleConfig, 'label'>>);
+        const labelB = getRoleDisplayLabel(b, roleConfigs as Record<string, Pick<RoleConfig, 'label'>>);
+        return labelA.localeCompare(labelB) || a.localeCompare(b);
+      });
+    result.push(...customIds);
+  }
+  return result;
+}
+
+export function getOrderedOperationalRoles(
+  roleConfigs?: Partial<Record<OperationalRoleId, Partial<RoleConfig>>> | null
+): OperationalRoleMeta[] {
+  return getOrderedRoleIds(roleConfigs).map((id) => ({
+    id,
+    label: getRoleDisplayLabel(id, roleConfigs as Record<string, Pick<RoleConfig, 'label'>>),
+    refPrefix: getRoleRefPrefix(id, roleConfigs as Record<string, Pick<RoleConfig, 'refPrefix'>>),
+    isBuiltIn: isBuiltInRoleId(id),
+  }));
+}
+
+export function createDefaultCustomRoleConfig(params: {
+  roleId: OperationalRoleId;
+  label: string;
+  refPrefix: RecordPrefix;
+  baseConfig?: Pick<RoleConfig, 'start' | 'ndays' | 'openUntilMonth' | 'unlockedPastMonths' | 'masterOutlets'>;
+}): RoleConfig {
+  return {
+    roleId: params.roleId,
+    label: params.label.trim().slice(0, 60),
+    refPrefix: normalizeRecordPrefix(params.refPrefix, 'SA'),
+    start: params.baseConfig?.start || DEFAULT_START,
+    ndays: params.baseConfig?.ndays || DEFAULT_NDAYS,
+    ...(params.baseConfig?.openUntilMonth
+      ? { openUntilMonth: params.baseConfig.openUntilMonth }
+      : {}),
+    ...(params.baseConfig?.unlockedPastMonths?.length
+      ? { unlockedPastMonths: [...params.baseConfig.unlockedPastMonths] }
+      : {}),
+    tasks: [],
+    outlets: [],
+    masterOutlets: params.baseConfig?.masterOutlets
+      ? [...params.baseConfig.masterOutlets]
+      : [],
+    dayAdjustments: [],
+  };
+}
 
 export const DEFAULT_START = APP_CONFIG.defaultStartDate;
 export const DEFAULT_NDAYS = APP_CONFIG.defaultWorkingDays;
@@ -2094,9 +2223,8 @@ export function isValidCalendarStartTime(time: string): boolean {
 }
 
 export function normalizeCalendarVisibleTo(roles: OperationalRoleId[]): OperationalRoleId[] {
-  const allowed: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
   const unique = Array.from(new Set(roles)).filter((r): r is OperationalRoleId =>
-    allowed.includes(r)
+    isValidRoleId(r)
   );
   return unique;
 }
@@ -2167,11 +2295,13 @@ export function canAccountManageCalendarAssigns(
 }
 
 export function getAssignableRolesForAccount(
-  accountOrRole: AccountRole | Pick<AccountProfile, 'role'> | null | undefined
+  accountOrRole: AccountRole | Pick<AccountProfile, 'role'> | null | undefined,
+  roleConfigs?: Partial<Record<OperationalRoleId, Partial<RoleConfig>>> | null
 ): OperationalRoleId[] {
   const role = typeof accountOrRole === 'string' ? accountOrRole : accountOrRole?.role;
-  if (role === 'admin') return ['stock_accounting', 'gl', 'accounting'];
-  if (role === 'accounting') return ['stock_accounting', 'gl'];
+  const allRoles = getOrderedRoleIds(roleConfigs);
+  if (role === 'admin') return allRoles;
+  if (role === 'accounting') return allRoles.filter((r) => r !== 'accounting');
   return [];
 }
 
@@ -2190,7 +2320,7 @@ export function canAccountManageAssignEvent(
     event.assignScope === 'division'
       ? event.assignedDivision || event.assignedRole
       : event.assignedRole;
-  return targetRole === 'stock_accounting' || targetRole === 'gl';
+  return Boolean(targetRole && isValidRoleId(targetRole) && targetRole !== 'accounting');
 }
 
 export function canUserViewCalendarEvent(
@@ -2325,10 +2455,16 @@ export function getEffectiveAssignResponse(
   };
 }
 
-export function formatCalendarVisibleLabel(visibleTo: OperationalRoleId[]): string {
+export function formatCalendarVisibleLabel(
+  visibleTo: OperationalRoleId[],
+  roleConfigs?: Partial<Record<OperationalRoleId, Partial<RoleConfig>>> | null
+): string {
   const normalized = normalizeCalendarVisibleTo(visibleTo);
-  if (normalized.length === 3) return 'Semua Departemen';
-  return normalized.map((r) => ROLE_LABELS[r] || r).join(', ');
+  const allRoleIds = getOrderedRoleIds(roleConfigs);
+  if (allRoleIds.length > 0 && allRoleIds.every((id) => normalized.includes(id))) {
+    return 'Semua Departemen';
+  }
+  return normalized.map((r) => getRoleDisplayLabel(r, roleConfigs as Record<string, Pick<RoleConfig, 'label'>>)).join(', ');
 }
 
 export const CALENDAR_RECURRENCE_FREQS: CalendarRecurrenceFreq[] = [
@@ -2582,31 +2718,31 @@ export function resolveAuthorizedRecordPrefix(
   activeRoleId: OperationalRoleId,
   roleConfigs?: Partial<Record<OperationalRoleId, Pick<RoleConfig, 'refPrefix'>>> | null
 ): { prefix: RecordPrefix; department: RecordDepartment } {
-  const saPrefix = getRoleRefPrefix('stock_accounting', roleConfigs);
-  const glPrefix = getRoleRefPrefix('gl', roleConfigs);
-  const accPrefix = getRoleRefPrefix('accounting', roleConfigs);
+  const allRoleIds = getOrderedRoleIds(roleConfigs);
 
-  if (account?.role === 'gl') {
-    return { prefix: glPrefix, department: 'gl' };
-  }
-  if (account?.role === 'stock_accounting') {
-    return { prefix: saPrefix, department: 'stock_accounting' };
+  if (account?.role && account.role !== 'admin' && account.role !== 'accounting' && isValidRoleId(account.role)) {
+    return {
+      prefix: getRoleRefPrefix(account.role, roleConfigs),
+      department: account.role,
+    };
   }
   if (account?.role === 'accounting') {
+    const accPrefix = getRoleRefPrefix('accounting', roleConfigs);
     if (isValidRecordPrefix(account.refPrefix)) {
       const cleanAccPrefix = account.refPrefix.trim().toUpperCase();
-      if (cleanAccPrefix === glPrefix) {
-        return { prefix: cleanAccPrefix, department: 'gl' };
-      }
-      if (cleanAccPrefix === saPrefix) {
-        return { prefix: cleanAccPrefix, department: 'stock_accounting' };
+      for (const rId of allRoleIds) {
+        if (rId === 'accounting') continue;
+        if (cleanAccPrefix === getRoleRefPrefix(rId, roleConfigs)) {
+          return { prefix: cleanAccPrefix, department: rId };
+        }
       }
       return { prefix: cleanAccPrefix, department: 'accounting' };
     }
     return { prefix: accPrefix, department: 'accounting' };
   }
-  const targetRole: OperationalRoleId =
-    activeRoleId === 'gl' || activeRoleId === 'accounting' ? activeRoleId : 'stock_accounting';
+  const targetRole: OperationalRoleId = isValidRoleId(activeRoleId)
+    ? activeRoleId
+    : 'stock_accounting';
   return {
     prefix: getRoleRefPrefix(targetRole, roleConfigs),
     department: targetRole,
@@ -2642,7 +2778,7 @@ export function getMasterOutletOptions(
   roleConfigs: Record<OperationalRoleId, RoleConfig>
 ): MasterOutletOption[] {
   const byCode = new Map<string, MasterOutletOption>();
-  const roleOrder: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+  const roleOrder: OperationalRoleId[] = getOrderedRoleIds(roleConfigs);
   for (const rId of roleOrder) {
     const masterList = roleConfigs[rId]?.masterOutlets || [];
     for (const rawCode of masterList) {
@@ -2823,7 +2959,7 @@ export function resolveAllAssignablePics(
   managedAccounts: AccountProfile[] = [],
   allowedRoles?: OperationalRoleId[]
 ): AssignablePicOption[] {
-  const defaultRoleOrder: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+  const defaultRoleOrder: OperationalRoleId[] = getOrderedRoleIds(roleConfigs);
   const roleOrder: OperationalRoleId[] =
     allowedRoles && allowedRoles.length > 0
       ? defaultRoleOrder.filter((r) => allowedRoles.includes(r))
@@ -3191,7 +3327,7 @@ export function getPendingManualVisitReturnNotifications(
   if (!account) return [];
   const todayWib = todayOverride || todayIso();
   const isAdmin = account.role === 'admin';
-  const allRoles: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+  const allRoles: OperationalRoleId[] = getOrderedRoleIds(roleConfigs);
   const items: AssignNotificationItem[] = [];
   const seenKeys = new Set<string>();
 
@@ -3292,13 +3428,12 @@ export function getAdminOverdueReturnTimeNotifications(
 ): AssignNotificationItem[] {
   const todayWib = todayOverride || todayIso();
   const yesterdayWib = shiftIsoDays(todayWib, -1);
-  const allRoles: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+  const allRoles: OperationalRoleId[] = getOrderedRoleIds(roleConfigs);
 
-  const picsByRole: Record<OperationalRoleId, AssignablePicOption[]> = {
-    stock_accounting: resolveAllAssignablePics(roleConfigs, managedAccounts, ['stock_accounting']),
-    gl: resolveAllAssignablePics(roleConfigs, managedAccounts, ['gl']),
-    accounting: resolveAllAssignablePics(roleConfigs, managedAccounts, ['accounting']),
-  };
+  const picsByRole: Record<OperationalRoleId, AssignablePicOption[]> = {};
+  for (const rId of allRoles) {
+    picsByRole[rId] = resolveAllAssignablePics(roleConfigs, managedAccounts, [rId]);
+  }
 
   type AdminDivBucket = {
     occurrenceDate: string;
@@ -3634,7 +3769,7 @@ export function expandDayAdjustmentsForRange(
   viewerAccount?: Pick<AccountProfile, 'role' | 'picName' | 'name' | 'email'> | null
 ): ExpandedDayAdjustmentOccurrence[] {
   if (!rangeStart || !rangeEnd || rangeStart > rangeEnd) return [];
-  const roleOrder: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+  const roleOrder: OperationalRoleId[] = getOrderedRoleIds(roleConfigs);
   const groupedById = new Map<
     string,
     { adjustment: WorkingDayAdjustment; roleIds: OperationalRoleId[] }

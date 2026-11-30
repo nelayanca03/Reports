@@ -24,9 +24,10 @@ import {
 } from '../utils/mlInsights';
 import { XlsxSheetInput, downloadXlsxWorkbook } from '../utils/exportXlsx';
 import {
-  OPERATIONAL_ROLES,
   buildMonthsWorkingDays,
   currentMonthKey,
+  getOrderedOperationalRoles,
+  getOrderedRoleIds,
   getPeopleMap,
   getPersonList,
   todayIso,
@@ -109,16 +110,18 @@ export function MlInsightsPanel({
 
   const { picOptions, outletOptions, effectivePicFilter } = useMemo(() => {
     const rIds =
-      roleFilter === 'ALL' ? OPERATIONAL_ROLES.map((r) => r.id) : [roleFilter];
+      roleFilter === 'ALL' ? getOrderedRoleIds(roleConfigs) : [roleFilter];
     const pics = new Set<string>();
     const outlets = new Set<string>();
     for (const rId of rIds) {
       const cfg = roleConfigs[rId];
+      if (!cfg) continue;
       for (const p of getPersonList(cfg.outlets)) pics.add(p);
     }
     const validPic = picFilter !== 'ALL' && pics.has(picFilter) ? picFilter : 'ALL';
     for (const rId of rIds) {
       const cfg = roleConfigs[rId];
+      if (!cfg) continue;
       const pMap = getPeopleMap(cfg.outlets);
       if (validPic !== 'ALL') {
         for (const o of pMap[validPic] || []) outlets.add(o);
@@ -521,9 +524,9 @@ export function MlInsightsPanel({
               className="min-h-[38px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             >
               <option value="ALL">Semua Role (Gabungan)</option>
-              {OPERATIONAL_ROLES.map((r) => (
+              {getOrderedOperationalRoles(roleConfigs).map((r) => (
                 <option key={r.id} value={r.id}>
-                  {roleConfigs[r.id]?.label || r.label}
+                  {r.label}
                 </option>
               ))}
             </select>

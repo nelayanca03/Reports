@@ -13,8 +13,6 @@ import {
   DAY_ADJUSTMENT_TYPE_LABELS,
   LEAVE_STATUS_LABELS,
   LEAVE_TYPE_LABELS,
-  OPERATIONAL_ROLES,
-  ROLE_LABELS,
   buildMonthWorkingDays,
   buildMonthsWorkingDays,
   calcRecap,
@@ -26,7 +24,9 @@ import {
   getActiveTasksForDay,
   getAdjustmentForPersonDay,
   getEffectiveAssignResponse,
+  getOrderedRoleIds,
   getPersonList,
+  getRoleDisplayLabel,
   getSelectableMonths,
   getTaskInputType,
   getTaskTolerance,
@@ -262,7 +262,7 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
     : [];
 
   const targetRoles: OperationalRoleId[] =
-    roleFilter === 'ALL' ? OPERATIONAL_ROLES.map((r) => r.id) : [roleFilter];
+    roleFilter === 'ALL' ? getOrderedRoleIds(roleConfigs) : [roleFilter];
 
   const monthWorkingDayIndexMap = buildMonthWorkingDayIndexMap(baseWorkingDays);
 
@@ -616,7 +616,7 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
       requester_name: lr.requesterName,
       pic: (lr.requesterPic || lr.requesterName || '').trim().toUpperCase(),
       role_id: lr.requesterRole,
-      role_label: ROLE_LABELS[lr.requesterRole] || lr.requesterRole,
+      role_label: getRoleDisplayLabel(lr.requesterRole, roleConfigs),
       leave_type: lr.leaveType,
       leave_type_label: LEAVE_TYPE_LABELS[lr.leaveType] || lr.leaveType,
       date_from: lr.dateFrom,

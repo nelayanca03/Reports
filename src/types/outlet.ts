@@ -1,5 +1,6 @@
-export type AccountRole = 'admin' | 'stock_accounting' | 'gl' | 'accounting';
-export type OperationalRoleId = 'stock_accounting' | 'gl' | 'accounting';
+export type BuiltInOperationalRoleId = 'stock_accounting' | 'gl' | 'accounting';
+export type OperationalRoleId = string;
+export type AccountRole = 'admin' | OperationalRoleId;
 export type RecordPrefix = string;
 export type RecordDepartment = OperationalRoleId;
 export type FormulaType = 'daily_plus_1' | 'weekly_plus_1' | 'memo_month' | 'ref_task';

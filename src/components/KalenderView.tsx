@@ -29,7 +29,6 @@ import {
   CALENDAR_TIME_SLOTS,
   DAY_ADJUSTMENT_TYPE_LABELS,
   LEAVE_TYPE_LABELS,
-  ROLE_LABELS,
   canAccountEditPic,
   canAccountManageAssignEvent,
   canAccountManageCalendarAssigns,
@@ -41,9 +40,11 @@ import {
   fmtDateSlash,
   fmtDateWeekdayLong,
   getAccountPicUpper,
-  getEffectiveAssignResponse,
   getAssignableRolesForAccount,
+  getEffectiveAssignResponse,
   getMasterOutletOptions,
+  getOrderedRoleIds,
+  getRoleDisplayLabel,
   normalizeCalendarInterval,
   normalizeCalendarRecurrenceFreq,
   normalizeCalendarWeekdays,
@@ -60,7 +61,6 @@ import { KalenderDetailModal } from './kalender/KalenderDetailModal';
 import { KalenderFormModal } from './kalender/KalenderFormModal';
 import { KalenderGridViews } from './kalender/KalenderGridViews';
 import {
-  ALL_DEPARTMENTS,
   ASSIGN_TITLE_PRESETS,
   AssignTitleDropdownValue,
   AssignTitlePreset,
@@ -183,7 +183,10 @@ export function KalenderView({
   const today = todayIso();
   const isAdmin = account.role === 'admin';
   const canManageAssigns = canAccountManageCalendarAssigns(account);
-  const assignableRoles = useMemo(() => getAssignableRolesForAccount(account), [account]);
+  const assignableRoles = useMemo(
+    () => getAssignableRolesForAccount(account, roleConfigs),
+    [account, roleConfigs]
+  );
   const viewerPicUpper = getAccountPicUpper(account);
 
   const [viewMode, setViewMode] = useState<CalendarViewMode>('month');
@@ -442,7 +445,7 @@ export function KalenderView({
         const typeLabel = (
           DAY_ADJUSTMENT_TYPE_LABELS[occ.adjustment.type] || 'ADJUSTMENT HARI KERJA'
         ).toUpperCase();
-        const targetLabel = formatAdjustmentTargetShort(occ.adjustment, occ.roleIds);
+        const targetLabel = formatAdjustmentTargetShort(occ.adjustment, occ.roleIds, roleConfigs);
         pushItem({
           kind: 'adjustment',
           key: `adj_${occ.adjustment.id}_${occ.occurrenceDate}`,
@@ -463,7 +466,7 @@ export function KalenderView({
         visibleRange.end
       );
       if (canManageAssigns) {
-        const groupedItems = groupCalendarAssignOccurrences(expandedAssigns);
+        const groupedItems = groupCalendarAssignOccurrences(expandedAssigns, roleConfigs);
         for (const item of groupedItems) {
           pushItem(item);
         }
@@ -563,7 +566,7 @@ export function KalenderView({
   const liveSelectedItem = useMemo<CalendarGridItem | null>(() => {
     if (!selectedItem) return null;
     if (selectedItem.kind === 'adjustment') {
-      const roleOrder: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+      const roleOrder = getOrderedRoleIds(roleConfigs);
       let latestAdj = null;
       const latestRoles: OperationalRoleId[] = [];
       for (const rId of roleOrder) {
@@ -579,7 +582,7 @@ export function KalenderView({
       const typeLabel = (
         DAY_ADJUSTMENT_TYPE_LABELS[latestAdj.type] || 'ADJUSTMENT HARI KERJA'
       ).toUpperCase();
-      const targetLabel = formatAdjustmentTargetShort(latestAdj, latestRoles);
+      const targetLabel = formatAdjustmentTargetShort(latestAdj, latestRoles, roleConfigs);
       return {
         ...selectedItem,
         title: targetLabel ? `${typeLabel} — ${targetLabel}` : typeLabel,
@@ -608,7 +611,8 @@ export function KalenderView({
         if (latestGroup.length === 0) return null;
         const primary = latestGroup[0];
         const isRec = normalizeCalendarRecurrenceFreq(primary.repeatFreq) !== 'none';
-        const latestDivisions = ALL_DEPARTMENTS.filter((d) =>
+        const orderedRoles = getOrderedRoleIds(roleConfigs);
+        const latestDivisions = orderedRoles.filter((d) =>
           latestGroup.some((e) => (e.assignedDivision || e.assignedRole) === d)
         );
         return {
@@ -753,7 +757,7 @@ export function KalenderView({
       evt.assignedDivision || evt.assignedRole || 'stock_accounting';
     setFormAssignScope(isDiv ? 'division' : 'pic');
     const groupDivisions = isDiv
-      ? ALL_DEPARTMENTS.filter((d) =>
+      ? getOrderedRoleIds(roleConfigs).filter((d) =>
           sourceGroup.some((ev) => (ev.assignedDivision || ev.assignedRole) === d)
         )
       : [roleId];
@@ -1004,7 +1008,7 @@ export function KalenderView({
             };
           };
 
-          const divLabels = formatAssignDivisionTargetDetail(formAssignedDivisions);
+          const divLabels = formatAssignDivisionTargetDetail(formAssignedDivisions, roleConfigs);
 
           if (editingId) {
             const consumedIds = new Set<string>();
@@ -1445,9 +1449,9 @@ export function KalenderView({
   const displayedAssignCount = useMemo(
     () =>
       canManageAssigns
-        ? countGroupedAssignEvents(visibleAssignEvents)
+        ? countGroupedAssignEvents(visibleAssignEvents, roleConfigs)
         : visibleAssignEvents.length,
-    [canManageAssigns, visibleAssignEvents]
+    [canManageAssigns, visibleAssignEvents, roleConfigs]
   );
 
   return (
@@ -1559,7 +1563,7 @@ export function KalenderView({
                 <optgroup label="Assign Divisi">
                   {assignableRoles.map((rId) => (
                     <option key={`DIV|${rId}`} value={`DIV|${rId}`}>
-                      Divisi: {ROLE_LABELS[rId]}
+                      Divisi: {getRoleDisplayLabel(rId, roleConfigs)}
                     </option>
                   ))}
                 </optgroup>
@@ -1567,7 +1571,7 @@ export function KalenderView({
                   const group = assignablePics.filter((p) => p.roleId === rId);
                   if (group.length === 0) return null;
                   return (
-                    <optgroup key={rId} label={`PIC · ${ROLE_LABELS[rId]}`}>
+                    <optgroup key={rId} label={`PIC · ${getRoleDisplayLabel(rId, roleConfigs)}`}>
                       {group.map((opt) => (
                         <option
                           key={`${opt.roleId}|${opt.picUpper}`}
@@ -1683,6 +1687,7 @@ export function KalenderView({
         cursorDate={cursorDate}
         isAdmin={canManageAssigns}
         viewerPicUpper={viewerPicUpper}
+        roleConfigs={roleConfigs}
         monthGridDays={monthGridDays}
         weekDays={weekDays}
         itemsByDate={itemsByDate}
@@ -1698,6 +1703,7 @@ export function KalenderView({
       <KalenderBannerImage
         isAdmin={isAdmin}
         banners={bannerImages}
+        roleConfigs={roleConfigs}
         onAddBanner={onAddBannerImage}
         onUpdateBanner={onUpdateBannerImage}
         onDeleteBanner={onDeleteBannerImage}
@@ -1709,6 +1715,7 @@ export function KalenderView({
           today={today}
           isAdmin={canManageAssigns}
           viewerPicUpper={viewerPicUpper}
+          roleConfigs={roleConfigs}
           popupItems={itemsByDate.get(dayPopup.date) || []}
           onClose={() => setDayPopup(null)}
           onJumpToDayView={(date) => {
@@ -1729,6 +1736,7 @@ export function KalenderView({
         isAdmin={canManageSelectedAssign}
         viewerPicUpper={viewerPicUpper}
         viewerRole={account.role !== 'admin' ? account.role : undefined}
+        roleConfigs={roleConfigs}
         canRespondToAssign={canRespondToSelectedAssign}
         canRespondToVisit={canRespondToSelectedVisit}
         sameDayOtherVisits={sameDayOtherVisitsForSelected}
@@ -1749,6 +1757,7 @@ export function KalenderView({
         open={formOpen}
         isAdmin={canManageAssigns}
         assignableRoles={assignableRoles}
+        roleConfigs={roleConfigs}
         mode={formMode}
         editingId={editingId}
         busy={busy}
@@ -1837,6 +1846,7 @@ export function KalenderView({
         <KalenderAssignUploadModal
           open={uploadModalOpen}
           assignablePics={assignablePics}
+          roleConfigs={roleConfigs}
           onClose={() => setUploadModalOpen(false)}
           onBulkImport={handleBulkImportAssigns}
         />

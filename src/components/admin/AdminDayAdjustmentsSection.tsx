@@ -9,12 +9,12 @@ import {
 } from '../../types/outlet';
 import {
   DAY_ADJUSTMENT_TYPE_LABELS,
-  OPERATIONAL_ROLES,
   buildMonthWorkingDays,
   countAdjustedWorkingDays,
   countWorkingDaysInRange,
   fmtDate,
   fmtMonth,
+  getOrderedOperationalRoles,
   getRoleDisplayLabel,
   resolveAllAssignablePics,
   todayIso,
@@ -45,8 +45,6 @@ const ADJUSTMENT_TYPES: DayAdjustmentType[] = [
   'libur_nasional',
 ];
 
-const ALL_OPERATIONAL_ROLE_IDS: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
-
 type TargetMode = 'person' | 'division';
 
 function makeAdjustmentId(suffix = ''): string {
@@ -69,6 +67,8 @@ export function AdminDayAdjustmentsSection({
   onDeleteAllRolesAdjustment,
 }: AdminDayAdjustmentsSectionProps) {
   const today = todayIso();
+  const orderedRoles = useMemo(() => getOrderedOperationalRoles(roleConfigs), [roleConfigs]);
+  const allRoleIds = useMemo(() => orderedRoles.map((r) => r.id), [orderedRoles]);
   const manualAdjustments = useMemo(
     () => (config.dayAdjustments || []).filter((a) => !a.id.startsWith('leave_')),
     [config.dayAdjustments]
@@ -111,10 +111,10 @@ export function AdminDayAdjustmentsSection({
     }
     return Array.from(byKey.values()).sort(
       (a, b) =>
-        ALL_OPERATIONAL_ROLE_IDS.indexOf(a.roleId) - ALL_OPERATIONAL_ROLE_IDS.indexOf(b.roleId) ||
+        allRoleIds.indexOf(a.roleId) - allRoleIds.indexOf(b.roleId) ||
         a.picUpper.localeCompare(b.picUpper)
     );
-  }, [roleConfigs, accounts, suggestedPicNames, config.roleId]);
+  }, [roleConfigs, accounts, suggestedPicNames, config.roleId, allRoleIds]);
 
   const currentRolePicKeys = useMemo(
     () => allPicOptions.filter((p) => p.roleId === config.roleId).map((p) => `${p.roleId}|${p.picUpper}`),
@@ -153,12 +153,11 @@ export function AdminDayAdjustmentsSection({
     [selectedPicKeys, validPicKeySet]
   );
   const activeSelectedDivisions = useMemo(
-    () => selectedDivisions.filter((r) => ALL_OPERATIONAL_ROLE_IDS.includes(r)),
-    [selectedDivisions]
+    () => selectedDivisions.filter((r) => allRoleIds.includes(r)),
+    [selectedDivisions, allRoleIds]
   );
-  const allDivisionsSelected = ALL_OPERATIONAL_ROLE_IDS.every((r) =>
-    activeSelectedDivisions.includes(r)
-  );
+  const allDivisionsSelected =
+    allRoleIds.length > 0 && allRoleIds.every((r) => activeSelectedDivisions.includes(r));
 
   const resolvedFrom = dateExact || dateFrom || today;
   const resolvedTo = dateExact || dateTo || dateFrom || today;
@@ -220,14 +219,14 @@ export function AdminDayAdjustmentsSection({
         if (prev.length === 1) return prev;
         return prev.filter((r) => r !== roleId);
       }
-      return ALL_OPERATIONAL_ROLE_IDS.filter((r) => prev.includes(r) || r === roleId);
+      return allRoleIds.filter((r) => prev.includes(r) || r === roleId);
     });
   };
 
   const handleToggleAllDivisions = () => {
     setSelectedDivisions((prev) => {
-      const isAll = ALL_OPERATIONAL_ROLE_IDS.every((r) => prev.includes(r));
-      return isAll ? [config.roleId] : [...ALL_OPERATIONAL_ROLE_IDS];
+      const isAll = allRoleIds.length > 0 && allRoleIds.every((r) => prev.includes(r));
+      return isAll ? [config.roleId] : [...allRoleIds];
     });
   };
 
@@ -465,7 +464,7 @@ export function AdminDayAdjustmentsSection({
               </div>
             ) : (
               <div className="max-h-52 space-y-2.5 overflow-y-auto rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900">
-                {OPERATIONAL_ROLES.map((roleMeta) => {
+                {orderedRoles.map((roleMeta) => {
                   const rolePics = allPicOptions.filter((p) => p.roleId === roleMeta.id);
                   if (rolePics.length === 0) return null;
                   return (
@@ -537,7 +536,7 @@ export function AdminDayAdjustmentsSection({
                 />
                 <span>Semua Divisi (All Divisi)</span>
               </label>
-              {OPERATIONAL_ROLES.map((roleMeta) => {
+              {orderedRoles.map((roleMeta) => {
                 const checked = activeSelectedDivisions.includes(roleMeta.id);
                 return (
                   <label

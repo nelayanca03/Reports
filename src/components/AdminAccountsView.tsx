@@ -4,6 +4,7 @@ import { BOOTSTRAPPED_ADMIN_EMAIL } from '../firebase';
 import { AccountProfile, AccountRole, OperationalRoleId, RecordPrefix, RoleConfig } from '../types/outlet';
 import {
   formatYymmFromIsoDate,
+  getOrderedOperationalRoles,
   getRoleDisplayLabel,
   getRoleRefPrefix,
   isValidRecordPrefix,
@@ -34,11 +35,7 @@ export function AdminAccountsView({
   onSaveAccount,
   onDeleteAccount,
 }: AdminAccountsViewProps) {
-  const saLabel = getRoleDisplayLabel('stock_accounting', roleConfigs);
-  const glLabel = getRoleDisplayLabel('gl', roleConfigs);
-  const accLabel = getRoleDisplayLabel('accounting', roleConfigs);
-  const saPrefix = getRoleRefPrefix('stock_accounting', roleConfigs);
-  const glPrefix = getRoleRefPrefix('gl', roleConfigs);
+  const orderedRoles = useMemo(() => getOrderedOperationalRoles(roleConfigs), [roleConfigs]);
   const accPrefix = getRoleRefPrefix('accounting', roleConfigs);
 
   const presetPrefixes = useMemo(() => {
@@ -49,11 +46,12 @@ export function AdminAccountsView({
       seen.add(value);
       list.push({ value, label });
     };
-    addPreset(accPrefix, `${accPrefix} (${accLabel})`);
-    addPreset(saPrefix, `${saPrefix} (${saLabel})`);
-    addPreset(glPrefix, `${glPrefix} (${glLabel})`);
+    addPreset(accPrefix, `${accPrefix} (${getRoleDisplayLabel('accounting', roleConfigs)})`);
+    for (const r of orderedRoles) {
+      addPreset(r.refPrefix, `${r.refPrefix} (${r.label})`);
+    }
     return list;
-  }, [accPrefix, accLabel, saPrefix, saLabel, glPrefix, glLabel]);
+  }, [accPrefix, orderedRoles, roleConfigs]);
 
   const previewYymm = useMemo(() => {
     try {
@@ -292,9 +290,11 @@ export function AdminAccountsView({
               }}
               className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-900 disabled:opacity-60 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             >
-              <option value="stock_accounting">{saLabel}</option>
-              <option value="gl">{glLabel}</option>
-              <option value="accounting">{accLabel}</option>
+              {orderedRoles.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.label}
+                </option>
+              ))}
               {isPrimaryAdmin && <option value="admin">Admin</option>}
             </select>
           </div>
@@ -434,9 +434,11 @@ export function AdminAccountsView({
                               }
                               className="min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                             >
-                              <option value="stock_accounting">{saLabel}</option>
-                              <option value="gl">{glLabel}</option>
-                              <option value="accounting">{accLabel}</option>
+                              {orderedRoles.map((r) => (
+                                <option key={r.id} value={r.id}>
+                                  {r.label}
+                                </option>
+                              ))}
                               {isPrimaryAdmin && <option value="admin">Admin</option>}
                             </select>
                           ) : (

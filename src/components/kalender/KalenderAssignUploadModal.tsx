@@ -9,11 +9,17 @@ import {
   parseCsvRows,
   parseXlsxRows,
 } from '../../utils/assignImportExport';
-import { AssignablePicOption, ROLE_LABELS, fmtDateSlash } from '../../utils/outletLogic';
+import { OperationalRoleId, RoleConfig } from '../../types/outlet';
+import {
+  AssignablePicOption,
+  fmtDateSlash,
+  getRoleDisplayLabel,
+} from '../../utils/outletLogic';
 
 interface KalenderAssignUploadModalProps {
   open: boolean;
   assignablePics: AssignablePicOption[];
+  roleConfigs?: Record<OperationalRoleId, RoleConfig>;
   onClose: () => void;
   onBulkImport: (rows: ParsedAssignImportRow[]) => Promise<number>;
 }
@@ -21,6 +27,7 @@ interface KalenderAssignUploadModalProps {
 export function KalenderAssignUploadModal({
   open,
   assignablePics,
+  roleConfigs,
   onClose,
   onBulkImport,
 }: KalenderAssignUploadModalProps) {
@@ -261,7 +268,7 @@ export function KalenderAssignUploadModal({
                               )}
                             </td>
                             <td className="whitespace-nowrap px-3 py-1.5 text-slate-600 dark:text-slate-300">
-                              {ROLE_LABELS[row.assignedRole] || row.assignedRole}
+                              {getRoleDisplayLabel(row.assignedRole, roleConfigs)}
                             </td>
                             <td className="whitespace-nowrap px-3 py-1.5 font-mono">
                               {row.assignedOutlet || '—'}

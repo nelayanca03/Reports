@@ -14,9 +14,11 @@ import {
   WorkingDayAdjustment,
 } from '../../types/outlet';
 import {
-  ROLE_LABELS,
   getAccountPicUpper,
+  getOrderedRoleIds,
+  getRoleDisplayLabel,
   getVisitEntries,
+  isValidRoleId,
   parseUtcDate,
   resolveAccountPic,
   shiftIsoDays,
@@ -69,7 +71,8 @@ export const DAY_ADJUSTMENT_SHORT_LABELS: Record<DayAdjustmentType, string> = {
 
 export function formatAdjustmentTargetShort(
   adjustment: WorkingDayAdjustment,
-  roleIds: OperationalRoleId[]
+  roleIds: OperationalRoleId[],
+  roleConfigs?: Partial<Record<OperationalRoleId, RoleConfig>>
 ): string {
   if (adjustment.scope === 'person') {
     return (adjustment.pic || '').trim().toUpperCase();
@@ -78,7 +81,7 @@ export function formatAdjustmentTargetShort(
     return 'SEMUA DIVISI';
   }
   if (roleIds.length === 0) return 'DIVISI';
-  return roleIds.map((r) => (ROLE_LABELS[r] || r).toUpperCase()).join(', ');
+  return roleIds.map((r) => getRoleDisplayLabel(r, roleConfigs).toUpperCase()).join(', ');
 }
 
 export function formatTimeAmPm(timeHm: string): string {
@@ -93,29 +96,48 @@ export function formatTimeAmPm(timeHm: string): string {
   return minutes === '00' ? `${hour12} ${period}` : `${hour12}:${minutes} ${period}`;
 }
 
-export function isAllDivisions(divisions: OperationalRoleId[]): boolean {
-  return ALL_DEPARTMENTS.every((d) => divisions.includes(d));
+export function isAllDivisions(
+  divisions: OperationalRoleId[],
+  roleConfigs?: Partial<Record<OperationalRoleId, RoleConfig>>
+): boolean {
+  const allRoles = getOrderedRoleIds(roleConfigs);
+  return allRoles.length > 0 && allRoles.every((d) => divisions.includes(d));
 }
 
-export function formatAssignDivisionTargetShort(divisions: OperationalRoleId[]): string {
+export function formatAssignDivisionTargetShort(
+  divisions: OperationalRoleId[],
+  roleConfigs?: Partial<Record<OperationalRoleId, RoleConfig>>
+): string {
   if (divisions.length === 0) return '';
-  if (isAllDivisions(divisions)) return 'SEMUA DIVISI';
-  return ALL_DEPARTMENTS.filter((d) => divisions.includes(d))
-    .map((d) => (ROLE_LABELS[d] || d).toUpperCase())
-    .join(', ');
+  if (isAllDivisions(divisions, roleConfigs)) return 'SEMUA DIVISI';
+  const allRoles = getOrderedRoleIds(roleConfigs);
+  const ordered = [
+    ...allRoles.filter((d) => divisions.includes(d)),
+    ...divisions.filter((d) => !allRoles.includes(d)),
+  ];
+  return ordered.map((d) => getRoleDisplayLabel(d, roleConfigs).toUpperCase()).join(', ');
 }
 
-export function formatAssignDivisionTargetDetail(divisions: OperationalRoleId[]): string {
+export function formatAssignDivisionTargetDetail(
+  divisions: OperationalRoleId[],
+  roleConfigs?: Partial<Record<OperationalRoleId, RoleConfig>>
+): string {
   if (divisions.length === 0) return '—';
-  if (isAllDivisions(divisions)) {
-    return `Semua Divisi (${ALL_DEPARTMENTS.map((d) => ROLE_LABELS[d] || d).join(', ')})`;
+  const allRoles = getOrderedRoleIds(roleConfigs);
+  if (isAllDivisions(divisions, roleConfigs)) {
+    return `Semua Divisi (${allRoles.map((d) => getRoleDisplayLabel(d, roleConfigs)).join(', ')})`;
   }
-  return ALL_DEPARTMENTS.filter((d) => divisions.includes(d))
-    .map((d) => ROLE_LABELS[d] || d)
-    .join(', ');
+  const ordered = [
+    ...allRoles.filter((d) => divisions.includes(d)),
+    ...divisions.filter((d) => !allRoles.includes(d)),
+  ];
+  return ordered.map((d) => getRoleDisplayLabel(d, roleConfigs)).join(', ');
 }
 
-export function formatGridItemTitle(item: CalendarGridItem): string {
+export function formatGridItemTitle(
+  item: CalendarGridItem,
+  roleConfigs?: Partial<Record<OperationalRoleId, RoleConfig>>
+): string {
   if (item.kind === 'leave') {
     const tag = LEAVE_SHORT_LABELS[item.leave.leaveType] || 'CUTI';
     const pic = (item.leave.requesterPic || item.leave.requesterName || '').trim().toUpperCase();
@@ -123,7 +145,7 @@ export function formatGridItemTitle(item: CalendarGridItem): string {
   }
   if (item.kind === 'adjustment') {
     const tag = DAY_ADJUSTMENT_SHORT_LABELS[item.adjustment.type] || 'ADJUSTMENT';
-    const target = formatAdjustmentTargetShort(item.adjustment, item.roleIds);
+    const target = formatAdjustmentTargetShort(item.adjustment, item.roleIds, roleConfigs);
     return target ? `${tag} - ${target}` : tag;
   }
   if (item.kind === 'personal') return item.title;
@@ -135,7 +157,7 @@ export function formatGridItemTitle(item: CalendarGridItem): string {
   const outlet = (item.event.assignedOutlet || '').trim();
   const baseTitle = outlet ? `${outlet}-${item.title}` : item.title;
   if (item.groupedDivisions && item.groupedDivisions.length > 1) {
-    const targetShort = formatAssignDivisionTargetShort(item.groupedDivisions);
+    const targetShort = formatAssignDivisionTargetShort(item.groupedDivisions, roleConfigs);
     if (targetShort) {
       return `${baseTitle} (${targetShort})`;
     }
@@ -143,9 +165,14 @@ export function formatGridItemTitle(item: CalendarGridItem): string {
   return baseTitle;
 }
 
-export function formatGridItemChipLabel(item: CalendarGridItem): string {
-  if (item.kind === 'leave' || item.kind === 'adjustment') return formatGridItemTitle(item);
-  return `${formatTimeAmPm(item.startTime)} ${formatGridItemTitle(item)}`;
+export function formatGridItemChipLabel(
+  item: CalendarGridItem,
+  roleConfigs?: Partial<Record<OperationalRoleId, RoleConfig>>
+): string {
+  if (item.kind === 'leave' || item.kind === 'adjustment') {
+    return formatGridItemTitle(item, roleConfigs);
+  }
+  return `${formatTimeAmPm(item.startTime)} ${formatGridItemTitle(item, roleConfigs)}`;
 }
 
 export interface PersonalReminderFormPayload {
@@ -256,8 +283,14 @@ export function groupCalendarAssignOccurrences(
     event: CalendarEvent;
     occurrenceDate: string;
     isRecurring: boolean;
-  }>
+  }>,
+  roleConfigs?: Partial<Record<OperationalRoleId, RoleConfig>>
 ): Array<Extract<CalendarGridItem, { kind: 'assign' }>> {
+  const orderedRoles = getOrderedRoleIds(roleConfigs);
+  const roleRank = (r: OperationalRoleId) => {
+    const idx = orderedRoles.indexOf(r);
+    return idx >= 0 ? idx : orderedRoles.length + 10;
+  };
   type DivisionBucket = {
     occurrenceDate: string;
     isRecurring: boolean;
@@ -278,7 +311,7 @@ export function groupCalendarAssignOccurrences(
       | OperationalRoleId
       | undefined;
 
-    if (!isDivAssign || !divRole || !ALL_DEPARTMENTS.includes(divRole)) {
+    if (!isDivAssign || !divRole || !isValidRoleId(divRole)) {
       orderedEntries.push({
         kind: 'single',
         item: {
@@ -318,9 +351,14 @@ export function groupCalendarAssignOccurrences(
     const sortedEvents = [...bucket.events].sort((a, b) => {
       const aRole = (a.assignedDivision || a.assignedRole || 'stock_accounting') as OperationalRoleId;
       const bRole = (b.assignedDivision || b.assignedRole || 'stock_accounting') as OperationalRoleId;
-      return ALL_DEPARTMENTS.indexOf(aRole) - ALL_DEPARTMENTS.indexOf(bRole);
+      return roleRank(aRole) - roleRank(bRole) || aRole.localeCompare(bRole);
     });
-    const groupedDivisions = ALL_DEPARTMENTS.filter((d) => bucket.divisions.has(d));
+    const groupedDivisions = [
+      ...orderedRoles.filter((d) => bucket.divisions.has(d)),
+      ...Array.from(bucket.divisions)
+        .filter((d) => !orderedRoles.includes(d))
+        .sort(),
+    ];
     const primary = sortedEvents[0];
     const isGrouped = sortedEvents.length > 1;
     return {
@@ -338,13 +376,17 @@ export function groupCalendarAssignOccurrences(
   });
 }
 
-export function countGroupedAssignEvents(events: CalendarEvent[]): number {
+export function countGroupedAssignEvents(
+  events: CalendarEvent[],
+  roleConfigs?: Partial<Record<OperationalRoleId, RoleConfig>>
+): number {
   return groupCalendarAssignOccurrences(
     events.map((event) => ({
       event,
       occurrenceDate: event.date,
       isRecurring: false,
-    }))
+    })),
+    roleConfigs
   ).length;
 }
 
@@ -361,7 +403,7 @@ export function expandManualVisitsForRange(
   const items: Array<Extract<CalendarGridItem, { kind: 'visit' }>> = [];
   const seenKeys = new Set<string>();
 
-  for (const rId of ALL_DEPARTMENTS) {
+  for (const rId of getOrderedRoleIds(roleConfigs)) {
     const ws = visitWorkspaces[rId];
     if (!ws?.visit) continue;
     const outlets = roleConfigs[rId]?.outlets || [];

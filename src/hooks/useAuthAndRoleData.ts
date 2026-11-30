@@ -24,7 +24,11 @@ import {
   DEFAULT_START,
   LEGACY_STORAGE_KEY,
   buildOutletsByPicMap,
+  createDefaultCustomRoleConfig,
   currentMonthKey,
+  getOrderedRoleIds,
+  getRoleDisplayLabel,
+  getRoleRefPrefix,
   getSelectableMonths,
   isAccountLeaveApprover,
   isValidRecordPrefix,
@@ -75,10 +79,19 @@ export function useAuthAndRoleData() {
 
   const effectiveRoleId: OperationalRoleId =
     currentAccount?.role === 'admin'
-      ? activeRoleId
+      ? roleConfigs[activeRoleId]
+        ? activeRoleId
+        : 'stock_accounting'
       : (currentAccount?.role as OperationalRoleId) || 'stock_accounting';
 
-  const activeConfig = roleConfigs[effectiveRoleId] || DEFAULT_ROLE_CONFIGS[effectiveRoleId];
+  const activeConfig =
+    roleConfigs[effectiveRoleId] ||
+    DEFAULT_ROLE_CONFIGS[effectiveRoleId] ||
+    createDefaultCustomRoleConfig({
+      roleId: effectiveRoleId,
+      label: getRoleDisplayLabel(effectiveRoleId, roleConfigs),
+      refPrefix: getRoleRefPrefix(effectiveRoleId, roleConfigs),
+    });
   const isAdminAccount = currentAccount?.role === 'admin';
 
   const maxAdminOpenMonth = useMemo(() => {
@@ -385,10 +398,17 @@ export function useAuthAndRoleData() {
   );
 
   const effectiveRoleConfigs = useMemo<Record<OperationalRoleId, RoleConfig>>(() => {
-    const roles: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+    const roles = getOrderedRoleIds(roleConfigs);
     const merged = {} as Record<OperationalRoleId, RoleConfig>;
     for (const rId of roles) {
-      const base = roleConfigs[rId] || DEFAULT_ROLE_CONFIGS[rId];
+      const base =
+        roleConfigs[rId] ||
+        DEFAULT_ROLE_CONFIGS[rId] ||
+        createDefaultCustomRoleConfig({
+          roleId: rId,
+          label: getRoleDisplayLabel(rId, roleConfigs),
+          refPrefix: getRoleRefPrefix(rId, roleConfigs),
+        });
       merged[rId] = {
         ...base,
         dayAdjustments: mergeApprovedLeavesIntoDayAdjustments(
@@ -403,7 +423,9 @@ export function useAuthAndRoleData() {
   }, [roleConfigs, leaveRequests]);
 
   const effectiveActiveConfig =
-    effectiveRoleConfigs[effectiveRoleId] || DEFAULT_ROLE_CONFIGS[effectiveRoleId];
+    effectiveRoleConfigs[effectiveRoleId] ||
+    DEFAULT_ROLE_CONFIGS[effectiveRoleId] ||
+    activeConfig;
 
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
@@ -465,6 +487,8 @@ export function useAuthAndRoleData() {
 
   const {
     saveRoleConfig,
+    createRoleConfig,
+    deleteCustomRole,
     saveMasterOutletsAllRoles,
     saveLeaveApprovalFlow,
     saveOpenUntilMonthAllRoles,
@@ -553,6 +577,8 @@ export function useAuthAndRoleData() {
     saveVisitDay,
     saveManualVisitReturnTime,
     saveRoleConfig,
+    createRoleConfig,
+    deleteCustomRole,
     saveMasterOutletsAllRoles,
     saveLeaveApprovalFlow,
     saveOpenUntilMonthAllRoles,

@@ -11,13 +11,13 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
-import { CalendarEvent } from '../types/outlet';
+import { CalendarEvent, OperationalRoleId, RoleConfig } from '../types/outlet';
 import {
   AssignNotificationItem,
   AssignNotificationManualVisitRef,
-  ROLE_LABELS,
   fmtDateTimeWithSeconds,
   fmtDateWeekdayLong,
+  getRoleDisplayLabel,
 } from '../utils/outletLogic';
 import { formatAssignDivisionTargetShort } from './kalender/calendarUtils';
 
@@ -25,6 +25,7 @@ interface AssignNotificationBannerProps {
   notifications: AssignNotificationItem[];
   isAdmin?: boolean;
   sessionKey?: string;
+  roleConfigs?: Record<OperationalRoleId, RoleConfig>;
   onOpenEvent: (event: CalendarEvent, occurrenceDate: string) => void;
   onOpenManualVisit?: (visit: AssignNotificationManualVisitRef) => void;
 }
@@ -33,6 +34,7 @@ export function AssignNotificationBanner({
   notifications,
   isAdmin = false,
   sessionKey = '',
+  roleConfigs,
   onOpenEvent,
   onOpenManualVisit,
 }: AssignNotificationBannerProps) {
@@ -191,11 +193,11 @@ export function AssignNotificationBanner({
           const itemDismissible = canCloseItem(item);
           const divisionBadgeLabel =
             !isManualVisit && item.groupedDivisions && item.groupedDivisions.length > 0
-              ? formatAssignDivisionTargetShort(item.groupedDivisions)
+              ? formatAssignDivisionTargetShort(item.groupedDivisions, roleConfigs)
               : !isManualVisit && evt.assignScope === 'division'
                 ? `Divisi ${
                     evt.assignedDivision
-                      ? ROLE_LABELS[evt.assignedDivision] || evt.assignedDivision
+                      ? getRoleDisplayLabel(evt.assignedDivision, roleConfigs)
                       : ''
                   }`
                 : '';
@@ -300,7 +302,7 @@ export function AssignNotificationBanner({
                   {isManualVisit && item.manualVisit ? (
                     <>
                       <span>PIC: {item.manualVisit.person}</span>
-                      <span>· {ROLE_LABELS[item.manualVisit.roleId] || item.manualVisit.roleId}</span>
+                      <span>· {getRoleDisplayLabel(item.manualVisit.roleId, roleConfigs)}</span>
                     </>
                   ) : (
                     <>

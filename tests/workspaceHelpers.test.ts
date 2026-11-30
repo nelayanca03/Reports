@@ -6,17 +6,24 @@ import {
   buildOutletsByPicMap,
   canAccountEditPic,
   canEditOutletDay,
+  createDefaultCustomRoleConfig,
   filterAndSortSavedRecords,
   formatReferenceCode,
   formatYymmFromIsoDate,
+  getAssignableRolesForAccount,
+  getOrderedOperationalRoles,
   getRoleDisplayLabel,
   getRoleRefPrefix,
   getVisitEntries,
+  isBuiltInRoleId,
   isValidRecordPrefix,
+  isValidRoleId,
   mergeWorkspaceStates,
   normalizeRecordPrefix,
   resolveAccountPic,
   resolveAuthorizedRecordPrefix,
+  slugifyRoleId,
+  suggestPrefixFromRoleLabel,
 } from '../src/utils/outletLogic';
 
 const OUTLETS: OutletAssignment[] = [
@@ -235,4 +242,67 @@ describe('workspace helpers: PIC, visits, records, and locking', () => {
     assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-19', '2026-11-25', true), true);
     assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-24', '2026-11-25', true), true);
   });
+
+  it('supports adding custom operational roles with custom reference prefixes end-to-end', () => {
+    assert.equal(isValidRoleId('tax_audit'), true);
+    assert.equal(isValidRoleId('admin'), false);
+    assert.equal(isValidRoleId('all'), false);
+    assert.equal(isValidRoleId('1invalid'), false);
+    assert.equal(isBuiltInRoleId('stock_accounting'), true);
+    assert.equal(isBuiltInRoleId('tax_audit'), false);
+    assert.equal(slugifyRoleId('Tax & Audit Divisi'), 'tax_audit_divisi');
+    assert.equal(suggestPrefixFromRoleLabel('Tax & Audit'), 'TA');
+    assert.equal(suggestPrefixFromRoleLabel('Finance'), 'FIN');
+
+    const taxConfig = createDefaultCustomRoleConfig({
+      roleId: 'tax_audit',
+      label: 'Tax & Audit',
+      refPrefix: 'TAX',
+      baseConfig: {
+        start: '2026-11-01',
+        ndays: 25,
+        masterOutlets: ['NKPM'],
+        openUntilMonth: '2026-11',
+      },
+    });
+    const extendedConfigs = {
+      ...DEFAULT_ROLE_CONFIGS,
+      tax_audit: taxConfig,
+    };
+
+    const ordered = getOrderedOperationalRoles(extendedConfigs);
+    assert.deepEqual(
+      ordered.map((r) => r.id),
+      ['stock_accounting', 'gl', 'accounting', 'tax_audit']
+    );
+    assert.equal(getRoleDisplayLabel('tax_audit', extendedConfigs), 'Tax & Audit');
+    assert.equal(getRoleRefPrefix('tax_audit', extendedConfigs), 'TAX');
+
+    assert.deepEqual(
+      resolveAuthorizedRecordPrefix({ role: 'tax_audit' }, 'gl', extendedConfigs),
+      { prefix: 'TAX', department: 'tax_audit' }
+    );
+    assert.deepEqual(
+      resolveAuthorizedRecordPrefix(
+        { role: 'accounting', refPrefix: 'TAX' },
+        'stock_accounting',
+        extendedConfigs
+      ),
+      { prefix: 'TAX', department: 'tax_audit' }
+    );
+    assert.deepEqual(
+      resolveAuthorizedRecordPrefix({ role: 'admin' }, 'tax_audit', extendedConfigs),
+      { prefix: 'TAX', department: 'tax_audit' }
+    );
+
+    assert.deepEqual(
+      getAssignableRolesForAccount({ role: 'admin' }, extendedConfigs),
+      ['stock_accounting', 'gl', 'accounting', 'tax_audit']
+    );
+    assert.deepEqual(
+      getAssignableRolesForAccount({ role: 'accounting' }, extendedConfigs),
+      ['stock_accounting', 'gl', 'tax_audit']
+    );
+  });
 });
+

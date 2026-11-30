@@ -20,8 +20,10 @@
         },
         "role": {
           "type": "string",
-          "enum": ["admin", "stock_accounting", "gl", "accounting"],
-          "description": "Assigned RBAC role"
+          "pattern": "^(admin|[a-z][a-z0-9_]{1,29})$",
+          "minLength": 2,
+          "maxLength": 30,
+          "description": "Assigned RBAC role (admin or built-in/custom operational role ID)"
         },
         "picName": {
           "type": "string",
@@ -125,8 +127,10 @@
       "properties": {
         "roleId": {
           "type": "string",
-          "enum": ["stock_accounting", "gl", "accounting"],
-          "description": "Operational role identifier"
+          "pattern": "^[a-z][a-z0-9_]{1,29}$",
+          "minLength": 2,
+          "maxLength": 30,
+          "description": "Operational role identifier (built-in or Admin-created custom role)"
         },
         "label": {
           "type": "string",
@@ -202,7 +206,9 @@
       "properties": {
         "roleId": {
           "type": "string",
-          "enum": ["stock_accounting", "gl", "accounting"],
+          "pattern": "^[a-z][a-z0-9_]{1,29}$",
+          "minLength": 2,
+          "maxLength": 30,
           "description": "Operational role identifier"
         },
         "ent": {
@@ -234,7 +240,9 @@
       "properties": {
         "roleId": {
           "type": "string",
-          "enum": ["stock_accounting", "gl", "accounting"],
+          "pattern": "^[a-z][a-z0-9_]{1,29}$",
+          "minLength": 2,
+          "maxLength": 30,
           "description": "Operational role identifier"
         },
         "monthKey": {
@@ -291,12 +299,16 @@
         },
         "userRole": {
           "type": "string",
-          "enum": ["admin", "stock_accounting", "gl", "accounting"],
+          "pattern": "^(admin|[a-z][a-z0-9_]{1,29})$",
+          "minLength": 2,
+          "maxLength": 30,
           "description": "Account role of the user"
         },
         "roleId": {
           "type": "string",
-          "enum": ["stock_accounting", "gl", "accounting"],
+          "pattern": "^[a-z][a-z0-9_]{1,29}$",
+          "minLength": 2,
+          "maxLength": 30,
           "description": "Target operational workspace role ID"
         },
         "roleLabel": {
@@ -458,7 +470,9 @@
         },
         "assignedRole": {
           "type": "string",
-          "enum": ["stock_accounting", "gl", "accounting"],
+          "pattern": "^[a-z][a-z0-9_]{1,29}$",
+          "minLength": 2,
+          "maxLength": 30,
           "description": "Operational role/division of the assigned PIC or division for visit synchronization"
         },
         "assignedOutlet": {
@@ -702,7 +716,9 @@
         },
         "department": {
           "type": "string",
-          "enum": ["stock_accounting", "gl", "accounting"]
+          "pattern": "^[a-z][a-z0-9_]{1,29}$",
+          "minLength": 2,
+          "maxLength": 30
         },
         "date": {
           "type": "string",
@@ -898,7 +914,9 @@
         },
         "requesterRole": {
           "type": "string",
-          "enum": ["admin", "stock_accounting", "gl", "accounting"]
+          "pattern": "^(admin|[a-z][a-z0-9_]{1,29})$",
+          "minLength": 2,
+          "maxLength": 30
         },
         "leaveType": {
           "type": "string",
@@ -986,7 +1004,7 @@
     },
     "/roleConfigs/{roleId}": {
       "schema": { "$ref": "#/entities/RoleConfig" },
-      "description": "Task and outlet definitions per operational role (stock_accounting, gl, accounting)"
+      "description": "Task, outlet, and reference prefix definitions per operational role (built-in and Admin-added custom roles)"
     },
     "/roleWorkspaces/{roleId}": {
       "schema": { "$ref": "#/entities/RoleWorkspace" },

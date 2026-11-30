@@ -8,6 +8,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { MouseEvent } from 'react';
+import { OperationalRoleId, RoleConfig } from '../../types/outlet';
 import {
   CALENDAR_TIME_SLOTS,
   fmtDateWeekdayLong,
@@ -28,6 +29,7 @@ interface KalenderGridViewsProps {
   cursorDate: string;
   isAdmin: boolean;
   viewerPicUpper: string;
+  roleConfigs?: Record<OperationalRoleId, RoleConfig>;
   monthGridDays: string[];
   weekDays: string[];
   itemsByDate: Map<string, CalendarGridItem[]>;
@@ -127,6 +129,7 @@ export function KalenderGridViews({
   cursorDate,
   isAdmin,
   viewerPicUpper,
+  roleConfigs,
   monthGridDays,
   weekDays,
   itemsByDate,
@@ -274,7 +277,7 @@ export function KalenderGridViews({
                       <button
                         key={item.key}
                         type="button"
-                        title={formatGridItemTitle(item)}
+                        title={formatGridItemTitle(item, roleConfigs)}
                         onClick={(e) => {
                           e.stopPropagation();
                           onSelectItem(item);
@@ -289,7 +292,7 @@ export function KalenderGridViews({
                           </span>
                         )}
                         <span className={`min-w-0 flex-1 truncate font-medium ${styles.titleClass}`}>
-                          {formatGridItemTitle(item)}
+                          {formatGridItemTitle(item, roleConfigs)}
                         </span>
                         {renderTrailingIcon(item)}
                       </button>
@@ -378,7 +381,7 @@ export function KalenderGridViews({
                             className={`flex w-full items-center gap-1 rounded-md border px-1.5 py-1 text-left text-[11px] transition-colors ${styles.buttonClass}`}
                           >
                             <span className={`min-w-0 flex-1 truncate ${styles.titleClass}`}>
-                              {formatGridItemTitle(item)}
+                              {formatGridItemTitle(item, roleConfigs)}
                             </span>
                             {renderTrailingIcon(item)}
                           </button>
@@ -425,7 +428,7 @@ export function KalenderGridViews({
                                 <button
                                   key={item.key}
                                   type="button"
-                                  title={formatGridItemTitle(item)}
+                                  title={formatGridItemTitle(item, roleConfigs)}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     onSelectItem(item);
@@ -440,7 +443,7 @@ export function KalenderGridViews({
                                   <span
                                     className={`min-w-0 flex-1 truncate font-medium ${styles.titleClass}`}
                                   >
-                                    {formatGridItemTitle(item)}
+                                    {formatGridItemTitle(item, roleConfigs)}
                                   </span>
                                   {renderTrailingIcon(item)}
                                 </button>
@@ -497,7 +500,7 @@ export function KalenderGridViews({
                   onClick={() => onSelectItem(item)}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-xs transition-colors ${styles.buttonClass}`}
                 >
-                  <span className={styles.titleClass}>{formatGridItemTitle(item)}</span>
+                  <span className={styles.titleClass}>{formatGridItemTitle(item, roleConfigs)}</span>
                   {renderTrailingIcon(item)}
                 </button>
               );
@@ -545,7 +548,7 @@ export function KalenderGridViews({
                         {formatTimeAmPm(item.startTime)}
                       </span>
                       <span className={`font-semibold ${styles.titleClass}`}>
-                        {formatGridItemTitle(item)}
+                        {formatGridItemTitle(item, roleConfigs)}
                       </span>
                       {renderTrailingIcon(item)}
                     </button>

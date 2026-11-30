@@ -39,6 +39,7 @@ import {
   isSunday,
   isValidCalendarReturnTime,
   isValidCalendarStartTime,
+  isValidRoleId,
   normalizeCalendarInterval,
   normalizeCalendarRecurrenceFreq,
   normalizeCalendarVisibleTo,
@@ -110,17 +111,17 @@ export function useCalendarAndRecordsActions({
         input.assignScope === 'division' ? 'division' : 'pic';
       const assignedRole: OperationalRoleId =
         assignScope === 'division'
-          ? input.assignedDivision === 'gl' || input.assignedDivision === 'accounting'
+          ? isValidRoleId(input.assignedDivision)
             ? input.assignedDivision
             : 'stock_accounting'
-          : input.assignedRole === 'gl' || input.assignedRole === 'accounting'
+          : isValidRoleId(input.assignedRole)
             ? input.assignedRole
             : 'stock_accounting';
 
-      const allowedRoles = getAssignableRolesForAccount(currentAccount);
+      const allowedRoles = getAssignableRolesForAccount(currentAccount, roleConfigs);
       if (!allowedRoles.includes(assignedRole)) {
         throw new Error(
-          'Akun Accounting hanya dapat mengatur assign untuk divisi Stock Accounting atau GL.'
+          'Akun Accounting tidak dapat mengatur assign untuk divisi Accounting sendiri.'
         );
       }
 
@@ -203,7 +204,7 @@ export function useCalendarAndRecordsActions({
       }
       return eventId;
     },
-    [currentAccount]
+    [currentAccount, roleConfigs]
   );
 
   const updateCalendarEvent = useCallback(
@@ -261,17 +262,17 @@ export function useCalendarAndRecordsActions({
         input.assignScope === 'division' ? 'division' : 'pic';
       const assignedRole: OperationalRoleId =
         assignScope === 'division'
-          ? input.assignedDivision === 'gl' || input.assignedDivision === 'accounting'
+          ? isValidRoleId(input.assignedDivision)
             ? input.assignedDivision
             : 'stock_accounting'
-          : input.assignedRole === 'gl' || input.assignedRole === 'accounting'
+          : isValidRoleId(input.assignedRole)
             ? input.assignedRole
             : 'stock_accounting';
 
-      const allowedRoles = getAssignableRolesForAccount(currentAccount);
+      const allowedRoles = getAssignableRolesForAccount(currentAccount, roleConfigs);
       if (!allowedRoles.includes(assignedRole)) {
         throw new Error(
-          'Akun Accounting hanya dapat mengatur assign untuk divisi Stock Accounting atau GL.'
+          'Akun Accounting tidak dapat mengatur assign untuk divisi Accounting sendiri.'
         );
       }
 
@@ -367,7 +368,7 @@ export function useCalendarAndRecordsActions({
         handleFirestoreError(error, OperationType.UPDATE, evtPath);
       }
     },
-    [currentAccount, calendarEvents]
+    [currentAccount, calendarEvents, roleConfigs]
   );
 
   const deleteCalendarEvent = useCallback(
@@ -406,10 +407,10 @@ export function useCalendarAndRecordsActions({
         throw new Error('Hanya Admin atau Accounting yang dapat mengunggah data assign.');
       }
       if (!rows.length) return 0;
-      const allowedRoles = getAssignableRolesForAccount(currentAccount);
+      const allowedRoles = getAssignableRolesForAccount(currentAccount, roleConfigs);
       if (rows.some((r) => !allowedRoles.includes(r.assignedRole))) {
         throw new Error(
-          'Akun Accounting hanya dapat mengunggah assign untuk divisi Stock Accounting atau GL.'
+          'Akun Accounting tidak dapat mengunggah assign untuk divisi tersebut.'
         );
       }
 
@@ -467,7 +468,7 @@ export function useCalendarAndRecordsActions({
       }
       return totalCreated;
     },
-    [currentAccount]
+    [currentAccount, roleConfigs]
   );
 
   const updateAssignResponse = useCallback(

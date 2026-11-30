@@ -8,21 +8,15 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { ChangeEvent, useEffect, useRef, useState } from 'react';
-import { CalendarBannerMedia, OperationalRoleId } from '../../types/outlet';
+import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { CalendarBannerMedia, OperationalRoleId, RoleConfig } from '../../types/outlet';
+import { getOrderedOperationalRoles } from '../../utils/outletLogic';
 import { ConfirmModal } from '../ConfirmModal';
-
-const BANNER_DIVISIONS: Array<{ id: OperationalRoleId; label: string }> = [
-  { id: 'stock_accounting', label: 'Stock Accounting' },
-  { id: 'gl', label: 'GL' },
-  { id: 'accounting', label: 'Accounting' },
-];
-
-const ALL_BANNER_DIVISIONS: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
 
 interface KalenderBannerImageProps {
   isAdmin: boolean;
   banners: CalendarBannerMedia[];
+  roleConfigs?: Record<OperationalRoleId, RoleConfig>;
   onAddBanner: (input: {
     imageDataUrl: string;
     caption?: string;
@@ -136,10 +130,19 @@ async function compressImageToDataUrl(file: File): Promise<string> {
 export function KalenderBannerImage({
   isAdmin,
   banners,
+  roleConfigs,
   onAddBanner,
   onUpdateBanner,
   onDeleteBanner,
 }: KalenderBannerImageProps) {
+  const bannerDivisions = useMemo(
+    () => getOrderedOperationalRoles(roleConfigs),
+    [roleConfigs]
+  );
+  const allBannerDivisions = useMemo(
+    () => bannerDivisions.map((d) => d.id),
+    [bannerDivisions]
+  );
   const addFileInputRef = useRef<HTMLInputElement | null>(null);
   const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -148,7 +151,7 @@ export function KalenderBannerImage({
   const [editImageUrl, setEditImageUrl] = useState('');
   const [editFileName, setEditFileName] = useState('');
   const [editCaption, setEditCaption] = useState('');
-  const [editVisibleTo, setEditVisibleTo] = useState<OperationalRoleId[]>(ALL_BANNER_DIVISIONS);
+  const [editVisibleTo, setEditVisibleTo] = useState<OperationalRoleId[]>(allBannerDivisions);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -210,7 +213,7 @@ export function KalenderBannerImage({
             imageDataUrl: compressed,
             fileName: file.name.slice(0, 120),
             caption: '',
-            visibleTo: ALL_BANNER_DIVISIONS,
+            visibleTo: allBannerDivisions,
           });
         } catch (err) {
           errors.push(err instanceof Error ? err.message : `Gagal memproses ${file.name}.`);
@@ -250,7 +253,7 @@ export function KalenderBannerImage({
           caption: item.caption.trim(),
           fileName: item.fileName || 'kalender-gambar.jpg',
           sortOrder: nextOrder,
-          visibleTo: item.visibleTo.length > 0 ? item.visibleTo : ALL_BANNER_DIVISIONS,
+          visibleTo: item.visibleTo.length > 0 ? item.visibleTo : allBannerDivisions,
         });
         nextOrder += 1;
       }
@@ -270,7 +273,7 @@ export function KalenderBannerImage({
     setEditFileName(banner.fileName);
     setEditCaption(banner.caption);
     setEditVisibleTo(
-      banner.visibleTo && banner.visibleTo.length > 0 ? banner.visibleTo : ALL_BANNER_DIVISIONS
+      banner.visibleTo && banner.visibleTo.length > 0 ? banner.visibleTo : allBannerDivisions
     );
     setError(null);
   };
@@ -302,7 +305,7 @@ export function KalenderBannerImage({
         caption: editCaption.trim(),
         fileName: editFileName || editingBanner.fileName || 'kalender-gambar.jpg',
         sortOrder: editingBanner.sortOrder,
-        visibleTo: editVisibleTo.length > 0 ? editVisibleTo : ALL_BANNER_DIVISIONS,
+        visibleTo: editVisibleTo.length > 0 ? editVisibleTo : allBannerDivisions,
       });
       setEditingBanner(null);
     } catch (err) {
@@ -468,7 +471,7 @@ export function KalenderBannerImage({
                   <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     Tampil untuk:
                   </span>
-                  {BANNER_DIVISIONS.map((div) => {
+                  {bannerDivisions.map((div) => {
                     const checked = item.visibleTo.includes(div.id);
                     return (
                       <label
@@ -581,7 +584,7 @@ export function KalenderBannerImage({
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Tampil untuk Divisi:
             </span>
-            {BANNER_DIVISIONS.map((div) => {
+            {bannerDivisions.map((div) => {
               const checked = editVisibleTo.includes(div.id);
               return (
                 <label

@@ -21,18 +21,19 @@ import {
   CalendarEvent,
   OperationalRoleId,
   PersonalReminder,
+  RoleConfig,
 } from '../../types/outlet';
 import {
   CALENDAR_TIME_SLOTS,
   DAY_ADJUSTMENT_TYPE_LABELS,
   LEAVE_TYPE_LABELS,
-  ROLE_LABELS,
   countWorkingDaysInRange,
   currentWibDateTime,
   fmtDateSlash,
   fmtDateWeekdayLong,
   formatCalendarRecurrenceLabel,
   getEffectiveAssignResponse,
+  getRoleDisplayLabel,
   validateAssignReturnTimeTiming,
 } from '../../utils/outletLogic';
 import { ConfirmModal } from '../ConfirmModal';
@@ -48,6 +49,7 @@ interface KalenderDetailModalProps {
   isAdmin: boolean;
   viewerPicUpper: string;
   viewerRole?: OperationalRoleId;
+  roleConfigs?: Record<OperationalRoleId, RoleConfig>;
   canRespondToAssign: boolean;
   canRespondToVisit?: boolean;
   sameDayOtherVisits?: Array<{ f: string; t: string }>;
@@ -86,6 +88,7 @@ export function KalenderDetailModal({
   isAdmin,
   viewerPicUpper,
   viewerRole,
+  roleConfigs,
   canRespondToAssign,
   canRespondToVisit = false,
   sameDayOtherVisits = [],
@@ -175,7 +178,8 @@ export function KalenderDetailModal({
           ? [divisionRoleKey]
           : []
       : [];
-  const isAllDivisionsGroup = isDivisionAssign && isAllDivisions(groupedDivisions);
+  const isAllDivisionsGroup =
+    isDivisionAssign && isAllDivisions(groupedDivisions, roleConfigs);
   const isVisit = selectedItem.kind === 'visit';
   const visitItem = isVisit ? selectedItem.visit : null;
   const personalReminder = selectedItem.kind === 'personal' ? selectedItem.reminder : null;
@@ -196,7 +200,7 @@ export function KalenderDetailModal({
           const evRole = (ev.assignedDivision || ev.assignedRole) as
             | OperationalRoleId
             | undefined;
-          const divLabel = evRole ? ROLE_LABELS[evRole] || evRole : '';
+          const divLabel = evRole ? getRoleDisplayLabel(evRole, roleConfigs) : '';
           for (const [key, resp] of Object.entries(ev.picResponses || {})) {
             const matchesOcc = !selectedItem.isRecurring
               ? !key.includes('|')
@@ -427,7 +431,7 @@ export function KalenderDetailModal({
                       Kunjungan Lapangan
                     </span>
                     <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                      {ROLE_LABELS[visitItem.roleId] || visitItem.roleId}
+                      {getRoleDisplayLabel(visitItem.roleId, roleConfigs)}
                     </span>
                     {visitItem.toTime ? (
                       <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
@@ -503,7 +507,9 @@ export function KalenderDetailModal({
                       {adjustmentItem.scope === 'all'
                         ? 'Semua Divisi (All Divisi)'
                         : adjustmentRoles.length > 0
-                          ? adjustmentRoles.map((r) => ROLE_LABELS[r] || r).join(', ')
+                          ? adjustmentRoles
+                              .map((r) => getRoleDisplayLabel(r, roleConfigs))
+                              .join(', ')
                           : 'Divisi Terkait'}
                     </span>
                   </div>
@@ -571,7 +577,7 @@ export function KalenderDetailModal({
                   <div>
                     <span className="text-xs text-slate-500 dark:text-slate-400">Divisi: </span>
                     <span className="font-semibold">
-                      {ROLE_LABELS[leaveItem.requesterRole] || leaveItem.requesterRole}
+                      {getRoleDisplayLabel(leaveItem.requesterRole, roleConfigs)}
                     </span>
                   </div>
                 </div>
@@ -630,7 +636,7 @@ export function KalenderDetailModal({
                     <span className="text-xs text-slate-500 dark:text-slate-400">Personil (PIC): </span>
                     <span className="font-semibold">{visitItem.person}</span>
                     <span className="ml-1.5 text-xs text-slate-500 dark:text-slate-400">
-                      ({ROLE_LABELS[visitItem.roleId] || visitItem.roleId})
+                      ({getRoleDisplayLabel(visitItem.roleId, roleConfigs)})
                     </span>
                   </div>
                 </div>
@@ -824,7 +830,7 @@ export function KalenderDetailModal({
                               Divisi Tujuan:{' '}
                             </span>
                             <span className="font-semibold">
-                              {formatAssignDivisionTargetDetail(groupedDivisions)}
+                              {formatAssignDivisionTargetDetail(groupedDivisions, roleConfigs)}
                             </span>
                             <span className="ml-1.5 text-xs text-slate-500 dark:text-slate-400">
                               {isAllDivisionsGroup
@@ -838,7 +844,7 @@ export function KalenderDetailModal({
                             <span className="font-semibold">{assignEvent.assignedPic || '—'}</span>
                             {assignEvent.assignedRole && (
                               <span className="ml-1.5 text-xs text-slate-500 dark:text-slate-400">
-                                ({ROLE_LABELS[assignEvent.assignedRole] || assignEvent.assignedRole})
+                                ({getRoleDisplayLabel(assignEvent.assignedRole, roleConfigs)})
                               </span>
                             )}
                           </>
@@ -1215,7 +1221,7 @@ export function KalenderDetailModal({
           description={
             isAssign
               ? groupedAssignEvents.length > 1
-                ? `Assign untuk ${formatAssignDivisionTargetDetail(groupedDivisions)} akan dihapus dari seluruh kalender divisi terkait dan kunjungan otomatisnya ikut dihapus.`
+                ? `Assign untuk ${formatAssignDivisionTargetDetail(groupedDivisions, roleConfigs)} akan dihapus dari seluruh kalender divisi terkait dan kunjungan otomatisnya ikut dihapus.`
                 : 'Assign yang dihapus akan hilang dari kalender PIC terkait dan kunjungan otomatisnya ikut dihapus.'
               : 'Reminder personal ini akan dihapus dari kalender Anda.'
           }
@@ -1248,7 +1254,7 @@ export function KalenderDetailModal({
               {isAssign ? 'Assign' : 'Reminder'}{' '}
               <span className="font-semibold">"{selectedItem.title}"</span>
               {groupedAssignEvents.length > 1
-                ? ` (${formatAssignDivisionTargetDetail(groupedDivisions)})`
+                ? ` (${formatAssignDivisionTargetDetail(groupedDivisions, roleConfigs)})`
                 : ''}{' '}
               merupakan jadwal berulang. Pilih apakah ingin menghapus tanggal{' '}
               <span className="font-mono font-semibold">

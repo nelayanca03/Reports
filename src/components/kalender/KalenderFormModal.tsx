@@ -4,17 +4,18 @@ import {
   CalendarAssignScope,
   CalendarRecurrenceFreq,
   OperationalRoleId,
+  RoleConfig,
 } from '../../types/outlet';
 import {
   AssignablePicOption,
   CALENDAR_TIME_SLOTS,
-  ROLE_LABELS,
   formatCalendarRecurrenceLabel,
+  getOrderedRoleIds,
+  getRoleDisplayLabel,
   normalizeCalendarInterval,
   parseUtcDate,
 } from '../../utils/outletLogic';
 import {
-  ALL_DEPARTMENTS,
   ASSIGN_TITLE_PRESETS,
   AssignTitleDropdownValue,
   CalendarFormMode,
@@ -25,6 +26,7 @@ interface KalenderFormModalProps {
   open: boolean;
   isAdmin: boolean;
   assignableRoles?: OperationalRoleId[];
+  roleConfigs?: Record<OperationalRoleId, RoleConfig>;
   mode: CalendarFormMode;
   editingId: string | null;
   busy: boolean;
@@ -75,6 +77,7 @@ export function KalenderFormModal({
   open,
   isAdmin,
   assignableRoles,
+  roleConfigs,
   mode,
   editingId,
   busy,
@@ -133,7 +136,9 @@ export function KalenderFormModal({
   const otherOutlets = allMasterOutlets.filter((o) => !picOutlets.includes(o));
 
   const rolesOrder: OperationalRoleId[] =
-    assignableRoles && assignableRoles.length > 0 ? assignableRoles : ALL_DEPARTMENTS;
+    assignableRoles && assignableRoles.length > 0
+      ? assignableRoles
+      : getOrderedRoleIds(roleConfigs);
   const isAllDivisionsSelected = rolesOrder.every((r) => formAssignedDivisions.includes(r));
 
   return (
@@ -405,7 +410,7 @@ export function KalenderFormModal({
                         return (
                           <div key={roleId}>
                             <div className="mb-1 text-[10px] font-bold tracking-wider text-slate-500 uppercase dark:text-slate-400">
-                              {ROLE_LABELS[roleId]}
+                              {getRoleDisplayLabel(roleId, roleConfigs)}
                             </div>
                             <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
                               {group.map((opt) => {
@@ -492,7 +497,7 @@ export function KalenderFormModal({
                           ) : (
                             <Square className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
                           )}
-                          <span>{ROLE_LABELS[roleId]}</span>
+                          <span>{getRoleDisplayLabel(roleId, roleConfigs)}</span>
                         </button>
                       );
                     })}

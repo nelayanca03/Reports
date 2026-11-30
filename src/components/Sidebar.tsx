@@ -19,8 +19,8 @@ import {
   RoleConfig,
 } from '../types/outlet';
 import {
-  OPERATIONAL_ROLES,
   formatStorageBytes,
+  getOrderedOperationalRoles,
   getRoleDisplayLabel,
 } from '../utils/outletLogic';
 
@@ -107,7 +107,7 @@ export function Sidebar({
               onChange={(e) => onChangeRoleId(e.target.value as OperationalRoleId)}
               className="min-h-[38px] w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             >
-              {OPERATIONAL_ROLES.map((r) => (
+              {getOrderedOperationalRoles(roleConfigs).map((r) => (
                 <option key={r.id} value={r.id}>
                   {getRoleDisplayLabel(r.id, roleConfigs)}
                 </option>
