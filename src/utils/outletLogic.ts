@@ -2970,16 +2970,54 @@ export function mergeAssignsIntoVisitMap(
 
 export type AssignNotificationCategory = 'new_assign' | 'isi_jam_pulang';
 
+export interface AssignNotificationManualVisitRef {
+  roleId: OperationalRoleId;
+  person: string;
+  date: string;
+  entryId: string;
+  outlet: string;
+  fromTime: string;
+  note: string;
+}
+
 export interface AssignNotificationItem {
   key: string;
   event: CalendarEvent;
   occurrenceDate: string;
   category: AssignNotificationCategory;
   canDismiss: boolean;
+  /** Source of notification: calendar assign (default) or manual kunjungan missing Jam Pulang */
+  source?: 'assign' | 'manual_visit';
+  /** Reference payload when source === 'manual_visit' */
+  manualVisit?: AssignNotificationManualVisitRef;
   /** For Admin view: PICs who still haven't submitted Jam Pulang */
   pendingPics?: string[];
   /** For Admin view: merged divisions if a multi-division assign is collapsed */
   groupedDivisions?: OperationalRoleId[];
+}
+
+export function sortAssignNotificationItems(
+  items: AssignNotificationItem[]
+): AssignNotificationItem[] {
+  return [...items].sort((a, b) => {
+    const rank = (item: AssignNotificationItem) => {
+      if (item.category === 'isi_jam_pulang' && !item.canDismiss) return 0;
+      if (item.category === 'isi_jam_pulang') return 1;
+      return 2;
+    };
+    const catDiff = rank(a) - rank(b);
+    if (catDiff !== 0) return catDiff;
+    const aTime =
+      a.event.createdAtIso || `${a.occurrenceDate}T${a.event.startTime || '00:00'}:00.000Z`;
+    const bTime =
+      b.event.createdAtIso || `${b.occurrenceDate}T${b.event.startTime || '00:00'}:00.000Z`;
+    return (
+      bTime.localeCompare(aTime) ||
+      b.occurrenceDate.localeCompare(a.occurrenceDate) ||
+      b.event.id.localeCompare(a.event.id) ||
+      a.key.localeCompare(b.key)
+    );
+  });
 }
 
 export function getPendingAssignNotificationItems(
@@ -2988,6 +3026,7 @@ export function getPendingAssignNotificationItems(
   currentUid?: string,
   todayOverride?: string
 ): AssignNotificationItem[] {
+  void currentUid;
   if (!account || account.role === 'admin') return [];
   const myPicUpper = getAccountPicUpper(account);
   const myEmail = (account.email || '').trim().toLowerCase();
@@ -3014,8 +3053,6 @@ export function getPendingAssignNotificationItems(
       if (!matchesPic && !matchesEmail) continue;
     }
 
-    const dismissedBy = evt.dismissedBy || [];
-
     if (!isRec) {
       const occDate = evt.date;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(occDate)) continue;
@@ -3031,24 +3068,17 @@ export function getPendingAssignNotificationItems(
           occurrenceDate: occDate,
           category: 'isi_jam_pulang',
           canDismiss: false,
+          source: 'assign',
         });
       } else {
-        // Same day or future date: dismissible "Penugasan Baru" notice
-        const isDismissedByUid = Boolean(
-          currentUid &&
-            (dismissedBy.includes(currentUid) || dismissedBy.includes(`${currentUid}|${occDate}`))
-        );
-        if (evt.assignScope === 'division') {
-          if (isDismissedByUid) continue;
-        } else {
-          if (evt.notificationDismissed || isDismissedByUid) continue;
-        }
+        // Same day or future date: always shown on fresh login/re-entry, dismissible during current session
         items.push({
           key: `new_${evt.id}_${occDate}`,
           event: evt,
           occurrenceDate: occDate,
           category: 'new_assign',
           canDismiss: true,
+          source: 'assign',
         });
       }
       continue;
@@ -3068,6 +3098,7 @@ export function getPendingAssignNotificationItems(
         occurrenceDate: o.occurrenceDate,
         category: 'isi_jam_pulang',
         canDismiss: false,
+        source: 'assign',
       });
     }
 
@@ -3078,35 +3109,120 @@ export function getPendingAssignNotificationItems(
     });
     if (nextUpcomingOcc) {
       const occDate = nextUpcomingOcc.occurrenceDate;
-      const isDismissed = Boolean(
-        currentUid && dismissedBy.includes(`${currentUid}|${occDate}`)
-      );
-      if (!isDismissed) {
-        items.push({
-          key: `new_${evt.id}_${occDate}`,
-          event: evt,
-          occurrenceDate: occDate,
-          category: 'new_assign',
-          canDismiss: true,
-        });
-      }
+      items.push({
+        key: `new_${evt.id}_${occDate}`,
+        event: evt,
+        occurrenceDate: occDate,
+        category: 'new_assign',
+        canDismiss: true,
+        source: 'assign',
+      });
     }
   }
 
-  return items.sort((a, b) => {
-    const rank = (cat: AssignNotificationCategory) => (cat === 'isi_jam_pulang' ? 0 : 1);
-    const catDiff = rank(a.category) - rank(b.category);
-    if (catDiff !== 0) return catDiff;
-    const aTime =
-      a.event.createdAtIso || `${a.occurrenceDate}T${a.event.startTime || '00:00'}:00.000Z`;
-    const bTime =
-      b.event.createdAtIso || `${b.occurrenceDate}T${b.event.startTime || '00:00'}:00.000Z`;
-    return (
-      bTime.localeCompare(aTime) ||
-      b.occurrenceDate.localeCompare(a.occurrenceDate) ||
-      b.event.id.localeCompare(a.event.id)
-    );
-  });
+  return sortAssignNotificationItems(items);
+}
+
+export function getPendingManualVisitReturnNotifications(
+  visitWorkspaces: Partial<Record<OperationalRoleId, OutletStoreState>>,
+  roleConfigs: Record<OperationalRoleId, RoleConfig>,
+  account: Pick<AccountProfile, 'role' | 'picName' | 'name' | 'email'> | null,
+  todayOverride?: string
+): AssignNotificationItem[] {
+  if (!account) return [];
+  const todayWib = todayOverride || todayIso();
+  const isAdmin = account.role === 'admin';
+  const allRoles: OperationalRoleId[] = ['stock_accounting', 'gl', 'accounting'];
+  const items: AssignNotificationItem[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const rId of allRoles) {
+    if (!isAdmin && account.role !== rId) continue;
+    const ws = visitWorkspaces[rId];
+    if (!ws?.visit) continue;
+
+    const outlets = roleConfigs[rId]?.outlets || [];
+    const ownPicResolved = !isAdmin
+      ? (resolveAccountPic(account, outlets) || getAccountPicUpper(account)).trim().toUpperCase()
+      : '';
+
+    for (const [visitKey, visitItem] of Object.entries(ws.visit)) {
+      if (!visitItem?.ok) continue;
+      const sepIdx = visitKey.lastIndexOf('|');
+      if (sepIdx <= 0) continue;
+      const person = visitKey.slice(0, sepIdx).trim();
+      const date = visitKey.slice(sepIdx + 1).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+      if (date > todayWib) continue;
+
+      const personUpper = person.toUpperCase();
+      if (!isAdmin) {
+        if (!ownPicResolved || personUpper !== ownPicResolved) continue;
+      } else {
+        if (date >= todayWib) continue;
+      }
+
+      const entries = getVisitEntries(visitItem).filter((e) => !e.assignEventId);
+      entries.forEach((entry, idx) => {
+        const fromTime = (entry.f || '').trim();
+        const toTime = (entry.t || '').trim();
+        if (!fromTime || toTime) return;
+
+        const entryId = entry.id || `v_${idx + 1}`;
+        const outlet = (entry.outlet || '').trim().toUpperCase();
+        const note = (entry.n || '').trim().toUpperCase();
+        const itemKey = `${isAdmin ? 'admin_' : ''}manual_visit_ret_${rId}_${personUpper}_${date}_${entryId}`;
+        if (seenKeys.has(itemKey)) return;
+        seenKeys.add(itemKey);
+
+        const isOverdue = date < todayWib;
+        const syntheticEvent: CalendarEvent = {
+          id: `manual_visit_${rId}_${personUpper}_${date}_${entryId}`,
+          title: note || (outlet ? `KUNJUNGAN ${outlet}` : 'KUNJUNGAN OUTLET'),
+          date,
+          startTime: fromTime,
+          notes: '',
+          visibleTo: [rId],
+          eventType: 'assign',
+          assignScope: 'pic',
+          assignedPic: person,
+          assignedPicUpper: personUpper,
+          assignedRole: rId,
+          assignedOutlet: outlet,
+          assignStatus: 'assigned',
+          returnTime: '',
+          cancelReason: '',
+          notificationDismissed: false,
+          createdBy: '',
+          updatedBy: '',
+          createdByEmail: '',
+          createdByName: person,
+          createdAtIso: `${date}T${fromTime}:00+07:00`,
+        };
+
+        items.push({
+          key: itemKey,
+          event: syntheticEvent,
+          occurrenceDate: date,
+          category: 'isi_jam_pulang',
+          canDismiss: !isOverdue,
+          source: 'manual_visit',
+          manualVisit: {
+            roleId: rId,
+            person,
+            date,
+            entryId,
+            outlet,
+            fromTime,
+            note,
+          },
+          ...(isAdmin ? { pendingPics: [person] } : {}),
+        });
+      });
+    }
+  }
+
+  return sortAssignNotificationItems(items);
 }
 
 export function getAdminOverdueReturnTimeNotifications(
@@ -3218,6 +3334,7 @@ export function getAdminOverdueReturnTimeNotifications(
           occurrenceDate: occDate,
           category: 'isi_jam_pulang',
           canDismiss: false,
+          source: 'assign',
           pendingPics: [displayPic],
         });
       }
@@ -3239,6 +3356,7 @@ export function getAdminOverdueReturnTimeNotifications(
       occurrenceDate: bucket.occurrenceDate,
       category: 'isi_jam_pulang',
       canDismiss: false,
+      source: 'assign',
       pendingPics,
       ...(groupedDivisions.length > 0 ? { groupedDivisions } : {}),
     };

@@ -4,6 +4,7 @@ import { formatFriendlyFirestoreError } from '../firebase';
 import {
   AccountProfile,
   CalendarAssignStatus,
+  OperationalRoleId,
   OutletStoreState,
   RoleConfig,
   VisitEntry,
@@ -30,10 +31,12 @@ import { KunjunganLeaderboardAndMatrix } from './kunjungan/KunjunganLeaderboardA
 import {
   findConflictingVisitRowIds,
   isValidVisitTimeSlot,
+  isVisitToSlotLocked,
   makeVisitRowId,
 } from './kunjungan/kunjunganUtils';
 
 interface KunjunganViewProps {
+  roleId: OperationalRoleId;
   account: AccountProfile;
   isAdmin: boolean;
   config: RoleConfig;
@@ -41,6 +44,13 @@ interface KunjunganViewProps {
   days: string[];
   selectedPerson: string;
   onSaveVisitDay: (person: string, day: string, nextVisit: VisitItem) => Promise<void>;
+  onSaveManualVisitReturnTime: (input: {
+    roleId: OperationalRoleId;
+    person: string;
+    day: string;
+    entryId: string;
+    returnTime: string;
+  }) => Promise<void>;
   onUpdateAssignResponse: (
     eventId: string,
     input: {
@@ -57,6 +67,7 @@ interface KunjunganViewProps {
 }
 
 export function KunjunganView({
+  roleId,
   account,
   isAdmin,
   config,
@@ -64,6 +75,7 @@ export function KunjunganView({
   days,
   selectedPerson,
   onSaveVisitDay,
+  onSaveManualVisitReturnTime,
   onUpdateAssignResponse,
   onJumpToInput,
 }: KunjunganViewProps) {
@@ -103,6 +115,8 @@ export function KunjunganView({
   const [customModeByRow, setCustomModeByRow] = useState<Record<string, boolean>>({});
   const [assignReturnInputs, setAssignReturnInputs] = useState<Record<string, string>>({});
   const [assignBusyId, setAssignBusyId] = useState<string | null>(null);
+  const [manualReturnInputs, setManualReturnInputs] = useState<Record<string, string>>({});
+  const [manualReturnBusyId, setManualReturnBusyId] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState<boolean>(false);
   const [saveAttempted, setSaveAttempted] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
@@ -165,6 +179,15 @@ export function KunjunganView({
       for (const e of assignEntries) {
         if (e.assignEventId && next[e.assignEventId] === undefined) {
           next[e.assignEventId] = e.t || '';
+        }
+      }
+      return next;
+    });
+    setManualReturnInputs((prev) => {
+      const next: Record<string, string> = contextChanged ? {} : { ...prev };
+      for (const e of savedManualEntries) {
+        if (next[e.id] === undefined || e.t) {
+          next[e.id] = e.t || '';
         }
       }
       return next;
@@ -234,13 +257,15 @@ export function KunjunganView({
   const canEditSelectedCell =
     isPicOwner && !isSunday(activeDay) && activeDay === today && isTodayWorkingDay;
 
+  const savedManualIds = new Set(savedManualEntries.map((e) => e.id));
   const incompleteRows = draftEntries.filter(
-    (e) => !e.outlet.trim() || !e.f.trim() || !e.t.trim() || !e.n.trim()
+    (e) => !e.outlet.trim() || !e.f.trim() || !e.n.trim()
   );
   const invalidTimeRows = draftEntries.filter(
     (e) =>
-      Boolean(e.f.trim() && e.t.trim()) &&
-      (!isValidVisitTimeSlot(e.f) || !isValidVisitTimeSlot(e.t) || e.t < e.f)
+      (Boolean(e.f.trim()) && !isValidVisitTimeSlot(e.f)) ||
+      (Boolean(e.t.trim()) &&
+        (!isValidVisitTimeSlot(e.t) || (Boolean(e.f.trim()) && e.t < e.f)))
   );
   const conflictingRowIds = findConflictingVisitRowIds(draftEntries, assignEntries);
   const hasIncompleteRows = incompleteRows.length > 0;
@@ -349,6 +374,50 @@ export function KunjunganView({
     }
   };
 
+  const handleSaveManualReturn = async (entry: VisitEntry) => {
+    if (manualReturnBusyId) return;
+    const rawTime = (manualReturnInputs[entry.id] ?? entry.t ?? '').trim();
+    const timingErr = validateAssignReturnTimeTiming({
+      assignDate: activeDay,
+      startTime: entry.f,
+      returnTime: rawTime,
+      isAdmin,
+    });
+    if (timingErr) {
+      setSaveError(timingErr);
+      return;
+    }
+    const otherEntries: Array<{ f: string; t: string }> = [
+      ...assignEntries.map((a) => ({ f: a.f, t: a.t })),
+      ...savedManualEntries
+        .filter((other) => other.id !== entry.id)
+        .map((o) => ({ f: o.f, t: o.t })),
+    ];
+    if (isVisitToSlotLocked(rawTime, entry.f, otherEntries)) {
+      setSaveError(
+        `Jam pulang ${rawTime} WIB bentrok dengan jadwal kunjungan lain untuk ${activePerson} pada tanggal ini.`
+      );
+      return;
+    }
+    setManualReturnBusyId(entry.id);
+    setSaveError(null);
+    setSavedNotice(null);
+    try {
+      await onSaveManualVisitReturnTime({
+        roleId,
+        person: activePerson,
+        day: activeDay,
+        entryId: entry.id,
+        returnTime: rawTime,
+      });
+      setSavedNotice(`Jam pulang kunjungan (${entry.outlet}) tersimpan: ${rawTime} WIB.`);
+    } catch (err) {
+      setSaveError(formatFriendlyFirestoreError(err, 'Gagal menyimpan jam pulang kunjungan.'));
+    } finally {
+      setManualReturnBusyId(null);
+    }
+  };
+
   const handleSave = async () => {
     if (!canClickSave) return;
     if (hasIncompleteRows || hasInvalidTimeRows || hasConflictingTimeRows) {
@@ -361,17 +430,15 @@ export function KunjunganView({
     setSavedNotice(null);
     try {
       const cleanManual = draftEntries.filter((e) => !e.assignEventId);
-      if (
-        cleanManual.some(
-          (e) => !e.outlet.trim() || !e.f.trim() || !e.t.trim() || !e.n.trim()
-        )
-      ) {
+      if (cleanManual.some((e) => !e.outlet.trim() || !e.f.trim() || !e.n.trim())) {
         setSaveAttempted(true);
         return;
       }
       if (
         cleanManual.some(
-          (e) => !isValidVisitTimeSlot(e.f) || !isValidVisitTimeSlot(e.t) || e.t < e.f
+          (e) =>
+            !isValidVisitTimeSlot(e.f) ||
+            (Boolean(e.t.trim()) && (!isValidVisitTimeSlot(e.t) || e.t < e.f))
         )
       ) {
         setSaveAttempted(true);
@@ -646,7 +713,7 @@ export function KunjunganView({
             role="alert"
             className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
           >
-            Tidak bisa Save karena masih ada baris kunjungan yang kosong. Lengkapi kolom Outlet, Dari jam (08:00–19:00), Ke jam (08:00–19:00), dan Keterangan Kunjungan atau klik tombol Hapus pada baris yang tidak ada kunjungan.
+            Tidak bisa Save karena masih ada baris kunjungan yang kosong. Lengkapi kolom Outlet, Jam Pergi (08:00–19:00), dan Keterangan Kunjungan atau klik tombol Hapus pada baris yang tidak ada kunjungan.
           </div>
         )}
 
@@ -655,7 +722,7 @@ export function KunjunganView({
             role="alert"
             className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
           >
-            Jam kunjungan (Dari jam &amp; Ke jam) hanya diperbolehkan antara 08:00 hingga 19:00, dan Ke jam tidak boleh lebih awal dari Dari jam.
+            Jam pergi kunjungan hanya diperbolehkan antara 08:00 hingga 19:00.
           </div>
         )}
 
@@ -809,6 +876,14 @@ export function KunjunganView({
         <KunjunganEntryList
           draftEntries={draftEntries}
           assignEntries={assignEntries}
+          savedManualIds={savedManualIds}
+          activeDay={activeDay}
+          today={today}
+          isAdmin={isAdmin}
+          isPicOwner={isPicOwner}
+          isDirty={isDirty}
+          manualReturnInputs={manualReturnInputs}
+          manualReturnBusyId={manualReturnBusyId}
           customModeByRow={customModeByRow}
           canEditSelectedCell={canEditSelectedCell}
           showValidationErrors={saveAttempted}
@@ -821,6 +896,10 @@ export function KunjunganView({
           }
           onUpdateRow={handleUpdateRow}
           onRemoveRow={handleRemoveRow}
+          onChangeManualReturnInput={(rowId, value) =>
+            setManualReturnInputs((prev) => ({ ...prev, [rowId]: value }))
+          }
+          onSaveManualReturnTime={handleSaveManualReturn}
         />
       </section>
 

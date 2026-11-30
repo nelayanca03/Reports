@@ -40,11 +40,13 @@ import {
   currentMonthKey,
   getAdminOverdueReturnTimeNotifications,
   getPendingAssignNotificationItems,
+  getPendingManualVisitReturnNotifications,
   getPeopleMap,
   getPersonList,
   mergeWorkspaceStates,
   nearestWorkingDay,
   resolveAccountPic,
+  sortAssignNotificationItems,
   todayIso,
   yesterdayIso,
 } from './utils/outletLogic';
@@ -83,6 +85,7 @@ export default function App() {
     signOutUser,
     saveOutletDayEntries,
     saveVisitDay,
+    saveManualVisitReturnTime,
     saveRoleConfig,
     saveMasterOutletsAllRoles,
     saveLeaveApprovalFlow,
@@ -102,7 +105,6 @@ export default function App() {
     deleteCalendarEvent,
     bulkCreateAssignEvents,
     updateAssignResponse,
-    dismissAssignNotification,
     createPersonalReminder,
     updatePersonalReminder,
     deletePersonalReminder,
@@ -137,6 +139,13 @@ export default function App() {
   const [calendarFocusAssign, setCalendarFocusAssign] = useState<{
     eventId: string;
     date: string;
+    seq: number;
+  } | null>(null);
+  const [calendarFocusVisit, setCalendarFocusVisit] = useState<{
+    roleId: OperationalRoleId;
+    person: string;
+    date: string;
+    entryId: string;
     seq: number;
   } | null>(null);
 
@@ -284,9 +293,17 @@ export default function App() {
   const pendingLeaveApprovalCount = isLeaveApprover
     ? leaveRequests.filter((r) => r.status === 'pending').length
     : 0;
-  const pendingAssignNotifications = isAdmin
-    ? getAdminOverdueReturnTimeNotifications(calendarEvents, roleConfigs, managedAccounts)
-    : getPendingAssignNotificationItems(calendarEvents, currentAccount, firebaseUser?.uid);
+  const visitWorkspacesForViewer = isAdmin ? allWorkspaces : { [activeRoleId]: store };
+  const pendingAssignNotifications = sortAssignNotificationItems([
+    ...(isAdmin
+      ? getAdminOverdueReturnTimeNotifications(calendarEvents, roleConfigs, managedAccounts)
+      : getPendingAssignNotificationItems(calendarEvents, currentAccount, firebaseUser?.uid)),
+    ...getPendingManualVisitReturnNotifications(
+      visitWorkspacesForViewer,
+      roleConfigs,
+      currentAccount
+    ),
+  ]);
 
   const handleChangePerson = (person: string) => {
     setSelectedPerson(person);
@@ -412,11 +429,21 @@ export default function App() {
       <AssignNotificationBanner
         notifications={pendingAssignNotifications}
         isAdmin={isAdmin}
-        onDismiss={dismissAssignNotification}
+        sessionKey={`${firebaseUser?.uid || ''}|${currentAccount.id}`}
         onOpenEvent={(evt, occurrenceDate) => {
           setCalendarFocusAssign((prev) => ({
             eventId: evt.id,
             date: occurrenceDate || evt.date,
+            seq: (prev?.seq || 0) + 1,
+          }));
+          setActiveView('calendar');
+        }}
+        onOpenManualVisit={(visit) => {
+          setCalendarFocusVisit((prev) => ({
+            roleId: visit.roleId,
+            person: visit.person,
+            date: visit.date,
+            entryId: visit.entryId,
             seq: (prev?.seq || 0) + 1,
           }));
           setActiveView('calendar');
@@ -475,18 +502,18 @@ export default function App() {
                 events={calendarEvents}
                 personalReminders={personalReminders}
                 leaveRequests={leaveRequests}
-                visitWorkspaces={
-                  isAdmin ? allWorkspaces : { [activeRoleId]: store }
-                }
+                visitWorkspaces={visitWorkspacesForViewer}
                 roleConfigs={roleConfigs}
                 managedAccounts={managedAccounts}
                 bannerImages={calendarBanners}
                 focusAssign={calendarFocusAssign}
+                focusVisit={calendarFocusVisit}
                 onCreateEvent={createCalendarEvent}
                 onUpdateEvent={updateCalendarEvent}
                 onDeleteEvent={deleteCalendarEvent}
                 onBulkCreateAssigns={bulkCreateAssignEvents}
                 onUpdateAssignResponse={updateAssignResponse}
+                onSaveManualVisitReturnTime={saveManualVisitReturnTime}
                 onCreatePersonalReminder={createPersonalReminder}
                 onUpdatePersonalReminder={updatePersonalReminder}
                 onDeletePersonalReminder={deletePersonalReminder}
@@ -566,6 +593,7 @@ export default function App() {
 
             {safeActiveView === 'kunj' && (
               <KunjunganView
+                roleId={activeRoleId}
                 account={currentAccount}
                 isAdmin={isAdmin}
                 config={activeConfig}
@@ -573,6 +601,7 @@ export default function App() {
                 days={days}
                 selectedPerson={effectiveSelectedPerson}
                 onSaveVisitDay={saveVisitDay}
+                onSaveManualVisitReturnTime={saveManualVisitReturnTime}
                 onUpdateAssignResponse={updateAssignResponse}
                 onJumpToInput={handleJumpToInput}
               />

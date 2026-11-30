@@ -17,6 +17,10 @@ import {
   VisitItem,
 } from '../types/outlet';
 import {
+  isValidVisitTimeSlot,
+  isVisitToSlotLocked,
+} from '../components/kunjungan/kunjunganUtils';
+import {
   canAccountEditPic,
   canEditOutletDay,
   currentMonthKey,
@@ -28,6 +32,7 @@ import {
   getVisitEntries,
   isSunday,
   todayIso,
+  validateAssignReturnTimeTiming,
   weekStartIso,
 } from '../utils/outletLogic';
 
@@ -36,6 +41,7 @@ interface UseWorkspaceEntryActionsParams {
   effectiveRoleId: OperationalRoleId;
   isAdminAccount: boolean;
   activeConfig: RoleConfig;
+  roleConfigs: Record<OperationalRoleId, RoleConfig>;
   workspaceData: OutletStoreState;
   days: string[];
   canAccessMonthForWrite: (monthKey: string) => boolean;
@@ -46,6 +52,7 @@ export function useWorkspaceEntryActions({
   effectiveRoleId,
   isAdminAccount,
   activeConfig,
+  roleConfigs,
   workspaceData,
   days,
   canAccessMonthForWrite,
@@ -591,6 +598,175 @@ export function useWorkspaceEntryActions({
     [currentAccount, activeConfig.label, activeConfig.outlets, effectiveRoleId, canAccessMonthForWrite]
   );
 
+  const saveManualVisitReturnTime = useCallback(
+    async (input: {
+      roleId: OperationalRoleId;
+      person: string;
+      day: string;
+      entryId: string;
+      returnTime: string;
+    }) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid) {
+        throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
+      }
+      const targetRoleId = input.roleId;
+      const targetConfig = roleConfigs[targetRoleId] || activeConfig;
+      if (!isAdminAccount) {
+        if (currentAccount?.role !== targetRoleId) {
+          throw new Error(
+            'Akses ditolak: Anda hanya dapat memperbarui kunjungan pada divisi Anda sendiri.'
+          );
+        }
+        if (!canAccountEditPic(currentAccount, targetConfig.outlets, input.person)) {
+          throw new Error(
+            `Akses ditolak: Anda hanya dapat mengisi jam pulang kunjungan atas nama PIC Anda sendiri (bukan ${input.person}).`
+          );
+        }
+      }
+
+      const cleanDay = (input.day || '').trim();
+      const cleanReturn = (input.returnTime || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDay)) {
+        throw new Error('Tanggal kunjungan tidak valid.');
+      }
+      if (!isValidVisitTimeSlot(cleanReturn)) {
+        throw new Error('Jam pulang kunjungan harus antara 08:00 hingga 19:00.');
+      }
+
+      const monthKey = currentMonthKey(cleanDay);
+      const docId = `${targetRoleId}_${monthKey}`;
+      const path = `roleMonthlyWorkspaces/${docId}`;
+      const wsRef = doc(db, 'roleMonthlyWorkspaces', docId);
+      const nowIso = new Date().toISOString();
+      const personUpper = input.person.trim().toUpperCase();
+      const email = (currentAccount?.email || auth.currentUser?.email || '').trim().toLowerCase();
+
+      try {
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(wsRef);
+          if (!snap.exists()) {
+            throw new Error('Data kunjungan pada bulan tersebut tidak ditemukan.');
+          }
+          const rawData = snap.data() as { visit?: Record<string, VisitItem> };
+          const visitMap = rawData.visit || {};
+          const exactKey =
+            Object.keys(visitMap).find((k) => {
+              const sep = k.lastIndexOf('|');
+              if (sep <= 0) return false;
+              return (
+                k.slice(0, sep).trim().toUpperCase() === personUpper &&
+                k.slice(sep + 1).trim() === cleanDay
+              );
+            }) || `${personUpper}|${cleanDay}`;
+          const existingVisit = visitMap[exactKey];
+          if (!existingVisit || !existingVisit.ok) {
+            throw new Error('Data kunjungan pada tanggal tersebut tidak ditemukan.');
+          }
+
+          const existingEntries = getVisitEntries(existingVisit).filter((e) => !e.assignEventId);
+          const targetIdx = existingEntries.findIndex(
+            (e, idx) => (e.id || `v_${idx + 1}`) === input.entryId
+          );
+          if (targetIdx < 0) {
+            throw new Error('Baris kunjungan manual yang dipilih tidak ditemukan.');
+          }
+
+          const targetEntry = existingEntries[targetIdx];
+          if (!isAdminAccount && targetEntry.t && targetEntry.t.trim()) {
+            throw new Error('Jam pulang untuk kunjungan ini sudah tercatat dan terkunci.');
+          }
+
+          const timingErr = validateAssignReturnTimeTiming({
+            assignDate: cleanDay,
+            startTime: targetEntry.f,
+            returnTime: cleanReturn,
+            isAdmin: isAdminAccount,
+          });
+          if (timingErr) {
+            throw new Error(timingErr);
+          }
+
+          const otherEntries = existingEntries
+            .filter((_, idx) => idx !== targetIdx)
+            .map((e) => ({ f: e.f, t: e.t }));
+          if (isVisitToSlotLocked(cleanReturn, targetEntry.f, otherEntries)) {
+            throw new Error(
+              `Jam pulang ${cleanReturn} WIB bentrok dengan jadwal kunjungan lain pada tanggal ini.`
+            );
+          }
+
+          const updatedEntries = existingEntries.map((e, idx) => ({
+            id: e.id || `v_${idx + 1}`,
+            outlet: e.outlet.trim().toUpperCase().slice(0, 40),
+            f: e.f.slice(0, 10),
+            t: idx === targetIdx ? cleanReturn.slice(0, 10) : e.t.slice(0, 10),
+            n: e.n.toUpperCase().slice(0, 100),
+          }));
+
+          const first = updatedEntries[0];
+          const updatedVisit: VisitItem = {
+            ok: true,
+            outlet: first?.outlet || existingVisit.outlet || '',
+            f: first?.f || '',
+            t: first?.t || '',
+            n: first?.n || '',
+            entries: updatedEntries,
+          };
+
+          tx.update(
+            wsRef,
+            new FieldPath('visit', exactKey),
+            updatedVisit,
+            'updatedAt',
+            serverTimestamp(),
+            'updatedBy',
+            uid
+          );
+
+          if (email && currentAccount) {
+            const logId = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+            const outletLabel = targetEntry.outlet || '-';
+            const detailStr = `Jam pulang kunjungan ${outletLabel} (${targetEntry.f}–${cleanReturn} WIB)${
+              targetEntry.n ? `: ${targetEntry.n}` : ''
+            }`;
+            tx.set(doc(db, 'inputLogs', logId), {
+              uid,
+              userEmail: email.slice(0, 120),
+              userName: (currentAccount.name || email).slice(0, 80),
+              userRole: currentAccount.role,
+              roleId: targetRoleId,
+              roleLabel: (targetConfig.label || targetRoleId).slice(0, 60),
+              actionType: 'kunjungan',
+              pic: input.person.slice(0, 60),
+              outlet: outletLabel.slice(0, 120),
+              day: cleanDay.slice(0, 10),
+              details: detailStr.slice(0, 600),
+              itemCount: 1,
+              clientTs: nowIso.slice(0, 40),
+              createdAt: serverTimestamp(),
+            });
+          }
+        });
+      } catch (error) {
+        if (error instanceof Error) {
+          const lower = error.message.toLowerCase();
+          if (
+            !lower.includes('permission') &&
+            !lower.includes('insufficient') &&
+            !lower.includes('quota') &&
+            !lower.includes('unavailable') &&
+            !lower.includes('firebase')
+          ) {
+            throw error;
+          }
+        }
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [currentAccount, isAdminAccount, roleConfigs, activeConfig]
+  );
+
   const updateVisit = useCallback(
     async (person: string, day: string, patch: Partial<VisitItem>) => {
       const key = `${person}|${day}`;
@@ -605,6 +781,7 @@ export function useWorkspaceEntryActions({
     saveOutletDayEntries,
     clearEntryForDay,
     saveVisitDay,
+    saveManualVisitReturnTime,
     updateVisit,
   };
 }

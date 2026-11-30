@@ -30,6 +30,7 @@ import {
   DAY_ADJUSTMENT_TYPE_LABELS,
   LEAVE_TYPE_LABELS,
   ROLE_LABELS,
+  canAccountEditPic,
   canAccountManageAssignEvent,
   canAccountManageCalendarAssigns,
   canUserViewCalendarEvent,
@@ -40,6 +41,7 @@ import {
   fmtDateSlash,
   fmtDateWeekdayLong,
   getAccountPicUpper,
+  getEffectiveAssignResponse,
   getAssignableRolesForAccount,
   getMasterOutletOptions,
   normalizeCalendarInterval,
@@ -98,6 +100,13 @@ interface KalenderViewProps {
   managedAccounts: AccountProfile[];
   bannerImages: CalendarBannerMedia[];
   focusAssign?: { eventId: string; date: string; seq: number } | null;
+  focusVisit?: {
+    roleId: OperationalRoleId;
+    person: string;
+    date: string;
+    entryId: string;
+    seq: number;
+  } | null;
   onCreateEvent: (input: CalendarEventFormPayload) => Promise<string>;
   onUpdateEvent: (eventId: string, input: CalendarEventFormPayload) => Promise<void>;
   onDeleteEvent: (eventId: string) => Promise<void>;
@@ -114,6 +123,13 @@ interface KalenderViewProps {
       occurrenceDate?: string;
     }
   ) => Promise<void>;
+  onSaveManualVisitReturnTime?: (input: {
+    roleId: OperationalRoleId;
+    person: string;
+    day: string;
+    entryId: string;
+    returnTime: string;
+  }) => Promise<void>;
   onCreatePersonalReminder: (input: PersonalReminderFormPayload) => Promise<string>;
   onUpdatePersonalReminder: (
     reminderId: string,
@@ -150,11 +166,13 @@ export function KalenderView({
   managedAccounts,
   bannerImages,
   focusAssign,
+  focusVisit,
   onCreateEvent,
   onUpdateEvent,
   onDeleteEvent,
   onBulkCreateAssigns,
   onUpdateAssignResponse,
+  onSaveManualVisitReturnTime,
   onCreatePersonalReminder,
   onUpdatePersonalReminder,
   onDeletePersonalReminder,
@@ -234,6 +252,7 @@ export function KalenderView({
   const [busy, setBusy] = useState(false);
 
   const [prevFocusSeq, setPrevFocusSeq] = useState<number>(0);
+  const [prevFocusVisitSeq, setPrevFocusVisitSeq] = useState<number>(0);
 
   // Jump to focused assign when opened from top notification banner
   if (focusAssign && focusAssign.seq !== prevFocusSeq) {
@@ -282,6 +301,32 @@ export function KalenderView({
           isRecurring: normalizeCalendarRecurrenceFreq(target.repeatFreq) !== 'none',
           event: target,
         });
+      }
+    }
+  }
+
+  // Jump to focused manual visit when opened from top notification banner
+  if (focusVisit && focusVisit.seq !== prevFocusVisitSeq) {
+    setPrevFocusVisitSeq(focusVisit.seq);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(focusVisit.date)) {
+      setCursorDate(focusVisit.date);
+      const dayVisits = expandManualVisitsForRange(
+        visitWorkspaces,
+        roleConfigs,
+        focusVisit.date,
+        focusVisit.date,
+        account,
+        'ALL'
+      );
+      const personUpper = focusVisit.person.trim().toUpperCase();
+      const matchedVisit = dayVisits.find(
+        (v) =>
+          v.visit.roleId === focusVisit.roleId &&
+          v.visit.person.trim().toUpperCase() === personUpper &&
+          v.visit.entryId === focusVisit.entryId
+      );
+      if (matchedVisit) {
+        setSelectedItem(matchedVisit);
       }
     }
   }
@@ -1311,6 +1356,21 @@ export function KalenderView({
         ? formatWeekTitle(weekMonday)
         : fmtDateWeekdayLong(cursorDate);
 
+  const handleSaveManualVisitReturn = async (input: {
+    roleId: OperationalRoleId;
+    person: string;
+    day: string;
+    entryId: string;
+    returnTime: string;
+  }) => {
+    if (!onSaveManualVisitReturnTime) return;
+    await onSaveManualVisitReturnTime(input);
+    setFeedback({
+      type: 'ok',
+      message: `Jam pulang kunjungan (${input.returnTime} WIB) berhasil disimpan dan tercatat di Kunjungan.`,
+    });
+  };
+
   const canManageSelectedAssign =
     liveSelectedItem?.kind === 'assign'
       ? liveSelectedItem.groupedEvents && liveSelectedItem.groupedEvents.length > 1
@@ -1325,6 +1385,62 @@ export function KalenderView({
           ? liveSelectedItem.groupedEvents.some((ev) => canUserViewCalendarEvent(ev, account))
           : canUserViewCalendarEvent(liveSelectedItem.event, account))
       : false;
+
+  const canRespondToSelectedVisit =
+    liveSelectedItem?.kind === 'visit'
+      ? isAdmin ||
+        (account.role === liveSelectedItem.visit.roleId &&
+          canAccountEditPic(
+            account,
+            roleConfigs[liveSelectedItem.visit.roleId]?.outlets || [],
+            liveSelectedItem.visit.person
+          ))
+      : false;
+
+  const sameDayOtherVisitsForSelected = useMemo<Array<{ f: string; t: string }>>(() => {
+    if (liveSelectedItem?.kind !== 'visit') return [];
+    const { visit, occurrenceDate } = liveSelectedItem;
+    const targetPicUpper = visit.person.trim().toUpperCase();
+    const others: Array<{ f: string; t: string }> = [];
+
+    const dayManual = expandManualVisitsForRange(
+      visitWorkspaces,
+      roleConfigs,
+      occurrenceDate,
+      occurrenceDate,
+      account,
+      'ALL'
+    );
+    for (const item of dayManual) {
+      if (
+        item.visit.roleId === visit.roleId &&
+        item.visit.person.trim().toUpperCase() === targetPicUpper &&
+        item.visit.entryId !== visit.entryId
+      ) {
+        others.push({ f: item.visit.fromTime, t: item.visit.toTime });
+      }
+    }
+
+    const dayAssignOccs = expandCalendarEventsForRange(
+      events.filter((e) => e.eventType === 'assign' && e.assignStatus !== 'cancelled'),
+      occurrenceDate,
+      occurrenceDate
+    );
+    for (const occ of dayAssignOccs) {
+      const ev = occ.event;
+      const matchesPerson =
+        ev.assignScope === 'division'
+          ? (ev.assignedDivision || ev.assignedRole) === visit.roleId
+          : ev.assignedRole === visit.roleId &&
+            (ev.assignedPicUpper || (ev.assignedPic || '').trim().toUpperCase()) === targetPicUpper;
+      if (!matchesPerson) continue;
+      const eff = getEffectiveAssignResponse(ev, targetPicUpper, occurrenceDate);
+      if (eff.status === 'cancelled') continue;
+      others.push({ f: ev.startTime, t: eff.returnTime });
+    }
+
+    return others;
+  }, [liveSelectedItem, visitWorkspaces, roleConfigs, account, events]);
 
   const displayedAssignCount = useMemo(
     () =>
@@ -1614,12 +1730,15 @@ export function KalenderView({
         viewerPicUpper={viewerPicUpper}
         viewerRole={account.role !== 'admin' ? account.role : undefined}
         canRespondToAssign={canRespondToSelectedAssign}
+        canRespondToVisit={canRespondToSelectedVisit}
+        sameDayOtherVisits={sameDayOtherVisitsForSelected}
         confirmDeleteOpen={confirmDeleteOpen}
         deleteBusy={deleteBusy}
         onClose={() => setSelectedItem(null)}
         onEditAssign={openEditAssignModal}
         onEditPersonal={openEditPersonalModal}
         onUpdateAssignResponse={handleUpdateAssignStatus}
+        onSaveManualVisitReturnTime={handleSaveManualVisitReturn}
         onOpenConfirmDelete={() => setConfirmDeleteOpen(true)}
         onCancelConfirmDelete={() => setConfirmDeleteOpen(false)}
         onDeleteSingleOccurrence={handleDeleteSingleOccurrence}

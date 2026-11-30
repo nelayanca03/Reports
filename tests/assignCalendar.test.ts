@@ -37,6 +37,7 @@ import {
   getEffectiveAssignResponse,
   getPendingAssignNotificationItems,
   getPendingAssignNotifications,
+  getPendingManualVisitReturnNotifications,
   mergeAssignsIntoVisitMap,
   resolveAllAssignablePics,
   validateAssignReturnTimeTiming,
@@ -182,12 +183,12 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.equal(peterCancelled?.totalVisits, 1); // Only the manual 2026-11-25 visit remains
   });
 
-  it('sorts persistent assign notifications from newest to oldest and filters dismissed/cancelled/completed', () => {
+  it('re-shows all active assign notifications on fresh login sorted newest to oldest while filtering cancelled/completed', () => {
     const events: CalendarEvent[] = [
       makeAssign({ id: 'old', createdAtIso: '2026-11-25T08:00:00.000Z', notificationDismissed: false }),
       makeAssign({ id: 'newest', createdAtIso: '2026-11-26T10:30:00.000Z', notificationDismissed: false }),
       makeAssign({ id: 'mid', createdAtIso: '2026-11-26T07:00:00.000Z', notificationDismissed: false }),
-      makeAssign({ id: 'dismissed', createdAtIso: '2026-11-26T11:00:00.000Z', notificationDismissed: true }),
+      makeAssign({ id: 'prev_closed', createdAtIso: '2026-11-26T11:00:00.000Z', notificationDismissed: true }),
       makeAssign({ id: 'completed', createdAtIso: '2026-11-26T11:30:00.000Z', assignStatus: 'completed', returnTime: '17:00', notificationDismissed: false }),
       makeAssign({ id: 'cancelled', createdAtIso: '2026-11-26T12:00:00.000Z', assignStatus: 'cancelled' }),
       makeAssign({ id: 'other_pic', assignedPic: 'Habel', assignedPicUpper: 'HABEL', assignedEmail: 'habel@company.com' }),
@@ -196,7 +197,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     const pending = getPendingAssignNotifications(events, peterAcc, 'uid_peter', '2026-11-26');
     assert.deepEqual(
       pending.map((e) => e.id),
-      ['newest', 'mid', 'old']
+      ['prev_closed', 'newest', 'mid', 'old']
     );
   });
 
@@ -362,8 +363,8 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.equal(canUserViewCalendarEvent(divAssign, adminAcc), true);
     assert.equal(canUserViewCalendarEvent(divAssign, glAcc), false);
 
-    // Per-UID dismissal: Peter dismissed it, Habel has NOT dismissed it (but Habel cancelled so not pending);
-    // test with a fresh division assign where only Peter dismissed
+    // Active division assign reappears on fresh login for every PIC in the division who hasn't completed/cancelled,
+    // while remaining hidden from other divisions.
     const activeDivAssign = makeAssign({
       id: 'div_2',
       assignScope: 'division',
@@ -377,7 +378,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     });
     assert.equal(
       getPendingAssignNotifications([activeDivAssign], peterAcc, 'uid_peter', '2026-11-26').length,
-      0
+      1
     );
     assert.equal(
       getPendingAssignNotifications([activeDivAssign], habelAcc, 'uid_habel', '2026-11-26').length,
@@ -716,18 +717,18 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.equal(day30[0].category, 'new_assign');
     assert.equal(day30[0].canDismiss, true);
 
-    // Dismissed while still future/same day -> stays hidden on Nov 25 and Nov 30
+    // Even if previously dismissed in an earlier session, active future/same-day assign reappears on fresh login (dismissible for current session)
     const dismissedAssign = { ...nov30Assign, notificationDismissed: true };
-    assert.equal(
-      getPendingAssignNotificationItems([dismissedAssign], peterAcc, 'uid_peter', '2026-11-25').length,
-      0
-    );
-    assert.equal(
-      getPendingAssignNotificationItems([dismissedAssign], peterAcc, 'uid_peter', '2026-11-30').length,
-      0
-    );
+    const day25Reenter = getPendingAssignNotificationItems([dismissedAssign], peterAcc, 'uid_peter', '2026-11-25');
+    assert.equal(day25Reenter.length, 1);
+    assert.equal(day25Reenter[0].category, 'new_assign');
+    assert.equal(day25Reenter[0].canDismiss, true);
+    const day30Reenter = getPendingAssignNotificationItems([dismissedAssign], peterAcc, 'uid_peter', '2026-11-30');
+    assert.equal(day30Reenter.length, 1);
+    assert.equal(day30Reenter[0].category, 'new_assign');
+    assert.equal(day30Reenter[0].canDismiss, true);
 
-    // Day after (Dec 1): reappears as mandatory "isi_jam_pulang" with canDismiss = false even though previously dismissed!
+    // Day after (Dec 1): escalates to mandatory "isi_jam_pulang" with canDismiss = false
     const dec1 = getPendingAssignNotificationItems([dismissedAssign], peterAcc, 'uid_peter', '2026-12-01');
     assert.equal(dec1.length, 1);
     assert.equal(dec1[0].category, 'isi_jam_pulang');
@@ -967,7 +968,105 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.equal(adminHabel.length, 1);
     assert.equal(adminHabel[0].visit.person, 'HABEL');
   });
+
+  it('triggers Isi Jam Pulang notifications for manual visits missing Jam Pulang for users and Admin', () => {
+    const saStore: OutletStoreState = {
+      start: '2026-11-01',
+      ent: {},
+      visit: {
+        'PETER|2026-11-24': {
+          ok: true,
+          outlet: 'DLS',
+          f: '09:00',
+          t: '',
+          n: 'STOCK OPNAME',
+          entries: [
+            { id: 'v_past_open', outlet: 'DLS', f: '09:00', t: '', n: 'STOCK OPNAME' },
+            { id: 'v_past_done', outlet: 'RESTO', f: '13:00', t: '15:00', n: 'MEETING' },
+            {
+              id: 'v_past_assign',
+              outlet: 'NCBC',
+              f: '16:00',
+              t: '',
+              n: 'ASSIGN',
+              assignEventId: 'evt_99',
+            },
+          ],
+        },
+        'PETER|2026-11-26': {
+          ok: true,
+          outlet: 'DLS',
+          f: '10:00',
+          t: '',
+          n: 'PENGECEKKAN ASSET',
+          entries: [{ id: 'v_today_open', outlet: 'DLS', f: '10:00', t: '', n: 'PENGECEKKAN ASSET' }],
+        },
+        'HABEL|2026-11-25': {
+          ok: true,
+          outlet: 'DELICA',
+          f: '08:30',
+          t: '',
+          n: 'CEK INVENTORY',
+          entries: [{ id: 'v_habel_past', outlet: 'DELICA', f: '08:30', t: '', n: 'CEK INVENTORY' }],
+        },
+      },
+    };
+
+    const roleConfigsWithOutlets = {
+      ...DEFAULT_ROLE_CONFIGS,
+      stock_accounting: {
+        ...DEFAULT_ROLE_CONFIGS.stock_accounting,
+        outlets: [
+          { person: 'PETER', code: 'DLS' },
+          { person: 'PETER', code: 'RESTO' },
+          { person: 'HABEL', code: 'DELICA' },
+        ],
+      },
+    };
+
+    // Peter sees 2 manual visit notifications on 2026-11-26:
+    // 1) Overdue 2026-11-24 (locked: canDismiss = false)
+    // 2) Same-day 2026-11-26 (dismissible during today: canDismiss = true)
+    // Completed entry, assign-linked entry, and Habel's entry are excluded.
+    const peterNotifs = getPendingManualVisitReturnNotifications(
+      { stock_accounting: saStore },
+      roleConfigsWithOutlets,
+      peterAcc,
+      '2026-11-26'
+    );
+    assert.equal(peterNotifs.length, 2);
+    assert.equal(peterNotifs[0].source, 'manual_visit');
+    assert.equal(peterNotifs[0].occurrenceDate, '2026-11-24');
+    assert.equal(peterNotifs[0].canDismiss, false);
+    assert.equal(peterNotifs[0].manualVisit?.entryId, 'v_past_open');
+
+    assert.equal(peterNotifs[1].source, 'manual_visit');
+    assert.equal(peterNotifs[1].occurrenceDate, '2026-11-26');
+    assert.equal(peterNotifs[1].canDismiss, true);
+    assert.equal(peterNotifs[1].manualVisit?.entryId, 'v_today_open');
+
+    // Admin sees overdue manual visits across PICs (Habel Nov 25 & Peter Nov 24), excluding same-day Nov 26
+    const adminNotifs = getPendingManualVisitReturnNotifications(
+      { stock_accounting: saStore },
+      roleConfigsWithOutlets,
+      adminAcc,
+      '2026-11-26'
+    );
+    assert.equal(adminNotifs.length, 2);
+    assert.deepEqual(
+      adminNotifs.map((n) => ({
+        date: n.occurrenceDate,
+        pic: n.manualVisit?.person,
+        pendingPics: n.pendingPics,
+      })),
+      [
+        { date: '2026-11-25', pic: 'HABEL', pendingPics: ['HABEL'] },
+        { date: '2026-11-24', pic: 'PETER', pendingPics: ['PETER'] },
+      ]
+    );
+  });
 });
+
 
 
 

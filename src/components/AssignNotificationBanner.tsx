@@ -14,6 +14,7 @@ import { useState } from 'react';
 import { CalendarEvent } from '../types/outlet';
 import {
   AssignNotificationItem,
+  AssignNotificationManualVisitRef,
   ROLE_LABELS,
   fmtDateTimeWithSeconds,
   fmtDateWeekdayLong,
@@ -23,106 +24,66 @@ import { formatAssignDivisionTargetShort } from './kalender/calendarUtils';
 interface AssignNotificationBannerProps {
   notifications: AssignNotificationItem[];
   isAdmin?: boolean;
-  onDismiss: (eventId: string, occurrenceDate?: string) => Promise<void>;
+  sessionKey?: string;
   onOpenEvent: (event: CalendarEvent, occurrenceDate: string) => void;
+  onOpenManualVisit?: (visit: AssignNotificationManualVisitRef) => void;
 }
 
 export function AssignNotificationBanner({
   notifications,
   isAdmin = false,
-  onDismiss,
+  sessionKey = '',
   onOpenEvent,
+  onOpenManualVisit,
 }: AssignNotificationBannerProps) {
-  const [readStampMap, setReadStampMap] = useState<Record<string, string>>(() => {
-    try {
-      const raw = localStorage.getItem('outlet_read_assign_notifs_v2');
-      if (!raw) return {};
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
-    } catch {
-      return {};
-    }
-  });
-  const [busyKeys, setBusyKeys] = useState<Record<string, boolean>>({});
-  const [closingAll, setClosingAll] = useState(false);
+  // Purely in-memory per login session: whenever any user or Admin enters/logs back in,
+  // all active notifications reappear automatically.
+  const [prevSessionKey, setPrevSessionKey] = useState<string>(sessionKey);
+  const [sessionDismissedMap, setSessionDismissedMap] = useState<Record<string, string>>({});
   const [adminMinimized, setAdminMinimized] = useState(false);
+
+  if (prevSessionKey !== sessionKey) {
+    setPrevSessionKey(sessionKey);
+    setSessionDismissedMap({});
+    setAdminMinimized(false);
+  }
 
   const canCloseItem = (item: AssignNotificationItem) => isAdmin || item.canDismiss;
 
   const getItemStamp = (item: AssignNotificationItem) =>
     isAdmin
       ? `admin|${item.key}|${(item.pendingPics || []).join(',')}|${item.event.startTime}`
-      : `${item.event.id}|${item.occurrenceDate}|${item.event.createdAtIso || item.event.date}|${item.event.startTime}`;
+      : `${item.key}|${item.occurrenceDate}|${item.event.createdAtIso || item.event.date}|${item.event.startTime}`;
 
-  const markReadLocally = (itemsToMark: AssignNotificationItem[]) => {
+  const dismissForSession = (itemsToMark: AssignNotificationItem[]) => {
     const dismissible = itemsToMark.filter((item) => canCloseItem(item));
     if (dismissible.length === 0) return;
-    setReadStampMap((prev) => {
+    setSessionDismissedMap((prev) => {
       const next = { ...prev };
       for (const item of dismissible) {
         next[item.key] = getItemStamp(item);
-      }
-      try {
-        localStorage.setItem('outlet_read_assign_notifs_v2', JSON.stringify(next));
-      } catch {
-        // Ignore storage quota errors
       }
       return next;
     });
   };
 
-  // Non-admin overdue "Isi Jam Pulang" warnings can NEVER be hidden locally;
-  // Admin overdue warnings are reminder-only so Admin can close ("Tutup") them locally.
+  // Non-admin overdue "Isi Jam Pulang" warnings can NEVER be closed until Jam Pulang is submitted;
+  // Admin warnings are reminder-only so Admin can minimize ("Perkecil") or close them for this session.
   const visibleNotifications = notifications.filter((item) => {
     if (!canCloseItem(item)) return true;
-    return readStampMap[item.key] !== getItemStamp(item);
+    return sessionDismissedMap[item.key] !== getItemStamp(item);
   });
 
   if (visibleNotifications.length === 0) return null;
 
-  const overdueItems = visibleNotifications.filter((item) => item.category === 'isi_jam_pulang');
+  const isiJamPulangItems = visibleNotifications.filter(
+    (item) => item.category === 'isi_jam_pulang'
+  );
+  const newAssignItems = visibleNotifications.filter((item) => item.category === 'new_assign');
+  const lockedItems = visibleNotifications.filter((item) => !canCloseItem(item));
   const dismissibleItems = visibleNotifications.filter((item) => canCloseItem(item));
-  const hasOverdue = overdueItems.length > 0;
-
-  const handleDismissOne = async (item: AssignNotificationItem) => {
-    if (!canCloseItem(item)) return;
-    markReadLocally([item]);
-    // Admin warning is a local reminder only — do not mutate the user's Firestore assign notification state
-    if (isAdmin) return;
-    if (busyKeys[item.key]) return;
-    setBusyKeys((prev) => ({ ...prev, [item.key]: true }));
-    try {
-      await onDismiss(item.event.id, item.occurrenceDate);
-    } catch {
-      // Already marked as read locally so dismissible banner stays closed while date is still current/future
-    } finally {
-      setBusyKeys((prev) => {
-        const next = { ...prev };
-        delete next[item.key];
-        return next;
-      });
-    }
-  };
-
-  const handleDismissAll = async () => {
-    const targets = [...dismissibleItems];
-    if (targets.length === 0) return;
-    markReadLocally(targets);
-    if (isAdmin) return;
-    if (closingAll) return;
-    setClosingAll(true);
-    try {
-      for (const item of targets) {
-        try {
-          await onDismiss(item.event.id, item.occurrenceDate);
-        } catch {
-          // Continue syncing remaining items
-        }
-      }
-    } finally {
-      setClosingAll(false);
-    }
-  };
+  const hasIsiJamPulang = isiJamPulangItems.length > 0;
+  const hasLockedOverdue = lockedItems.length > 0;
 
   if (isAdmin && adminMinimized) {
     return (
@@ -147,39 +108,41 @@ export function AssignNotificationBanner({
 
   const headerTitle = isAdmin
     ? `Warning Isi Jam Pulang (${visibleNotifications.length})`
-    : hasOverdue && dismissibleItems.length > 0
-      ? `Warning Isi Jam Pulang (${overdueItems.length}) · Penugasan (${dismissibleItems.length})`
-      : hasOverdue
-        ? `Warning Isi Jam Pulang (${overdueItems.length})`
+    : hasIsiJamPulang && newAssignItems.length > 0
+      ? `Warning Isi Jam Pulang (${isiJamPulangItems.length}) · Penugasan (${newAssignItems.length})`
+      : hasIsiJamPulang
+        ? `Warning Isi Jam Pulang (${isiJamPulangItems.length})`
         : `Penugasan Baru (${visibleNotifications.length})`;
 
   const headerSubtitle = isAdmin
-    ? 'Reminder untuk Admin · Penugasan lewat tanggal yang belum diisi jam pulang oleh user'
-    : hasOverdue
-      ? 'Penugasan lewat tanggal tidak dapat ditutup sampai Anda mengisi jam pulang'
-      : 'Diurutkan dari terbaru · Dapat ditutup selama tanggal penugasan belum terlewat';
+    ? 'Reminder untuk Admin · Penugasan & kunjungan lewat tanggal yang belum diisi jam pulang'
+    : hasLockedOverdue
+      ? 'Penugasan / kunjungan lewat tanggal tidak dapat ditutup sampai Anda mengisi jam pulang'
+      : hasIsiJamPulang
+        ? 'Kunjungan belum diisi jam pulang · Dapat ditutup selama tanggal belum terlewat'
+        : 'Diurutkan dari terbaru · Dapat ditutup sementara selama tanggal belum terlewat';
 
   return (
     <aside
       role="alert"
       aria-live="assertive"
-      aria-label={isAdmin ? 'Warning isi jam pulang untuk Admin' : 'Notifikasi penugasan'}
+      aria-label={isAdmin ? 'Warning isi jam pulang untuk Admin' : 'Notifikasi penugasan & kunjungan'}
       className={`fixed top-3 left-1/2 z-40 w-[min(620px,calc(100vw-24px))] -translate-x-1/2 overflow-hidden rounded-2xl border-2 bg-white shadow-2xl dark:bg-slate-900 ${
-        hasOverdue || isAdmin
+        hasIsiJamPulang || isAdmin
           ? 'border-rose-600 dark:border-rose-500'
           : 'border-blue-600 dark:border-blue-500'
       }`}
     >
       <div
         className={`flex items-center justify-between gap-3 px-4 py-2.5 text-white ${
-          hasOverdue || isAdmin
+          hasIsiJamPulang || isAdmin
             ? 'bg-rose-700 dark:bg-rose-600'
             : 'bg-blue-700 dark:bg-blue-600'
         }`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15">
-            {hasOverdue || isAdmin ? (
+            {hasIsiJamPulang || isAdmin ? (
               <AlertTriangle className="h-4 w-4 animate-pulse" />
             ) : (
               <BellRing className="h-4 w-4 animate-pulse" />
@@ -189,7 +152,7 @@ export function AssignNotificationBanner({
             <div className="text-xs font-bold tracking-wide uppercase">{headerTitle}</div>
             <div
               className={`truncate text-[11px] ${
-                hasOverdue || isAdmin ? 'text-rose-100' : 'text-blue-100'
+                hasIsiJamPulang || isAdmin ? 'text-rose-100' : 'text-blue-100'
               }`}
             >
               {headerSubtitle}
@@ -211,11 +174,10 @@ export function AssignNotificationBanner({
           {dismissibleItems.length > 1 && (
             <button
               type="button"
-              disabled={closingAll}
-              onClick={handleDismissAll}
-              className="shrink-0 rounded-lg border border-white/30 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/20 disabled:opacity-50"
+              onClick={() => dismissForSession(dismissibleItems)}
+              className="shrink-0 rounded-lg border border-white/30 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/20"
             >
-              {closingAll ? 'Menutup...' : 'Tutup Semua'}
+              Tutup Semua
             </button>
           )}
         </div>
@@ -224,13 +186,13 @@ export function AssignNotificationBanner({
       <div className="max-h-[42vh] divide-y divide-slate-200 overflow-y-auto dark:divide-slate-800">
         {visibleNotifications.map((item) => {
           const evt = item.event;
-          const isOverdue = item.category === 'isi_jam_pulang';
-          const isBusy = Boolean(busyKeys[item.key]) || closingAll;
+          const isManualVisit = item.source === 'manual_visit' && Boolean(item.manualVisit);
+          const isIsiJamPulang = item.category === 'isi_jam_pulang';
           const itemDismissible = canCloseItem(item);
           const divisionBadgeLabel =
-            item.groupedDivisions && item.groupedDivisions.length > 0
+            !isManualVisit && item.groupedDivisions && item.groupedDivisions.length > 0
               ? formatAssignDivisionTargetShort(item.groupedDivisions)
-              : evt.assignScope === 'division'
+              : !isManualVisit && evt.assignScope === 'division'
                 ? `Divisi ${
                     evt.assignedDivision
                       ? ROLE_LABELS[evt.assignedDivision] || evt.assignedDivision
@@ -245,17 +207,22 @@ export function AssignNotificationBanner({
             <div
               key={item.key}
               className={`flex items-start justify-between gap-3 px-4 py-3 transition-colors ${
-                isOverdue
+                isIsiJamPulang
                   ? 'bg-rose-50/50 hover:bg-rose-50/90 dark:bg-rose-950/20 dark:hover:bg-rose-950/35'
                   : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
               }`}
             >
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {isOverdue && (
+                  {isIsiJamPulang && (
                     <span className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-rose-800 uppercase dark:border-rose-800 dark:bg-rose-950/70 dark:text-rose-300">
                       <AlertTriangle className="h-3 w-3" />
                       Isi Jam Pulang
+                    </span>
+                  )}
+                  {isManualVisit && (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-teal-300 bg-teal-50 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-teal-800 uppercase dark:border-teal-800 dark:bg-teal-950/70 dark:text-teal-300">
+                      Kunjungan Manual
                     </span>
                   )}
                   <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -279,7 +246,7 @@ export function AssignNotificationBanner({
                   <span className="inline-flex items-center gap-1 font-medium">
                     <CalendarIcon
                       className={`h-3.5 w-3.5 ${
-                        isOverdue
+                        isIsiJamPulang
                           ? 'text-rose-600 dark:text-rose-400'
                           : 'text-blue-600 dark:text-blue-400'
                       }`}
@@ -289,12 +256,12 @@ export function AssignNotificationBanner({
                   <span className="inline-flex items-center gap-1 font-mono font-semibold tabular-nums">
                     <Clock
                       className={`h-3.5 w-3.5 ${
-                        isOverdue
+                        isIsiJamPulang
                           ? 'text-rose-600 dark:text-rose-400'
                           : 'text-blue-600 dark:text-blue-400'
                       }`}
                     />
-                    {evt.startTime} WIB
+                    Pergi {evt.startTime} WIB
                   </span>
                 </div>
 
@@ -308,10 +275,18 @@ export function AssignNotificationBanner({
                   </p>
                 )}
 
-                {!isAdmin && isOverdue && (
+                {!isAdmin && isIsiJamPulang && !item.canDismiss && (
                   <p className="text-xs font-medium text-rose-700 dark:text-rose-300">
-                    Tanggal penugasan sudah terlewat. Wajib isi jam pulang (atau tandai Tidak Jadi
-                    Pergi) di kalender.
+                    {isManualVisit
+                      ? 'Tanggal kunjungan sudah terlewat. Wajib isi jam pulang di kalender atau menu Kunjungan.'
+                      : 'Tanggal penugasan sudah terlewat. Wajib isi jam pulang (atau tandai Tidak Jadi Pergi) di kalender.'}
+                  </p>
+                )}
+
+                {!isAdmin && isIsiJamPulang && item.canDismiss && isManualVisit && (
+                  <p className="text-xs font-medium text-amber-800 dark:text-amber-300">
+                    Jam pulang kunjungan hari ini belum diisi. Isi jam pulang setelah selesai
+                    berkunjung.
                   </p>
                 )}
 
@@ -322,11 +297,20 @@ export function AssignNotificationBanner({
                 )}
 
                 <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  <span>Dari: {evt.createdByName || 'Admin'}</span>
-                  {evt.createdAtIso && (
-                    <span className="font-mono tabular-nums">
-                      · {fmtDateTimeWithSeconds(evt.createdAtIso)}
-                    </span>
+                  {isManualVisit && item.manualVisit ? (
+                    <>
+                      <span>PIC: {item.manualVisit.person}</span>
+                      <span>· {ROLE_LABELS[item.manualVisit.roleId] || item.manualVisit.roleId}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Dari: {evt.createdByName || 'Admin'}</span>
+                      {evt.createdAtIso && (
+                        <span className="font-mono tabular-nums">
+                          · {fmtDateTimeWithSeconds(evt.createdAtIso)}
+                        </span>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -335,15 +319,14 @@ export function AssignNotificationBanner({
                 {itemDismissible ? (
                   <button
                     type="button"
-                    disabled={isBusy}
-                    onClick={() => handleDismissOne(item)}
+                    onClick={() => dismissForSession([item])}
                     title={
                       isAdmin
-                        ? 'Tutup reminder ini di tampilan Admin'
-                        : 'Tutup notifikasi ini (aktif selama tanggal penugasan belum lewat)'
+                        ? 'Tutup reminder ini untuk sesi ini (muncul lagi saat login kembali)'
+                        : 'Tutup sementara untuk sesi ini (muncul lagi saat login kembali)'
                     }
                     aria-label={`Tutup notifikasi ${evt.title}`}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-red-800 dark:hover:bg-red-950/50 dark:hover:text-red-300"
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-red-800 dark:hover:bg-red-950/50 dark:hover:text-red-300"
                   >
                     <X className="h-3.5 w-3.5" />
                     <span>Tutup</span>
@@ -352,7 +335,7 @@ export function AssignNotificationBanner({
                   <button
                     type="button"
                     disabled
-                    title="Tanggal penugasan sudah lewat. Isi jam pulang terlebih dahulu untuk menghilangkan warning ini."
+                    title="Tanggal sudah lewat. Isi jam pulang terlebih dahulu untuk menghilangkan warning ini."
                     aria-label={`Notifikasi ${evt.title} tidak dapat ditutup sebelum isi jam pulang`}
                     className="inline-flex h-8 cursor-not-allowed items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-semibold text-rose-400 opacity-75 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-500"
                   >
@@ -363,16 +346,22 @@ export function AssignNotificationBanner({
 
                 <button
                   type="button"
-                  onClick={() => onOpenEvent(evt, item.occurrenceDate)}
+                  onClick={() => {
+                    if (isManualVisit && item.manualVisit && onOpenManualVisit) {
+                      onOpenManualVisit(item.manualVisit);
+                    } else {
+                      onOpenEvent(evt, item.occurrenceDate);
+                    }
+                  }}
                   className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
-                    isOverdue && !isAdmin
+                    isIsiJamPulang && !isAdmin
                       ? 'bg-rose-700 text-white hover:bg-rose-800 dark:bg-rose-600 dark:hover:bg-rose-500'
                       : isAdmin
                         ? 'bg-rose-100 text-rose-800 hover:bg-rose-200 dark:bg-rose-950/70 dark:text-rose-200 dark:hover:bg-rose-900/70'
                         : 'bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-900/60'
                   }`}
                 >
-                  {isOverdue && !isAdmin ? 'Isi Jam Pulang' : 'Buka Kalender'}
+                  {isIsiJamPulang && !isAdmin ? 'Isi Jam Pulang' : 'Buka Kalender'}
                 </button>
               </div>
             </div>
