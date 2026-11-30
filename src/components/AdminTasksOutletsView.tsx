@@ -185,6 +185,8 @@ export function AdminTasksOutletsView({
   // Outlet assignment form state
   const [outletPerson, setOutletPerson] = useState('');
   const [outletCode, setOutletCode] = useState('');
+  const [selectedOutletCodes, setSelectedOutletCodes] = useState<string[]>([]);
+  const [errorFeedback, setErrorFeedback] = useState<string | null>(null);
 
   // Month access state (defaults to configured openUntilMonth or Dec 2027 for convenience)
   const today = todayIso();
@@ -206,15 +208,17 @@ export function AdminTasksOutletsView({
     setOpenUntilDraft(roleConfigs[rId]?.openUntilMonth || '2027-12');
     setOutletPerson('');
     setOutletCode('');
+    setSelectedOutletCodes([]);
     setToleranceDrafts({});
     setFeedback(null);
+    setErrorFeedback(null);
   };
 
   const peopleList = getPersonList(config.outlets);
   const peopleMap = getPeopleMap(config.outlets);
   const roleAccounts = useMemo(
-    () => accounts.filter((a) => a.active && a.role === targetRole),
-    [accounts, targetRole]
+    () => accounts.filter((a) => a.active && a.role === safeTargetRole),
+    [accounts, safeTargetRole]
   );
 
   // Registered active users for the selected division, keyed by canonical uppercase PIC/username
@@ -247,6 +251,16 @@ export function AdminTasksOutletsView({
     [registeredRoleUsers]
   );
 
+  const effectiveOutletPerson = useMemo(() => {
+    if (registeredRolePicNames.includes(outletPerson)) {
+      return outletPerson;
+    }
+    if (registeredRolePicNames.length === 1) {
+      return registeredRolePicNames[0];
+    }
+    return '';
+  }, [outletPerson, registeredRolePicNames]);
+
   const suggestedPicNames = Array.from(
     new Set([...peopleList, ...registeredRolePicNames])
   ).sort((a, b) => a.localeCompare(b));
@@ -256,6 +270,18 @@ export function AdminTasksOutletsView({
     const usedInRole = new Set(config.outlets.map((o) => o.code.trim().toUpperCase()));
     return masterOutletCodes.filter((code) => !usedInRole.has(code));
   }, [masterOutletCodes, config.outlets]);
+
+  const effectiveSelectedOutletCodes = useMemo(() => {
+    const validMulti = selectedOutletCodes.filter((c) =>
+      unassignedMasterOutletsForRole.includes(c)
+    );
+    if (validMulti.length > 0) return validMulti;
+    const cleanSingle = outletCode.trim().toUpperCase();
+    if (cleanSingle && unassignedMasterOutletsForRole.includes(cleanSingle)) {
+      return [cleanSingle];
+    }
+    return [];
+  }, [selectedOutletCodes, outletCode, unassignedMasterOutletsForRole]);
 
   const activeCalDays = buildMonthWorkingDays(activeCalMonth);
   const effectiveOpenMonth =
@@ -267,8 +293,9 @@ export function AdminTasksOutletsView({
 
   const handleSaveOpenMonthSingle = async (nextMonth?: string) => {
     setBusy(true);
+    setErrorFeedback(null);
     try {
-      await onSaveRoleConfig(targetRole, {
+      await onSaveRoleConfig(safeTargetRole, {
         ...config,
         openUntilMonth: nextMonth,
       });
@@ -282,6 +309,8 @@ export function AdminTasksOutletsView({
           `Akses periode ${config.label} dikembalikan ke mode otomatis (bulan berjalan + 1).`
         );
       }
+    } catch (err) {
+      setErrorFeedback(formatActionError(err, 'menyimpan periode kerja'));
     } finally {
       setBusy(false);
     }
@@ -289,6 +318,7 @@ export function AdminTasksOutletsView({
 
   const handleSaveOpenMonthAll = async (nextMonth?: string) => {
     setBusy(true);
+    setErrorFeedback(null);
     try {
       await onSaveOpenUntilMonthAllRoles(nextMonth);
       if (nextMonth) {
@@ -301,6 +331,8 @@ export function AdminTasksOutletsView({
           'Akses periode semua role dikembalikan ke mode otomatis (bulan berjalan + 1).'
         );
       }
+    } catch (err) {
+      setErrorFeedback(formatActionError(err, 'menyimpan periode kerja semua role'));
     } finally {
       setBusy(false);
     }
@@ -308,12 +340,13 @@ export function AdminTasksOutletsView({
 
   const handleTogglePastMonthSingle = async (monthKey: string, open: boolean) => {
     setBusy(true);
+    setErrorFeedback(null);
     try {
       const prev = config.unlockedPastMonths || [];
       const next = open
         ? Array.from(new Set([...prev, monthKey])).sort()
         : prev.filter((m) => m !== monthKey);
-      await onSaveRoleConfig(targetRole, {
+      await onSaveRoleConfig(safeTargetRole, {
         ...config,
         unlockedPastMonths: next,
       });
@@ -322,6 +355,8 @@ export function AdminTasksOutletsView({
           ? `Akses bulan ${fmtMonth(`${monthKey}-01`)} dibuka untuk user ${config.label}.`
           : `Akses bulan ${fmtMonth(`${monthKey}-01`)} ditutup kembali untuk user ${config.label}.`
       );
+    } catch (err) {
+      setErrorFeedback(formatActionError(err, 'mengubah akses bulan'));
     } finally {
       setBusy(false);
     }
@@ -329,6 +364,7 @@ export function AdminTasksOutletsView({
 
   const handleTogglePastMonthAll = async (monthKey: string, open: boolean) => {
     setBusy(true);
+    setErrorFeedback(null);
     try {
       await onTogglePastMonthAllRoles(monthKey, open);
       setFeedback(
@@ -336,6 +372,8 @@ export function AdminTasksOutletsView({
           ? `Akses bulan ${fmtMonth(`${monthKey}-01`)} dibuka untuk semua role.`
           : `Akses bulan ${fmtMonth(`${monthKey}-01`)} ditutup kembali untuk semua role.`
       );
+    } catch (err) {
+      setErrorFeedback(formatActionError(err, 'mengubah akses bulan semua role'));
     } finally {
       setBusy(false);
     }
@@ -402,8 +440,9 @@ export function AdminTasksOutletsView({
       return base;
     });
     setBusy(true);
+    setErrorFeedback(null);
     try {
-      await onSaveRoleConfig(targetRole, {
+      await onSaveRoleConfig(safeTargetRole, {
         ...config,
         tasks: updatedTasks,
       });
@@ -414,6 +453,8 @@ export function AdminTasksOutletsView({
         }.`
       );
       setEditingScheduleTask(null);
+    } catch (err) {
+      setErrorFeedback(formatActionError(err, 'menyimpan jadwal tugas'));
     } finally {
       setBusy(false);
     }
@@ -451,8 +492,9 @@ export function AdminTasksOutletsView({
     };
 
     setBusy(true);
+    setErrorFeedback(null);
     try {
-      await onSaveRoleConfig(targetRole, {
+      await onSaveRoleConfig(safeTargetRole, {
         ...config,
         tasks: [...config.tasks, newTask],
       });
@@ -462,6 +504,8 @@ export function AdminTasksOutletsView({
       setFeedback(
         `Tugas "${newTask.label}" (${formatTaskScheduleLabel(newTask)}) ditambahkan ke ${config.label}.`
       );
+    } catch (err) {
+      setErrorFeedback(formatActionError(err, 'menambahkan tugas'));
     } finally {
       setBusy(false);
     }
@@ -499,12 +543,15 @@ export function AdminTasksOutletsView({
           ? 'Per Minggu'
           : 'Per Tanggal';
     setBusy(true);
+    setErrorFeedback(null);
     try {
-      await onSaveRoleConfig(targetRole, {
+      await onSaveRoleConfig(safeTargetRole, {
         ...config,
         tasks: updatedTasks,
       });
       setFeedback(`Jenis input tugas "${task.label}" diubah menjadi ${typeLabel}.`);
+    } catch (err) {
+      setErrorFeedback(formatActionError(err, 'mengubah jenis input tugas'));
     } finally {
       setBusy(false);
     }
@@ -527,8 +574,9 @@ export function AdminTasksOutletsView({
     );
 
     setBusy(true);
+    setErrorFeedback(null);
     try {
-      await onSaveRoleConfig(targetRole, {
+      await onSaveRoleConfig(safeTargetRole, {
         ...config,
         tasks: updatedTasks,
       });
@@ -546,50 +594,93 @@ export function AdminTasksOutletsView({
       setFeedback(
         `Batas toleransi tugas "${task.label}" diperbarui menjadi ${parsed >= 0 ? `+${parsed}` : parsed} ${unitWord}.`
       );
+    } catch (err) {
+      setErrorFeedback(formatActionError(err, 'menyimpan batas toleransi'));
     } finally {
       setBusy(false);
     }
   };
 
+  const formatActionError = (err: unknown, actionLabel: string): string => {
+    if (err instanceof Error) {
+      try {
+        const parsed = JSON.parse(err.message);
+        const msg = String(parsed?.error || err.message || '');
+        if (msg.toLowerCase().includes('missing or insufficient permissions')) {
+          return `Gagal ${actionLabel}: Akses ditolak oleh aturan keamanan. Pastikan akun yang sedang login masih berstatus Admin.`;
+        }
+        return `Gagal ${actionLabel}: ${msg}`;
+      } catch {
+        return `Gagal ${actionLabel}: ${err.message}`;
+      }
+    }
+    return `Gagal ${actionLabel}. Periksa koneksi atau izin akses Admin Anda.`;
+  };
+
   const handleAddOutlet = async (e: FormEvent) => {
     e.preventDefault();
-    const cleanPerson = outletPerson.trim().toUpperCase().slice(0, 60);
-    const cleanCode = outletCode.trim().toUpperCase().slice(0, 40);
-    if (!cleanPerson || !cleanCode) return;
+    setErrorFeedback(null);
+    const cleanPerson = effectiveOutletPerson.trim().toUpperCase().slice(0, 60);
+    const codesToAdd = effectiveSelectedOutletCodes
+      .map((c) => c.trim().toUpperCase().slice(0, 40))
+      .filter(Boolean);
+
+    if (!cleanPerson) {
+      setErrorFeedback(
+        `Pilih Nama PIC dari User aktif ${config.label} terlebih dahulu (atau daftarkan user di menu 4. User).`
+      );
+      return;
+    }
+    if (codesToAdd.length === 0) {
+      setErrorFeedback(
+        `Pilih minimal 1 Outlet dari Master Outlet terlebih dahulu (atau tambahkan outlet di menu 3. Outlet).`
+      );
+      return;
+    }
 
     if (!registeredRolePicNames.includes(cleanPerson)) {
-      setFeedback(
+      setErrorFeedback(
         `NAMA PIC "${cleanPerson}" HARUS DIPILIH DARI USER AKTIF ${config.label.toUpperCase()}. DAFTARKAN TERLEBIH DAHULU DI MENU 4. USER.`
       );
       return;
     }
 
-    if (!masterOutletCodes.includes(cleanCode)) {
-      setFeedback(
-        `OUTLET ${cleanCode} HARUS DIPILIH DARI MASTER OUTLET. TAMBAHKAN TERLEBIH DAHULU DI MENU 3. OUTLET.`
-      );
-      return;
-    }
+    const existingOutletCodes = new Set(
+      config.outlets.map((o) => o.code.trim().toUpperCase())
+    );
+    const validNewCodes = codesToAdd.filter(
+      (code) => masterOutletCodes.includes(code) && !existingOutletCodes.has(code)
+    );
 
-    if (config.outlets.some((o) => o.code.trim().toUpperCase() === cleanCode)) {
-      setFeedback(`OUTLET ${cleanCode} SUDAH TERDAFTAR PADA ROLE ${config.label.toUpperCase()}.`);
+    if (validNewCodes.length === 0) {
+      setErrorFeedback(
+        `OUTLET YANG DIPILIH SUDAH TERDAFTAR PADA ROLE ${config.label.toUpperCase()}.`
+      );
       return;
     }
 
     const nextOutlets: OutletAssignment[] = [
       ...config.outlets,
-      { person: cleanPerson, code: cleanCode },
+      ...validNewCodes.map((code) => ({ person: cleanPerson, code })),
     ];
 
     setBusy(true);
     try {
-      await onSaveRoleConfig(targetRole, {
+      await onSaveRoleConfig(safeTargetRole, {
         ...config,
         outlets: nextOutlets,
         masterOutlets: masterOutletCodes,
       });
+      setOutletPerson(cleanPerson);
       setOutletCode('');
-      setFeedback(`OUTLET ${cleanCode} (${cleanPerson}) DITAMBAHKAN KE ${config.label.toUpperCase()}.`);
+      setSelectedOutletCodes([]);
+      setFeedback(
+        validNewCodes.length === 1
+          ? `OUTLET ${validNewCodes[0]} (${cleanPerson}) BERHASIL DISIMPAN KE ${config.label.toUpperCase()}.`
+          : `${validNewCodes.length} OUTLET (${validNewCodes.join(', ')}) UNTUK PIC ${cleanPerson} BERHASIL DISIMPAN KE ${config.label.toUpperCase()}.`
+      );
+    } catch (err) {
+      setErrorFeedback(formatActionError(err, `menyimpan outlet ke ${config.label}`));
     } finally {
       setBusy(false);
     }
@@ -597,13 +688,16 @@ export function AdminTasksOutletsView({
 
   const handleCopyStockTemplate = async () => {
     setBusy(true);
+    setErrorFeedback(null);
     try {
-      await onSaveRoleConfig(targetRole, {
+      await onSaveRoleConfig(safeTargetRole, {
         ...config,
         tasks: config.tasks.length ? config.tasks : STOCK_ACCOUNTING_TASKS,
         outlets: config.outlets.length ? config.outlets : STOCK_ACCOUNTING_OUTLETS,
       });
       setFeedback(`Template tugas & outlet berhasil disalin ke ${config.label}.`);
+    } catch (err) {
+      setErrorFeedback(formatActionError(err, `menyalin template ke ${config.label}`));
     } finally {
       setBusy(false);
     }
@@ -612,15 +706,16 @@ export function AdminTasksOutletsView({
   const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
     setBusy(true);
+    setErrorFeedback(null);
     try {
       if (pendingDelete.type === 'task') {
-        await onSaveRoleConfig(targetRole, {
+        await onSaveRoleConfig(safeTargetRole, {
           ...config,
           tasks: config.tasks.filter((t) => t.key !== pendingDelete.key),
         });
         setFeedback(`Tugas "${pendingDelete.label}" dihapus dari ${config.label}.`);
       } else {
-        await onSaveRoleConfig(targetRole, {
+        await onSaveRoleConfig(safeTargetRole, {
           ...config,
           outlets: config.outlets.filter(
             (o) => !(o.code === pendingDelete.code && o.person === pendingDelete.person)
@@ -628,6 +723,8 @@ export function AdminTasksOutletsView({
         });
         setFeedback(`Outlet ${pendingDelete.code} dihapus dari ${config.label}.`);
       }
+    } catch (err) {
+      setErrorFeedback(formatActionError(err, 'menghapus item'));
     } finally {
       setBusy(false);
       setPendingDelete(null);
@@ -636,6 +733,22 @@ export function AdminTasksOutletsView({
 
   return (
     <div className="space-y-5">
+      {errorFeedback && (
+        <div
+          role="alert"
+          className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800 dark:border-red-900/70 dark:bg-red-950/50 dark:text-red-300"
+        >
+          <span>{errorFeedback}</span>
+          <button
+            type="button"
+            onClick={() => setErrorFeedback(null)}
+            className="text-xs font-medium underline"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
       {feedback && (
         <div
           role="status"
@@ -1413,137 +1526,234 @@ export function AdminTasksOutletsView({
             5. Pengaturan PIC ke Outlet · {config.label} ({config.outlets.length} outlet)
           </h3>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Pilih Nama PIC dari User aktif yang terdaftar di menu 4. User dan pasangkan ke Outlet dari menu 3. Outlet.
+            Pilih Nama PIC dari User aktif yang terdaftar di menu 4. User dan pasangkan satu atau beberapa Outlet sekaligus dari menu 3. Outlet.
           </p>
         </div>
 
         <form
           onSubmit={handleAddOutlet}
-          className="grid grid-cols-1 items-end gap-3 border-b border-slate-200 bg-slate-50/60 p-5 sm:grid-cols-3 dark:border-slate-800 dark:bg-slate-800/30"
+          className="space-y-4 border-b border-slate-200 bg-slate-50/60 p-5 dark:border-slate-800 dark:bg-slate-800/30"
         >
-          <div>
-            <label
-              htmlFor="new-outlet-person"
-              className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400"
-            >
-              Nama PIC (Dari Master User)
-            </label>
-            <select
-              id="new-outlet-person"
-              required
-              disabled={busy || registeredRoleUsers.length === 0}
-              value={registeredRolePicNames.includes(outletPerson) ? outletPerson : ''}
-              onChange={(e) => setOutletPerson(e.target.value)}
-              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
-            >
-              <option value="">
-                {registeredRoleUsers.length === 0
-                  ? `-- BELUM ADA USER ${config.label.toUpperCase()} --`
-                  : '-- PILIH USER / PIC TERDAFTAR --'}
-              </option>
-              {registeredRoleUsers.map((u) => {
-                const assignedCount = (peopleMap[u.pic] || []).length;
-                const nameLabel =
-                  u.displayName && u.displayName !== u.pic
-                    ? `${u.displayName} (${u.pic})`
-                    : u.pic;
-                return (
-                  <option key={u.pic} value={u.pic}>
-                    {nameLabel} ({assignedCount} outlet) · {u.emails.join(', ')}
-                  </option>
-                );
-              })}
-            </select>
-            {registeredRoleUsers.length > 0 ? (
-              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
-                Terdaftar {registeredRoleUsers.length} user aktif pada {config.label}.{' '}
-                <button
-                  type="button"
-                  onClick={() => setActiveSection('users')}
-                  className="font-semibold text-blue-700 hover:underline dark:text-blue-400"
-                >
-                  Kelola di 4. User
-                </button>
-              </p>
-            ) : (
-              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
-                Belum ada user {config.label}?{' '}
-                <button
-                  type="button"
-                  onClick={() => setActiveSection('users')}
-                  className="font-semibold text-blue-700 hover:underline dark:text-blue-400"
-                >
-                  Daftarkan di 4. User
-                </button>
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label
-              htmlFor="new-outlet-code"
-              className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400"
-            >
-              Outlet (Dari Master Outlet)
-            </label>
-            <select
-              id="new-outlet-code"
-              required
-              disabled={busy || unassignedMasterOutletsForRole.length === 0}
-              value={unassignedMasterOutletsForRole.includes(outletCode) ? outletCode : ''}
-              onChange={(e) => setOutletCode(e.target.value)}
-              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
-            >
-              <option value="">
-                {masterOutletCodes.length === 0
-                  ? '-- BELUM ADA MASTER OUTLET --'
-                  : unassignedMasterOutletsForRole.length === 0
-                    ? '-- SEMUA MASTER OUTLET SUDAH DIATUR --'
-                    : '-- PILIH OUTLET DARI MASTER --'}
-              </option>
-              {unassignedMasterOutletsForRole.map((code) => (
-                <option key={code} value={code}>
-                  {code}
+          <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-3">
+            <div>
+              <label
+                htmlFor="new-outlet-person"
+                className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400"
+              >
+                Nama PIC (Dari Master User)
+              </label>
+              <select
+                id="new-outlet-person"
+                required
+                disabled={busy || registeredRoleUsers.length === 0}
+                value={effectiveOutletPerson}
+                onChange={(e) => {
+                  setOutletPerson(e.target.value);
+                  setErrorFeedback(null);
+                }}
+                className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+              >
+                <option value="">
+                  {registeredRoleUsers.length === 0
+                    ? `-- BELUM ADA USER ${config.label.toUpperCase()} --`
+                    : '-- PILIH USER / PIC TERDAFTAR --'}
                 </option>
-              ))}
-            </select>
-            {unassignedMasterOutletsForRole.length > 0 ? (
-              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
-                Tersedia {unassignedMasterOutletsForRole.length} outlet dari Master Outlet.{' '}
-                <button
-                  type="button"
-                  onClick={() => setActiveSection('outlets')}
-                  className="font-semibold text-blue-700 hover:underline dark:text-blue-400"
-                >
-                  Kelola di 3. Outlet
-                </button>
-              </p>
-            ) : (
-              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
-                Perlu outlet baru?{' '}
-                <button
-                  type="button"
-                  onClick={() => setActiveSection('outlets')}
-                  className="font-semibold text-blue-700 hover:underline dark:text-blue-400"
-                >
-                  Tambah di 3. Outlet
-                </button>
-              </p>
-            )}
+                {registeredRoleUsers.map((u) => {
+                  const assignedCount = (peopleMap[u.pic] || []).length;
+                  const nameLabel =
+                    u.displayName && u.displayName !== u.pic
+                      ? `${u.displayName} (${u.pic})`
+                      : u.pic;
+                  return (
+                    <option key={u.pic} value={u.pic}>
+                      {nameLabel} ({assignedCount} outlet) · {u.emails.join(', ')}
+                    </option>
+                  );
+                })}
+              </select>
+              {registeredRoleUsers.length > 0 ? (
+                <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                  Terdaftar {registeredRoleUsers.length} user aktif pada {config.label}.{' '}
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('users')}
+                    className="font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                  >
+                    Kelola di 4. User
+                  </button>
+                </p>
+              ) : (
+                <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                  Belum ada user {config.label}?{' '}
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('users')}
+                    className="font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                  >
+                    Daftarkan di 4. User
+                  </button>
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="new-outlet-code"
+                className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400"
+              >
+                Outlet (Dari Master Outlet)
+              </label>
+              <select
+                id="new-outlet-code"
+                disabled={busy || unassignedMasterOutletsForRole.length === 0}
+                value={unassignedMasterOutletsForRole.includes(outletCode) ? outletCode : ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setOutletCode(val);
+                  setErrorFeedback(null);
+                  if (val) {
+                    setSelectedOutletCodes((prev) =>
+                      prev.includes(val) ? prev : [...prev, val]
+                    );
+                  }
+                }}
+                className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+              >
+                <option value="">
+                  {masterOutletCodes.length === 0
+                    ? '-- BELUM ADA MASTER OUTLET --'
+                    : unassignedMasterOutletsForRole.length === 0
+                      ? '-- SEMUA MASTER OUTLET SUDAH DIATUR --'
+                      : '-- PILIH OUTLET DARI MASTER --'}
+                </option>
+                {unassignedMasterOutletsForRole.map((code) => (
+                  <option key={code} value={code}>
+                    {code}
+                  </option>
+                ))}
+              </select>
+              {unassignedMasterOutletsForRole.length > 0 ? (
+                <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                  Tersedia {unassignedMasterOutletsForRole.length} outlet dari Master Outlet.{' '}
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('outlets')}
+                    className="font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                  >
+                    Kelola di 3. Outlet
+                  </button>
+                </p>
+              ) : (
+                <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                  Perlu outlet baru?{' '}
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('outlets')}
+                    className="font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                  >
+                    Tambah di 3. Outlet
+                  </button>
+                </p>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={
+                busy ||
+                !effectiveOutletPerson ||
+                !registeredRolePicNames.includes(effectiveOutletPerson) ||
+                effectiveSelectedOutletCodes.length === 0
+              }
+              className="flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
+            >
+              <Plus className="h-4 w-4" />
+              <span>
+                {effectiveSelectedOutletCodes.length > 1
+                  ? `Simpan ${effectiveSelectedOutletCodes.length} Outlet ke PIC`
+                  : 'Pasangkan PIC & Outlet'}
+              </span>
+            </button>
           </div>
 
-          <button
-            type="submit"
-            disabled={
-              busy ||
-              !registeredRolePicNames.includes(outletPerson) ||
-              !unassignedMasterOutletsForRole.includes(outletCode)
-            }
-            className="flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Pasangkan PIC &amp; Outlet</span>
-          </button>
+          {unassignedMasterOutletsForRole.length > 0 && (
+            <div className="rounded-lg border border-slate-200 bg-white p-3.5 dark:border-slate-700 dark:bg-slate-900">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Pilih Cepat Outlet untuk{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">
+                    {effectiveOutletPerson || 'PIC Terpilih'}
+                  </strong>{' '}
+                  ({effectiveSelectedOutletCodes.length} dipilih):
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setSelectedOutletCodes([...unassignedMasterOutletsForRole]);
+                      setOutletCode(unassignedMasterOutletsForRole[0] || '');
+                    }}
+                    className="text-xs font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                  >
+                    Pilih Semua ({unassignedMasterOutletsForRole.length})
+                  </button>
+                  {effectiveSelectedOutletCodes.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setSelectedOutletCodes([]);
+                        setOutletCode('');
+                      }}
+                      className="text-xs font-medium text-slate-500 hover:underline dark:text-slate-400"
+                    >
+                      Reset Pilihan
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {unassignedMasterOutletsForRole.map((code) => {
+                  const isChecked = effectiveSelectedOutletCodes.includes(code);
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setErrorFeedback(null);
+                        setSelectedOutletCodes((prev) => {
+                          const base =
+                            prev.length > 0
+                              ? prev
+                              : outletCode && unassignedMasterOutletsForRole.includes(outletCode)
+                                ? [outletCode]
+                                : [];
+                          const next = base.includes(code)
+                            ? base.filter((c) => c !== code)
+                            : [...base, code];
+                          if (next.length === 0) {
+                            setOutletCode('');
+                          } else if (!next.includes(outletCode)) {
+                            setOutletCode(next[0]);
+                          }
+                          return next;
+                        });
+                      }}
+                      className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        isChecked
+                          ? 'border-blue-700 bg-blue-700 text-white dark:border-blue-500 dark:bg-blue-600'
+                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-300 hover:bg-blue-50/50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-700'
+                      }`}
+                    >
+                      <span>{code}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </form>
 
         {peopleList.length === 0 ? (
@@ -1632,12 +1842,15 @@ export function AdminTasksOutletsView({
           }}
           onDeleteRoleAdjustment={async (adjId) => {
             setBusy(true);
+            setErrorFeedback(null);
             try {
-              await onSaveRoleConfig(targetRole, {
+              await onSaveRoleConfig(safeTargetRole, {
                 ...config,
                 dayAdjustments: (config.dayAdjustments || []).filter((a) => a.id !== adjId),
               });
               setFeedback(`Adjustment hari kerja dihapus dari ${config.label}.`);
+            } catch (err) {
+              setErrorFeedback(formatActionError(err, 'menghapus adjustment hari kerja'));
             } finally {
               setBusy(false);
             }

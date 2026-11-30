@@ -345,13 +345,46 @@ service cloud.firestore {
       return exists(cfgPath) && isMonthUnlockedInCfg(get(cfgPath).data, monthKey);
     }
 
+    function fallbackOutletsFromList(outlets, picUpper) {
+      let n = outlets.size();
+      return [
+        (n > 0 && outlets[0] is map && 'person' in outlets[0] && 'code' in outlets[0] && outlets[0].person is string && outlets[0].code is string && outlets[0].person.trim().upper() == picUpper) ? outlets[0].code.trim() : '',
+        (n > 1 && outlets[1] is map && 'person' in outlets[1] && 'code' in outlets[1] && outlets[1].person is string && outlets[1].code is string && outlets[1].person.trim().upper() == picUpper) ? outlets[1].code.trim() : '',
+        (n > 2 && outlets[2] is map && 'person' in outlets[2] && 'code' in outlets[2] && outlets[2].person is string && outlets[2].code is string && outlets[2].person.trim().upper() == picUpper) ? outlets[2].code.trim() : '',
+        (n > 3 && outlets[3] is map && 'person' in outlets[3] && 'code' in outlets[3] && outlets[3].person is string && outlets[3].code is string && outlets[3].person.trim().upper() == picUpper) ? outlets[3].code.trim() : '',
+        (n > 4 && outlets[4] is map && 'person' in outlets[4] && 'code' in outlets[4] && outlets[4].person is string && outlets[4].code is string && outlets[4].person.trim().upper() == picUpper) ? outlets[4].code.trim() : '',
+        (n > 5 && outlets[5] is map && 'person' in outlets[5] && 'code' in outlets[5] && outlets[5].person is string && outlets[5].code is string && outlets[5].person.trim().upper() == picUpper) ? outlets[5].code.trim() : '',
+        (n > 6 && outlets[6] is map && 'person' in outlets[6] && 'code' in outlets[6] && outlets[6].person is string && outlets[6].code is string && outlets[6].person.trim().upper() == picUpper) ? outlets[6].code.trim() : '',
+        (n > 7 && outlets[7] is map && 'person' in outlets[7] && 'code' in outlets[7] && outlets[7].person is string && outlets[7].code is string && outlets[7].person.trim().upper() == picUpper) ? outlets[7].code.trim() : '',
+        (n > 8 && outlets[8] is map && 'person' in outlets[8] && 'code' in outlets[8] && outlets[8].person is string && outlets[8].code is string && outlets[8].person.trim().upper() == picUpper) ? outlets[8].code.trim() : '',
+        (n > 9 && outlets[9] is map && 'person' in outlets[9] && 'code' in outlets[9] && outlets[9].person is string && outlets[9].code is string && outlets[9].person.trim().upper() == picUpper) ? outlets[9].code.trim() : '',
+        (n > 10 && outlets[10] is map && 'person' in outlets[10] && 'code' in outlets[10] && outlets[10].person is string && outlets[10].code is string && outlets[10].person.trim().upper() == picUpper) ? outlets[10].code.trim() : '',
+        (n > 11 && outlets[11] is map && 'person' in outlets[11] && 'code' in outlets[11] && outlets[11].person is string && outlets[11].code is string && outlets[11].person.trim().upper() == picUpper) ? outlets[11].code.trim() : '',
+        (n > 12 && outlets[12] is map && 'person' in outlets[12] && 'code' in outlets[12] && outlets[12].person is string && outlets[12].code is string && outlets[12].person.trim().upper() == picUpper) ? outlets[12].code.trim() : '',
+        (n > 13 && outlets[13] is map && 'person' in outlets[13] && 'code' in outlets[13] && outlets[13].person is string && outlets[13].code is string && outlets[13].person.trim().upper() == picUpper) ? outlets[13].code.trim() : '',
+        (n > 14 && outlets[14] is map && 'person' in outlets[14] && 'code' in outlets[14] && outlets[14].person is string && outlets[14].code is string && outlets[14].person.trim().upper() == picUpper) ? outlets[14].code.trim() : '',
+        (n > 15 && outlets[15] is map && 'person' in outlets[15] && 'code' in outlets[15] && outlets[15].person is string && outlets[15].code is string && outlets[15].person.trim().upper() == picUpper) ? outlets[15].code.trim() : '',
+        (n > 16 && outlets[16] is map && 'person' in outlets[16] && 'code' in outlets[16] && outlets[16].person is string && outlets[16].code is string && outlets[16].person.trim().upper() == picUpper) ? outlets[16].code.trim() : '',
+        (n > 17 && outlets[17] is map && 'person' in outlets[17] && 'code' in outlets[17] && outlets[17].person is string && outlets[17].code is string && outlets[17].person.trim().upper() == picUpper) ? outlets[17].code.trim() : '',
+        (n > 18 && outlets[18] is map && 'person' in outlets[18] && 'code' in outlets[18] && outlets[18].person is string && outlets[18].code is string && outlets[18].person.trim().upper() == picUpper) ? outlets[18].code.trim() : '',
+        (n > 19 && outlets[19] is map && 'person' in outlets[19] && 'code' in outlets[19] && outlets[19].person is string && outlets[19].code is string && outlets[19].person.trim().upper() == picUpper) ? outlets[19].code.trim() : '',
+        (n > 20 && outlets[20] is map && 'person' in outlets[20] && 'code' in outlets[20] && outlets[20].person is string && outlets[20].code is string && outlets[20].person.trim().upper() == picUpper) ? outlets[20].code.trim() : '',
+        (n > 21 && outlets[21] is map && 'person' in outlets[21] && 'code' in outlets[21] && outlets[21].person is string && outlets[21].code is string && outlets[21].person.trim().upper() == picUpper) ? outlets[21].code.trim() : '',
+        (n > 22 && outlets[22] is map && 'person' in outlets[22] && 'code' in outlets[22] && outlets[22].person is string && outlets[22].code is string && outlets[22].person.trim().upper() == picUpper) ? outlets[22].code.trim() : '',
+        (n > 23 && outlets[23] is map && 'person' in outlets[23] && 'code' in outlets[23] && outlets[23].person is string && outlets[23].code is string && outlets[23].person.trim().upper() == picUpper) ? outlets[23].code.trim() : '',
+        (n > 24 && outlets[24] is map && 'person' in outlets[24] && 'code' in outlets[24] && outlets[24].person is string && outlets[24].code is string && outlets[24].person.trim().upper() == picUpper) ? outlets[24].code.trim() : ''
+      ];
+    }
+
     function roleOutletsFromCfg(cfg, picUpper) {
       return ('outletsByPic' in cfg
         && cfg.outletsByPic is map
         && picUpper in cfg.outletsByPic
         && cfg.outletsByPic[picUpper] is list)
         ? cfg.outletsByPic[picUpper]
-        : [];
+        : ('outlets' in cfg && cfg.outlets is list)
+          ? fallbackOutletsFromList(cfg.outlets, picUpper)
+          : [];
     }
 
     function roleOutletsForPic(roleId, picUpper) {
@@ -399,7 +432,8 @@ service cloud.firestore {
     }
 
     function isOutletUpdateDayLocked(prevEnt, nextEnt, outlet, todayKeys) {
-      return !(outlet in nextEnt)
+      return outlet == ''
+        || !(outlet in nextEnt)
         || (
           nextEnt[outlet] is map
           && (

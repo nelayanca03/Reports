@@ -1,5 +1,5 @@
 import { User, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
@@ -301,7 +301,14 @@ export function useAuthAndRoleData() {
   }, []);
 
   useEffect(() => {
+    let unsubAccountDoc: (() => void) | null = null;
+
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (unsubAccountDoc) {
+        unsubAccountDoc();
+        unsubAccountDoc = null;
+      }
+
       if (!user) {
         setFirebaseUser(null);
         setCurrentAccount(null);
@@ -328,44 +335,57 @@ export function useAuthAndRoleData() {
           await bootstrapOwnerEnvironment(user);
         }
 
-        const snap = await getDoc(doc(db, 'accounts', accId));
-        if (!snap.exists()) {
-          setCurrentAccount(null);
-          setAuthStatus('unregistered');
-          return;
-        }
+        unsubAccountDoc = onSnapshot(
+          doc(db, 'accounts', accId),
+          (snap) => {
+            if (!snap.exists()) {
+              setCurrentAccount(null);
+              setAuthStatus('unregistered');
+              return;
+            }
 
-        const data = snap.data();
-        const profile: AccountProfile = {
-          id: accId,
-          email: String(data.email || email),
-          name: String(data.name || user.displayName || email),
-          role: isBootstrappedOwner ? 'admin' : ((data.role as AccountRole) || 'stock_accounting'),
-          picName: String(data.picName || ''),
-          ...(isValidRecordPrefix(data.refPrefix)
-            ? { refPrefix: data.refPrefix.trim().toUpperCase() as RecordPrefix }
-            : {}),
-          active: isBootstrappedOwner ? true : Boolean(data.active),
-        };
+            const data = snap.data();
+            const profile: AccountProfile = {
+              id: accId,
+              email: String(data.email || email),
+              name: String(data.name || user.displayName || email),
+              role: isBootstrappedOwner ? 'admin' : ((data.role as AccountRole) || 'stock_accounting'),
+              picName: String(data.picName || ''),
+              ...(isValidRecordPrefix(data.refPrefix)
+                ? { refPrefix: data.refPrefix.trim().toUpperCase() as RecordPrefix }
+                : {}),
+              active: isBootstrappedOwner ? true : Boolean(data.active),
+            };
 
-        if (!profile.active) {
-          setCurrentAccount(profile);
-          setAuthStatus('inactive');
-          return;
-        }
+            if (!profile.active) {
+              setCurrentAccount(profile);
+              setAuthStatus('inactive');
+              return;
+            }
 
-        setCurrentAccount(profile);
-        if (profile.role !== 'admin') {
-          setActiveRoleId(profile.role);
-        }
-        setAuthStatus('ready');
+            setCurrentAccount(profile);
+            if (profile.role !== 'admin') {
+              setActiveRoleId(profile.role);
+            }
+            setAuthStatus('ready');
+          },
+          (err) => {
+            setAuthError(err instanceof Error ? err.message : 'Gagal memuat profil akun.');
+            setAuthStatus('unregistered');
+          }
+        );
       } catch (err) {
         setAuthError(err instanceof Error ? err.message : 'Gagal memuat profil akun.');
         setAuthStatus('unregistered');
       }
     });
 
-    return () => unsubscribe();
+    return () => {
+      if (unsubAccountDoc) {
+        unsubAccountDoc();
+      }
+      unsubscribe();
+    };
   }, [bootstrapOwnerEnvironment]);
 
   const {
