@@ -4,6 +4,7 @@ import {
   AssignablePicOption,
   CALENDAR_TIME_SLOTS,
   ROLE_LABELS,
+  isValidRoleId,
   todayIso,
 } from './outletLogic';
 
@@ -575,6 +576,14 @@ function normalizeRoleInput(raw: string): OperationalRoleId | null {
   }
   if (clean === 'accounting' || clean === 'acc') {
     return 'accounting';
+  }
+  const slug = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (isValidRoleId(slug)) {
+    return slug;
   }
   return null;
 }

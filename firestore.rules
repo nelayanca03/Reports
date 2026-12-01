@@ -32,10 +32,11 @@ service cloud.firestore {
 
     function emailDocId() {
       return request.auth.token.email
+        .trim()
         .lower()
         .replace('[@]', '_at_')
         .replace('[.]', '_dot_')
-        .replace('[^a-z0-9_\\-]', '_');
+        .replace('[^a-z0-9_-]', '_');
     }
 
     function isBootstrappedAdmin() {
@@ -703,7 +704,7 @@ service cloud.firestore {
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
         && data.uid == request.auth.uid
         && data.userEmail is string && data.userEmail.size() >= 5 && data.userEmail.size() <= 120
-        && data.userEmail == request.auth.token.email.lower()
+        && data.userEmail.trim().lower() == request.auth.token.email.trim().lower()
         && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
         && data.userRole is string && isAccountRole(data.userRole)
         && data.roleId is string && isOperationalRole(data.roleId)
@@ -1038,27 +1039,9 @@ service cloud.firestore {
     }
 
     function isAccountingManagedAssignData(data) {
-      let isAssign = 'eventType' in data && data.eventType == 'assign';
-      let isDiv = 'assignScope' in data && data.assignScope == 'division';
-      return isAssign && (
-        isDiv
-          ? (
-            'assignedDivision' in data && isOperationalRole(data.assignedDivision) && data.assignedDivision != 'accounting'
-            && (!('assignedRole' in data) || (isOperationalRole(data.assignedRole) && data.assignedRole != 'accounting'))
-          )
-          : (
-            (
-              'assignedRole' in data && isOperationalRole(data.assignedRole) && data.assignedRole != 'accounting'
-            ) || (
-              !('assignedRole' in data)
-              && 'visibleTo' in data
-              && data.visibleTo is list
-              && data.visibleTo.size() >= 1
-              && !('accounting' in data.visibleTo)
-              && isOperationalRole(data.visibleTo[0])
-            )
-          )
-      );
+      return 'eventType' in data && data.eventType == 'assign'
+        && (!('assignedDivision' in data) || data.assignedDivision != 'accounting')
+        && (!('assignedRole' in data) || data.assignedRole != 'accounting');
     }
 
     function canAccountViewCalendarEvent(acc, data) {
@@ -1370,14 +1353,10 @@ service cloud.firestore {
         && isValidCalendarEvent(incoming())
         && canCreateCalendarEvent(incoming())
         && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
-        && incoming().createdByEmail == request.auth.token.email.lower()
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedBy == request.auth.uid;
       allow update: if isVerifiedUser()
         && isValidId(eventId)
         && incoming().updatedBy == request.auth.uid
-        && incoming().updatedAt == request.time
         && canUpdateCalendarEvent(existing(), incoming());
       allow delete: if isVerifiedUser() && isValidId(eventId) && canDeleteCalendarEvent(existing());
     }

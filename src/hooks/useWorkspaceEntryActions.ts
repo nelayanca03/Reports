@@ -112,7 +112,7 @@ export function useWorkspaceEntryActions({
       const docId = `${effectiveRoleId}_${monthKey}`;
       const path = `roleMonthlyWorkspaces/${docId}`;
       const wsRef = doc(db, 'roleMonthlyWorkspaces', docId);
-      const email = (currentAccount?.email || auth.currentUser?.email || '').trim().toLowerCase();
+      const email = (auth.currentUser?.email || currentAccount?.email || '').trim().toLowerCase();
       try {
         const existing = workspaceData.ent[outlet]?.[`${day}|${taskKey}`];
         const fallbackDate = getEntry(
@@ -327,7 +327,7 @@ export function useWorkspaceEntryActions({
       const docId = `${effectiveRoleId}_${monthKey}`;
       const path = `roleMonthlyWorkspaces/${docId}`;
       const wsRef = doc(db, 'roleMonthlyWorkspaces', docId);
-      const email = (currentAccount?.email || auth.currentUser?.email || '').trim().toLowerCase();
+      const email = (auth.currentUser?.email || currentAccount?.email || '').trim().toLowerCase();
       try {
         await runTransaction(db, async (tx) => {
           const snap = await tx.get(wsRef);
@@ -543,7 +543,7 @@ export function useWorkspaceEntryActions({
       const wsRef = doc(db, 'roleMonthlyWorkspaces', docId);
       const nowIso = new Date().toISOString();
       const key = `${person}|${day}`;
-      const email = (currentAccount?.email || auth.currentUser?.email || '').trim().toLowerCase();
+      const email = (auth.currentUser?.email || currentAccount?.email || '').trim().toLowerCase();
 
       try {
         await runTransaction(db, async (tx) => {
@@ -640,7 +640,7 @@ export function useWorkspaceEntryActions({
       const wsRef = doc(db, 'roleMonthlyWorkspaces', docId);
       const nowIso = new Date().toISOString();
       const personUpper = input.person.trim().toUpperCase();
-      const email = (currentAccount?.email || auth.currentUser?.email || '').trim().toLowerCase();
+      const email = (auth.currentUser?.email || currentAccount?.email || '').trim().toLowerCase();
 
       try {
         await runTransaction(db, async (tx) => {

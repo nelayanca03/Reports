@@ -7,17 +7,13 @@ import { APP_CONFIG } from './config/appConfig';
 
 const app = initializeApp(firebaseConfig);
 
-const envMeta = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-const appCheckSiteKey = (
-  envMeta?.VITE_FIREBASE_APP_CHECK_SITE_KEY ||
-  firebaseConfig.recaptchaSiteKey ||
-  ''
-).trim();
+const rawAppCheckSiteKey = (firebaseConfig.recaptchaSiteKey || '').trim();
+const isValidRecaptchaSiteKey = /^6L[a-zA-Z0-9_-]{30,50}$/.test(rawAppCheckSiteKey);
 
-if (typeof window !== 'undefined' && appCheckSiteKey.length > 0) {
+if (typeof window !== 'undefined' && isValidRecaptchaSiteKey) {
   try {
     initializeAppCheck(app, {
-      provider: new ReCaptchaV3Provider(appCheckSiteKey),
+      provider: new ReCaptchaV3Provider(rawAppCheckSiteKey),
       isTokenAutoRefreshEnabled: true,
     });
   } catch (err) {
@@ -108,6 +104,9 @@ export function formatFriendlyFirestoreError(error: unknown, fallback: string): 
         }
         if (typeof parsed.path === 'string' && parsed.path) {
           detailParts.push(parsed.path);
+        }
+        if (typeof parsed.authInfo?.email === 'string' && parsed.authInfo.email) {
+          detailParts.push(`| ${parsed.authInfo.email}`);
         }
         const detailSuffix = detailParts.length > 0 ? ` [${detailParts.join(' ')}]` : '';
         return `Akses ditolak oleh aturan keamanan database${detailSuffix}. Pastikan Anda login dengan akun yang sesuai, lalu muat ulang halaman dan coba lagi.`;
