@@ -106,6 +106,14 @@
           "type": "integer",
           "description": "PBKDF2 iteration count (100000)"
         },
+        "failedAttempts": {
+          "type": "integer",
+          "description": "Server-persisted consecutive failed reset password attempts (0-20)"
+        },
+        "lockoutUntilMs": {
+          "type": "integer",
+          "description": "Server-enforced epoch milliseconds until which reset password attempts and bulk reset deletions are locked out"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",

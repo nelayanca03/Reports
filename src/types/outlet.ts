@@ -282,6 +282,8 @@ export interface AdminResetSecurityRecord {
   passwordHash: string;
   salt: string;
   iterations: number;
+  failedAttempts?: number;
+  lockoutUntilMs?: number;
   updatedBy: string;
   updatedAtIso?: string;
 }

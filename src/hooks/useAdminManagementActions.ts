@@ -720,12 +720,16 @@ export function useAdminManagementActions({
         if (snap.exists()) {
           await updateDoc(ref, {
             ...payload,
+            failedAttempts: 0,
+            lockoutUntilMs: 0,
             updatedAt: serverTimestamp(),
             updatedBy: uid,
           });
         } else {
           await setDoc(ref, {
             ...payload,
+            failedAttempts: 0,
+            lockoutUntilMs: 0,
             updatedAt: serverTimestamp(),
             updatedBy: uid,
           });
@@ -742,6 +746,22 @@ export function useAdminManagementActions({
       const uid = auth.currentUser?.uid;
       if (!uid || currentAccount?.role !== 'admin') {
         throw new Error('Hanya Admin yang dapat mereset seluruh data input user.');
+      }
+
+      // Server-side verification of resetSecurity existence and active lockout status
+      const resetSecRef = doc(db, 'adminRegistry', 'resetSecurity');
+      const resetSecSnap = await getDoc(resetSecRef);
+      if (!resetSecSnap.exists()) {
+        throw new Error('Password reset belum dikonfigurasi di server.');
+      }
+      const resetSecData = resetSecSnap.data();
+      const serverLockoutMs =
+        typeof resetSecData.lockoutUntilMs === 'number' && Number.isFinite(resetSecData.lockoutUntilMs)
+          ? resetSecData.lockoutUntilMs
+          : 0;
+      if (serverLockoutMs > Date.now()) {
+        const waitSec = Math.max(1, Math.ceil((serverLockoutMs - Date.now()) / 1000));
+        throw new Error(`Reset sedang terkunci karena percobaan gagal berulang. Tunggu ${waitSec} detik lagi.`);
       }
 
       const roleIds = getOrderedRoleIds(roleConfigs);

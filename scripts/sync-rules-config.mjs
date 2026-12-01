@@ -5,6 +5,7 @@ const rootDir = path.resolve(import.meta.dirname, '..');
 const configPath = path.join(rootDir, 'app.config.json');
 const appletConfigPath = path.join(rootDir, 'firebase-applet-config.json');
 const firebaseJsonPath = path.join(rootDir, 'firebase.json');
+const firebasercPath = path.join(rootDir, '.firebaserc');
 const rulesPath = path.join(rootDir, 'firestore.rules');
 const specPath = path.join(rootDir, 'security_spec.md');
 
@@ -30,6 +31,7 @@ if (appConfig.ownerEmail !== ownerEmail) {
 if (fs.existsSync(appletConfigPath)) {
   const appletConfig = JSON.parse(fs.readFileSync(appletConfigPath, 'utf8'));
   const dbId = String(appletConfig.firestoreDatabaseId || '').trim();
+  const projectId = String(appletConfig.projectId || '').trim();
   if (dbId && dbId !== '(default)') {
     const desiredFirebaseJson = `${JSON.stringify(
       {
@@ -49,6 +51,24 @@ if (fs.existsSync(appletConfigPath)) {
     if (currentFirebaseJson !== desiredFirebaseJson) {
       fs.writeFileSync(firebaseJsonPath, desiredFirebaseJson, 'utf8');
       console.log(`Updated firebase.json database target -> ${dbId}`);
+    }
+  }
+  if (projectId) {
+    const desiredFirebaserc = `${JSON.stringify(
+      {
+        projects: {
+          default: projectId,
+        },
+      },
+      null,
+      2
+    )}\n`;
+    const currentFirebaserc = fs.existsSync(firebasercPath)
+      ? fs.readFileSync(firebasercPath, 'utf8')
+      : '';
+    if (currentFirebaserc !== desiredFirebaserc) {
+      fs.writeFileSync(firebasercPath, desiredFirebaserc, 'utf8');
+      console.log(`Updated .firebaserc default project -> ${projectId}`);
     }
   }
 }

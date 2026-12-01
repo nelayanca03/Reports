@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   getCountFromServer,
+  getDoc,
   limit,
   onSnapshot,
   orderBy,
@@ -11,7 +12,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { OperationType, auth, db, handleFirestoreError } from '../firebase';
 import {
   AccountProfile,
@@ -159,6 +160,7 @@ export function useWorkspaceListeners({
     accounting: EMPTY_SLICE,
   });
   const [adminMonthlySlices, setAdminMonthlySlices] = useState<Record<string, WorkspaceSlice>>({});
+  const loadedAdminMonthlyDocsRef = useRef<Set<string>>(new Set());
   const [totalInputLogCount, setTotalInputLogCount] = useState<number>(0);
 
   const roleIdsKey = useMemo(() => getOrderedRoleIds(roleConfigs).join(','), [roleConfigs]);
@@ -841,11 +843,31 @@ export function useWorkspaceListeners({
     };
   }, [authStatus, currentAccount, leaveApprovalFlow]);
 
-  // Admin-only listeners: workspaces across all operational roles (built-in + custom)
+  // Admin-only listeners: live onSnapshot for active/previous month per role + one-time getDoc for historical months
   useEffect(() => {
     if (authStatus !== 'ready' || currentAccount?.role !== 'admin') return;
 
     const unsubs: Array<() => void> = [];
+    let cancelled = false;
+    const prevActiveMonth = shiftMonthKey(activeMonth, -1);
+    const liveMonthSet = new Set<string>([prevActiveMonth, activeMonth]);
+
+    const applyMonthlySnap = (
+      docId: string,
+      mPath: string,
+      exists: boolean,
+      rawData: Record<string, unknown> | null
+    ) => {
+      const bytes = exists && rawData ? estimateFirestoreDocBytes(mPath, rawData) : 0;
+      setAdminWorkspaceBytes((prev) => (prev[docId] === bytes ? prev : { ...prev, [docId]: bytes }));
+      setAdminMonthlySlices((prev) => ({
+        ...prev,
+        [docId]: {
+          ent: (rawData?.ent as OutletStoreState['ent']) || {},
+          visit: (rawData?.visit as OutletStoreState['visit']) || {},
+        },
+      }));
+    };
 
     for (const rId of orderedRoleIds) {
       unsubs.push(
@@ -873,34 +895,47 @@ export function useWorkspaceListeners({
       for (const mKey of selectableMonths) {
         const docId = `${rId}_${mKey}`;
         const mPath = `roleMonthlyWorkspaces/${docId}`;
-        unsubs.push(
-          onSnapshot(
-            doc(db, 'roleMonthlyWorkspaces', docId),
-            (snap) => {
-              const bytes = snap.exists()
-                ? estimateFirestoreDocBytes(mPath, snap.data())
-                : 0;
-              setAdminWorkspaceBytes((prev) => ({ ...prev, [docId]: bytes }));
-
-              const d = snap.exists() ? snap.data() : null;
-              setAdminMonthlySlices((prev) => ({
-                ...prev,
-                [docId]: {
-                  ent: (d?.ent as OutletStoreState['ent']) || {},
-                  visit: (d?.visit as OutletStoreState['visit']) || {},
-                },
-              }));
-            },
-            (error) => handleFirestoreError(error, OperationType.GET, mPath)
-          )
-        );
+        if (liveMonthSet.has(mKey)) {
+          unsubs.push(
+            onSnapshot(
+              doc(db, 'roleMonthlyWorkspaces', docId),
+              (snap) => {
+                loadedAdminMonthlyDocsRef.current.add(docId);
+                applyMonthlySnap(
+                  docId,
+                  mPath,
+                  snap.exists(),
+                  snap.exists() ? (snap.data() as Record<string, unknown>) : null
+                );
+              },
+              (error) => handleFirestoreError(error, OperationType.GET, mPath)
+            )
+          );
+        } else if (!loadedAdminMonthlyDocsRef.current.has(docId)) {
+          loadedAdminMonthlyDocsRef.current.add(docId);
+          void getDoc(doc(db, 'roleMonthlyWorkspaces', docId))
+            .then((snap) => {
+              if (cancelled) return;
+              applyMonthlySnap(
+                docId,
+                mPath,
+                snap.exists(),
+                snap.exists() ? (snap.data() as Record<string, unknown>) : null
+              );
+            })
+            .catch((error) => {
+              loadedAdminMonthlyDocsRef.current.delete(docId);
+              handleFirestoreError(error, OperationType.GET, mPath);
+            });
+        }
       }
     }
 
     return () => {
+      cancelled = true;
       unsubs.forEach((u) => u());
     };
-  }, [authStatus, currentAccount, selectableMonths, orderedRoleIds]);
+  }, [authStatus, currentAccount, activeMonth, selectableMonths, orderedRoleIds]);
 
   // Admin-only listeners: adminRegistry + inputLogs
   useEffect(() => {
@@ -953,6 +988,18 @@ export function useWorkspaceListeners({
               d.iterations > 0
                 ? d.iterations
                 : 100000;
+            const failedAttempts =
+              typeof d.failedAttempts === 'number' &&
+              Number.isInteger(d.failedAttempts) &&
+              d.failedAttempts >= 0
+                ? d.failedAttempts
+                : 0;
+            const lockoutUntilMs =
+              typeof d.lockoutUntilMs === 'number' &&
+              Number.isFinite(d.lockoutUntilMs) &&
+              d.lockoutUntilMs >= 0
+                ? Math.floor(d.lockoutUntilMs)
+                : 0;
             const updatedAtIso =
               d.updatedAt instanceof Timestamp
                 ? d.updatedAt.toDate().toISOString()
@@ -962,6 +1009,8 @@ export function useWorkspaceListeners({
                 passwordHash,
                 salt,
                 iterations,
+                failedAttempts,
+                lockoutUntilMs,
                 updatedBy: String(d.updatedBy || ''),
                 updatedAtIso,
               });

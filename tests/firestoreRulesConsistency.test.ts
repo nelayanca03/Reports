@@ -46,13 +46,21 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
     for (const col of [
       'accounts',
       'adminRegistry',
-      'roleConfigs',
       'roleWorkspaces',
       'roleMonthlyWorkspaces',
     ]) {
-      const blockRegex = new RegExp(`match \\/${col}\\/\\{[^}]+\\}[\\s\\S]*?allow list: if false;`);
-      assert.match(rulesText, blockRegex, `Expected allow list: if false in /${col}`);
+      const blockRegex = new RegExp(`match \\/${col}\\/\\{[^}]+\\} \\{[\\s\\S]*?\\n    \\}`);
+      const match = rulesText.match(blockRegex);
+      assert.ok(match, `Expected match block for /${col}`);
+      assert.match(match[0], /allow list: if false;/, `Expected allow list: if false in /${col}`);
     }
+    const roleConfigsBlock = rulesText.match(/match \/roleConfigs\/\{roleId\} \{[\s\S]*?\n {4}\}/);
+    assert.ok(roleConfigsBlock, 'Expected match block for /roleConfigs/{roleId}');
+    assert.match(
+      roleConfigsBlock[0],
+      /allow list: if isVerifiedUser\(\) && isAccountingOrAdmin\(\);/,
+      'Expected roleConfigs allow list to be statically evaluable for admin and accounting'
+    );
     assert.match(
       rulesText,
       /match \/calendarMedia\/\{mediaId\}[\s\S]*?allow get: if isVerifiedUser\(\) && isValidId\(mediaId\) && canViewCalendarMedia\(existing\(\)\);[\s\S]*?allow list: if isVerifiedUser\(\) && canViewCalendarMedia\(existing\(\)\);[\s\S]*?allow delete: if isVerifiedUser\(\) && isValidId\(mediaId\) && isAdmin\(\);/
@@ -100,7 +108,7 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
 
     const appletCfg = JSON.parse(
       fs.readFileSync(path.join(ROOT_DIR, 'firebase-applet-config.json'), 'utf8')
-    ) as { firestoreDatabaseId?: string };
+    ) as { firestoreDatabaseId?: string; projectId?: string };
     const firebaseJson = JSON.parse(
       fs.readFileSync(path.join(ROOT_DIR, 'firebase.json'), 'utf8')
     ) as { firestore: Array<{ database?: string; rules: string }> };
@@ -113,6 +121,24 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
       !firebaseJson.firestore.some((entry) => entry.database === '(default)'),
       'firebase.json must not include unused (default) database target'
     );
+
+    const firebaserc = JSON.parse(
+      fs.readFileSync(path.join(ROOT_DIR, '.firebaserc'), 'utf8')
+    ) as { projects?: { default?: string } };
+    assert.equal(
+      firebaserc.projects?.default,
+      appletCfg.projectId,
+      '.firebaserc default project must match firebase-applet-config.json projectId'
+    );
+
+    const envExample = fs.readFileSync(path.join(ROOT_DIR, '.env.example'), 'utf8');
+    assert.ok(envExample.includes(expectedOwner), '.env.example must document VITE_OWNER_EMAIL');
+    assert.ok(
+      envExample.includes('VITE_FIREBASE_APP_CHECK_SITE_KEY'),
+      '.env.example must document VITE_FIREBASE_APP_CHECK_SITE_KEY'
+    );
+    assert.match(rulesText, /function isResetNotLockedOut\(/);
+    assert.match(rulesText, /function canUpdateAdminResetSecurity\(/);
   });
 
   it('keeps client emailToAccountId identical to firestore.rules emailDocId', () => {
@@ -179,6 +205,8 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
     );
     assert.match(rulesText, /function canListCalendarEvent\(/);
     assert.match(rulesText, /function canUpdateCalendarEvent\(/);
+    assert.match(rulesText, /function isAccountingManagedAssignData\(/);
+    assert.match(rulesText, /acc\.role == 'accounting' && isAccountingManagedAssignData\(data\)/);
     assert.ok(
       !/\bin\s+[^\n]*affectedKeys\(\)/.test(rulesText),
       'firestore.rules must not use the `in` operator on Set affectedKeys(); use .hasAny([...]) instead'

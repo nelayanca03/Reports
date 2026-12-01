@@ -184,13 +184,42 @@ service cloud.firestore {
 
     function isValidAdminResetSecurity(data) {
       return data.keys().hasAll(['passwordHash', 'salt', 'iterations', 'updatedAt', 'updatedBy'])
-        && data.keys().hasOnly(['passwordHash', 'salt', 'iterations', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly([
+          'passwordHash', 'salt', 'iterations',
+          'failedAttempts', 'lockoutUntilMs',
+          'updatedAt', 'updatedBy'
+        ])
         && data.passwordHash is string && data.passwordHash.size() == 64 && data.passwordHash.matches('^[0-9a-f]{64}$')
         && data.salt is string && data.salt.size() == 32 && data.salt.matches('^[0-9a-f]{32}$')
         && data.iterations is int && data.iterations == 100000
+        && (!('failedAttempts' in data) || (data.failedAttempts is int && data.failedAttempts >= 0 && data.failedAttempts <= 20))
+        && (!('lockoutUntilMs' in data) || (data.lockoutUntilMs is int && data.lockoutUntilMs >= 0))
         && data.updatedAt is timestamp
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
         && data.updatedBy == request.auth.uid;
+    }
+
+    function isResetNotLockedOut() {
+      let resetPath = /databases/$(database)/documents/adminRegistry/resetSecurity;
+      return !exists(resetPath)
+        || !('lockoutUntilMs' in get(resetPath).data)
+        || !(get(resetPath).data.lockoutUntilMs is int)
+        || get(resetPath).data.lockoutUntilMs <= request.time.toMillis();
+    }
+
+    function canUpdateAdminResetSecurity(prevData, nextData) {
+      let prevLockout = ('lockoutUntilMs' in prevData && prevData.lockoutUntilMs is int) ? prevData.lockoutUntilMs : 0;
+      let nextLockout = ('lockoutUntilMs' in nextData && nextData.lockoutUntilMs is int) ? nextData.lockoutUntilMs : 0;
+      let prevFailed = ('failedAttempts' in prevData && prevData.failedAttempts is int) ? prevData.failedAttempts : 0;
+      let nextFailed = ('failedAttempts' in nextData && nextData.failedAttempts is int) ? nextData.failedAttempts : 0;
+      return isBootstrappedAdmin()
+        || prevLockout <= request.time.toMillis()
+        || (
+          nextData.passwordHash == prevData.passwordHash
+          && nextData.salt == prevData.salt
+          && nextLockout >= prevLockout
+          && nextFailed >= prevFailed
+        );
     }
 
     function isValidDayAdjustmentItem(item) {
@@ -751,7 +780,12 @@ service cloud.firestore {
           || (
             registryId == 'resetSecurity'
             && isValidAdminResetSecurity(incoming())
-            && incoming().diff(existing()).affectedKeys().hasOnly(['passwordHash', 'salt', 'iterations', 'updatedAt', 'updatedBy'])
+            && canUpdateAdminResetSecurity(existing(), incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'passwordHash', 'salt', 'iterations',
+              'failedAttempts', 'lockoutUntilMs',
+              'updatedAt', 'updatedBy'
+            ])
           )
         )
         && isAdmin()
@@ -761,7 +795,7 @@ service cloud.firestore {
 
     match /roleConfigs/{roleId} {
       allow get: if isVerifiedUser() && isValidId(roleId) && isOperationalRole(roleId) && (hasRoleAccess(roleId) || isAccountingOrAdmin());
-      allow list: if isVerifiedUser() && isOperationalRole(resource.data.roleId) && isAccountingOrAdmin();
+      allow list: if isVerifiedUser() && isAccountingOrAdmin();
       allow create: if isVerifiedUser()
         && isValidId(roleId)
         && isOperationalRole(roleId)
@@ -802,7 +836,7 @@ service cloud.firestore {
         && incoming().roleId == existing().roleId
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['ent', 'visit', 'updatedAt', 'updatedBy']);
-      allow delete: if isVerifiedUser() && isValidId(roleId) && isOperationalRole(roleId) && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(roleId) && isOperationalRole(roleId) && isAdmin() && isResetNotLockedOut();
     }
 
     match /roleMonthlyWorkspaces/{workspaceMonthId} {
@@ -823,7 +857,7 @@ service cloud.firestore {
         && workspaceMonthId == (existing().roleId + '_' + existing().monthKey)
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['ent', 'visit', 'updatedAt', 'updatedBy']);
-      allow delete: if isVerifiedUser() && isValidMonthDocId(workspaceMonthId) && hasRoleAccess(roleFromMonthDocId(workspaceMonthId)) && isAdmin();
+      allow delete: if isVerifiedUser() && isValidMonthDocId(workspaceMonthId) && hasRoleAccess(roleFromMonthDocId(workspaceMonthId)) && isAdmin() && isResetNotLockedOut();
     }
 
     match /inputLogs/{logId} {
@@ -835,7 +869,7 @@ service cloud.firestore {
         && canCreateInputLogAuth(incoming().roleId, incoming().pic)
         && incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isVerifiedUser() && isValidId(logId) && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(logId) && isAdmin() && isResetNotLockedOut();
     }
 
     function isValidCalendarStartTime(t) {
@@ -1010,10 +1044,19 @@ service cloud.firestore {
         isDiv
           ? (
             'assignedDivision' in data && isOperationalRole(data.assignedDivision) && data.assignedDivision != 'accounting'
-            && 'assignedRole' in data && isOperationalRole(data.assignedRole) && data.assignedRole != 'accounting'
+            && (!('assignedRole' in data) || (isOperationalRole(data.assignedRole) && data.assignedRole != 'accounting'))
           )
           : (
-            'assignedRole' in data && isOperationalRole(data.assignedRole) && data.assignedRole != 'accounting'
+            (
+              'assignedRole' in data && isOperationalRole(data.assignedRole) && data.assignedRole != 'accounting'
+            ) || (
+              !('assignedRole' in data)
+              && 'visibleTo' in data
+              && data.visibleTo is list
+              && data.visibleTo.size() >= 1
+              && !('accounting' in data.visibleTo)
+              && isOperationalRole(data.visibleTo[0])
+            )
           )
       );
     }

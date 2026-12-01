@@ -859,6 +859,80 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
         )
       );
       assert.equal(visibleMediaSnap.size, 1);
+
+      // roleConfigs list: allowed for accounting/admin, denied for regular operational roles
+      await assertFails(getDocs(collection(stockDb, 'roleConfigs')));
+      const accCtx = testEnv.authenticatedContext(ACC_UID, {
+        email: ACC_EMAIL,
+        email_verified: true,
+      });
+      const accDb = asFirestore(accCtx);
+      const roleConfigsSnap = await assertSucceeds(getDocs(collection(accDb, 'roleConfigs')));
+      assert.ok(roleConfigsSnap.size >= 2);
+
+      // Accounting can create, update, and delete assigns for non-accounting roles (e.g. stock_accounting)
+      const accAssignRef = doc(accDb, 'calendarEvents', 'asg_acc_pic_001');
+      await assertSucceeds(
+        setDoc(accAssignRef, {
+          title: 'STOCK OPNAME',
+          date: today,
+          startTime: '09:00',
+          visibleTo: ['stock_accounting'],
+          notes: '',
+          eventType: 'assign',
+          assignScope: 'pic',
+          assignedDivision: '',
+          assignedPic: 'CHARLES',
+          assignedPicUpper: 'CHARLES',
+          assignedEmail: '',
+          assignedRole: 'stock_accounting',
+          assignedOutlet: 'NCBC',
+          assignStatus: 'assigned',
+          returnTime: '',
+          cancelReason: '',
+          notificationDismissed: false,
+          dismissedBy: [],
+          picResponses: {},
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          createdBy: ACC_UID,
+          updatedBy: ACC_UID,
+          createdByEmail: ACC_EMAIL,
+          createdByName: 'ACCOUNTING LEAD',
+        })
+      );
+      await assertSucceeds(deleteDoc(accAssignRef));
+
+      // Accounting cannot create an assign targeting accounting itself
+      await assertFails(
+        setDoc(doc(accDb, 'calendarEvents', 'asg_acc_self_denied'), {
+          title: 'SELF ASSIGN',
+          date: today,
+          startTime: '09:00',
+          visibleTo: ['accounting'],
+          notes: '',
+          eventType: 'assign',
+          assignScope: 'pic',
+          assignedDivision: '',
+          assignedPic: 'ACC_PIC',
+          assignedPicUpper: 'ACC_PIC',
+          assignedEmail: ACC_EMAIL,
+          assignedRole: 'accounting',
+          assignedOutlet: '',
+          assignStatus: 'assigned',
+          returnTime: '',
+          cancelReason: '',
+          notificationDismissed: false,
+          dismissedBy: [],
+          picResponses: {},
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          createdBy: ACC_UID,
+          updatedBy: ACC_UID,
+          createdByEmail: ACC_EMAIL,
+          createdByName: 'ACCOUNTING LEAD',
+        })
+      );
     });
 
     it('enforces /appSettings/leaveApprovalFlow and /leaveRequests approval & visibility rules', async () => {

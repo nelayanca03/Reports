@@ -890,7 +890,7 @@ export function useCalendarAndRecordsActions({
       notes?: string;
     }) => {
       const uid = auth.currentUser?.uid;
-      const email = (currentAccount?.email || auth.currentUser?.email || '').trim().toLowerCase();
+      const email = (auth.currentUser?.email || currentAccount?.email || '').trim().toLowerCase();
       if (!uid || !email || !currentAccount) {
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
       }

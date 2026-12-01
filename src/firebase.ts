@@ -1,10 +1,29 @@
 import { initializeApp } from 'firebase/app';
+import { ReCaptchaV3Provider, initializeAppCheck } from 'firebase/app-check';
 import { GoogleAuthProvider, getAuth } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import { APP_CONFIG } from './config/appConfig';
 
 const app = initializeApp(firebaseConfig);
+
+const envMeta = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+const appCheckSiteKey = (
+  envMeta?.VITE_FIREBASE_APP_CHECK_SITE_KEY ||
+  firebaseConfig.recaptchaSiteKey ||
+  ''
+).trim();
+
+if (typeof window !== 'undefined' && appCheckSiteKey.length > 0) {
+  try {
+    initializeAppCheck(app, {
+      provider: new ReCaptchaV3Provider(appCheckSiteKey),
+      isTokenAutoRefreshEnabled: true,
+    });
+  } catch (err) {
+    console.warn('Firebase App Check initialization skipped:', err);
+  }
+}
 
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
@@ -83,7 +102,15 @@ export function formatFriendlyFirestoreError(error: unknown, fallback: string): 
       const parsed = JSON.parse(trimmed) as Partial<FirestoreErrorInfo>;
       const inner = typeof parsed.error === 'string' ? parsed.error : '';
       if (/Missing or insufficient permissions/i.test(inner)) {
-        return 'Akses ditolak oleh aturan keamanan database. Pastikan Anda login dengan akun yang sesuai, lalu muat ulang halaman dan coba lagi.';
+        const detailParts: string[] = [];
+        if (typeof parsed.operationType === 'string' && parsed.operationType) {
+          detailParts.push(parsed.operationType);
+        }
+        if (typeof parsed.path === 'string' && parsed.path) {
+          detailParts.push(parsed.path);
+        }
+        const detailSuffix = detailParts.length > 0 ? ` [${detailParts.join(' ')}]` : '';
+        return `Akses ditolak oleh aturan keamanan database${detailSuffix}. Pastikan Anda login dengan akun yang sesuai, lalu muat ulang halaman dan coba lagi.`;
       }
       if (/Quota exceeded/i.test(inner)) {
         return 'Kuota harian database tercapai. Silakan coba lagi besok atau tingkatkan paket Firebase.';
@@ -98,15 +125,3 @@ export function formatFriendlyFirestoreError(error: unknown, fallback: string): 
   }
   return raw;
 }
-
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-
-void testConnection();

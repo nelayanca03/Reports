@@ -10,7 +10,9 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
+import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { FormEvent, useEffect, useState } from 'react';
+import { auth, db } from '../../firebase';
 import { AdminResetSecurityRecord, FullUserResetSummary } from '../../types/outlet';
 import {
   RESET_PASSWORD_MAX_LENGTH,
@@ -28,6 +30,68 @@ interface AdminFullResetSectionProps {
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_SECONDS = 30;
+const RESET_LOCKOUT_STORAGE_KEY = 'outlet_admin_reset_lockout_v1';
+
+interface StoredResetLockoutState {
+  failedAttempts: number;
+  lockoutUntilMs: number;
+}
+
+function readStoredLockoutState(): StoredResetLockoutState {
+  try {
+    const raw = localStorage.getItem(RESET_LOCKOUT_STORAGE_KEY);
+    if (!raw) return { failedAttempts: 0, lockoutUntilMs: 0 };
+    const parsed = JSON.parse(raw) as Partial<StoredResetLockoutState>;
+    const failedAttempts =
+      typeof parsed.failedAttempts === 'number' &&
+      Number.isInteger(parsed.failedAttempts) &&
+      parsed.failedAttempts >= 0
+        ? Math.min(20, parsed.failedAttempts)
+        : 0;
+    const lockoutUntilMs =
+      typeof parsed.lockoutUntilMs === 'number' &&
+      Number.isFinite(parsed.lockoutUntilMs) &&
+      parsed.lockoutUntilMs >= 0
+        ? Math.floor(parsed.lockoutUntilMs)
+        : 0;
+    return { failedAttempts, lockoutUntilMs };
+  } catch {
+    return { failedAttempts: 0, lockoutUntilMs: 0 };
+  }
+}
+
+function writeStoredLockoutState(failedAttempts: number, lockoutUntilMs: number): void {
+  try {
+    if (failedAttempts <= 0 && lockoutUntilMs <= 0) {
+      localStorage.removeItem(RESET_LOCKOUT_STORAGE_KEY);
+    } else {
+      localStorage.setItem(
+        RESET_LOCKOUT_STORAGE_KEY,
+        JSON.stringify({ failedAttempts, lockoutUntilMs })
+      );
+    }
+  } catch {
+    // Ignore storage write errors in private browsing
+  }
+}
+
+async function persistServerLockoutState(
+  failedAttempts: number,
+  lockoutUntilMs: number
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  try {
+    await updateDoc(doc(db, 'adminRegistry', 'resetSecurity'), {
+      failedAttempts: Math.max(0, Math.min(20, Math.floor(failedAttempts))),
+      lockoutUntilMs: Math.max(0, Math.floor(lockoutUntilMs)),
+      updatedAt: serverTimestamp(),
+      updatedBy: uid,
+    });
+  } catch {
+    // Ignore if transient error or rule rejection during active lockout
+  }
+}
 
 function formatUpdatedAt(iso?: string): string {
   if (!iso) return '';
@@ -56,15 +120,22 @@ export function AdminFullResetSection({
   const [showSetupPwd, setShowSetupPwd] = useState(false);
   const [savingSetup, setSavingSetup] = useState(false);
 
-  // Full reset execution state
+  // Full reset execution state (initialized from localStorage + server resetSecurity)
   const [resetPasswordInput, setResetPasswordInput] = useState('');
   const [showResetPwd, setShowResetPwd] = useState(false);
   const [confirmUnderstood, setConfirmUnderstood] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [progressStep, setProgressStep] = useState('');
-  const [failedAttempts, setFailedAttempts] = useState(0);
-  const [lockoutUntilMs, setLockoutUntilMs] = useState(0);
-  const [lockoutRemainingSec, setLockoutRemainingSec] = useState(0);
+  const [failedAttempts, setFailedAttempts] = useState<number>(
+    () => readStoredLockoutState().failedAttempts
+  );
+  const [lockoutUntilMs, setLockoutUntilMs] = useState<number>(
+    () => readStoredLockoutState().lockoutUntilMs
+  );
+  const [lockoutRemainingSec, setLockoutRemainingSec] = useState<number>(() => {
+    const initialLockout = readStoredLockoutState().lockoutUntilMs;
+    return initialLockout > Date.now() ? Math.ceil((initialLockout - Date.now()) / 1000) : 0;
+  });
   const [lastSummary, setLastSummary] = useState<FullUserResetSummary | null>(null);
 
   // Change password collapsible state
@@ -79,18 +150,26 @@ export function AdminFullResetSection({
   // Inline feedback message
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
+  // Derive effective lockout from local state + server resetSecurity
+  const effectiveLockoutUntilMs = Math.max(
+    lockoutUntilMs,
+    resetSecurity?.lockoutUntilMs ?? 0
+  );
+
   useEffect(() => {
-    if (lockoutUntilMs === 0) return;
+    if (effectiveLockoutUntilMs <= 0) return;
     const timer = window.setInterval(() => {
-      const rem = Math.max(0, Math.ceil((lockoutUntilMs - Date.now()) / 1000));
+      const rem = Math.max(0, Math.ceil((effectiveLockoutUntilMs - Date.now()) / 1000));
       setLockoutRemainingSec(rem);
       if (rem === 0) {
         setLockoutUntilMs(0);
         setFailedAttempts(0);
+        writeStoredLockoutState(0, 0);
+        void persistServerLockoutState(0, 0);
       }
     }, 500);
     return () => window.clearInterval(timer);
-  }, [lockoutUntilMs]);
+  }, [effectiveLockoutUntilMs]);
 
   const handleCreateInitialPassword = async (e: FormEvent) => {
     e.preventDefault();
@@ -118,6 +197,7 @@ export function AdminFullResetSection({
     setSavingSetup(true);
     try {
       await onSaveResetPassword(trimmed);
+      writeStoredLockoutState(0, 0);
       setSetupPassword('');
       setSetupConfirm('');
       setShowSetupPwd(false);
@@ -140,10 +220,19 @@ export function AdminFullResetSection({
     if (!resetSecurity || isResetting) return;
     setNotice(null);
 
-    if (lockoutRemainingSec > 0) {
+    const activeLockoutMs = Math.max(
+      lockoutUntilMs,
+      resetSecurity.lockoutUntilMs ?? 0,
+      readStoredLockoutState().lockoutUntilMs
+    );
+    if (activeLockoutMs > Date.now() || lockoutRemainingSec > 0) {
+      const waitSec = Math.max(
+        lockoutRemainingSec,
+        Math.ceil((activeLockoutMs - Date.now()) / 1000)
+      );
       setNotice({
         type: 'err',
-        text: `Terlalu banyak percobaan salah. Tunggu ${lockoutRemainingSec} detik lagi.`,
+        text: `Terlalu banyak percobaan salah. Tunggu ${waitSec} detik lagi.`,
       });
       return;
     }
@@ -166,17 +255,27 @@ export function AdminFullResetSection({
     try {
       const valid = await verifyResetPassword(candidate, resetSecurity);
       if (!valid) {
-        const nextFailed = failedAttempts + 1;
+        const baseFailed = Math.max(
+          failedAttempts,
+          resetSecurity.failedAttempts ?? 0,
+          readStoredLockoutState().failedAttempts
+        );
+        const nextFailed = baseFailed + 1;
         setFailedAttempts(nextFailed);
         setResetPasswordInput('');
         if (nextFailed >= MAX_FAILED_ATTEMPTS) {
-          setLockoutUntilMs(Date.now() + LOCKOUT_SECONDS * 1000);
+          const nextLockoutMs = Date.now() + LOCKOUT_SECONDS * 1000;
+          setLockoutUntilMs(nextLockoutMs);
           setLockoutRemainingSec(LOCKOUT_SECONDS);
+          writeStoredLockoutState(nextFailed, nextLockoutMs);
+          await persistServerLockoutState(nextFailed, nextLockoutMs);
           setNotice({
             type: 'err',
             text: `Password salah ${MAX_FAILED_ATTEMPTS} kali. Tombol reset dikunci selama ${LOCKOUT_SECONDS} detik.`,
           });
         } else {
+          writeStoredLockoutState(nextFailed, 0);
+          await persistServerLockoutState(nextFailed, 0);
           setNotice({
             type: 'err',
             text: `Password reset salah (percobaan ${nextFailed}/${MAX_FAILED_ATTEMPTS}).`,
@@ -186,6 +285,11 @@ export function AdminFullResetSection({
       }
 
       setFailedAttempts(0);
+      setLockoutUntilMs(0);
+      setLockoutRemainingSec(0);
+      writeStoredLockoutState(0, 0);
+      await persistServerLockoutState(0, 0);
+
       const summary = await onResetAllUserInputData((step) => setProgressStep(step));
       setResetPasswordInput('');
       setShowResetPwd(false);
