@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, ImageDown, Lock, Save, X } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, ImageDown, Lock, Save, X } from 'lucide-react';
 import {
   AccountProfile,
   CalculatedTask,
@@ -51,6 +51,7 @@ interface InputHarianDailyModalProps {
   selectedDayIsFuture: boolean;
   selectedDayAlreadyFilled: boolean;
   hasUnsavedChanges: boolean;
+  missingTaskLabels: string[];
   updateCount: number;
   pendingCount: number;
   calculatedTasks: CalculatedTaskRowItem[];
@@ -97,6 +98,7 @@ export function InputHarianDailyModal({
   selectedDayIsFuture,
   selectedDayAlreadyFilled,
   hasUnsavedChanges,
+  missingTaskLabels,
   updateCount,
   pendingCount,
   calculatedTasks,
@@ -111,6 +113,7 @@ export function InputHarianDailyModal({
   onClearNotices,
 }: InputHarianDailyModalProps) {
   if (!open) return null;
+  const hasMissingTasks = missingTaskLabels.length > 0;
 
   return (
     <div
@@ -383,8 +386,16 @@ export function InputHarianDailyModal({
 
               <div className="flex shrink-0 items-center gap-2.5">
                 {hasUnsavedChanges && canEditDay && (
-                  <span className="text-xs font-medium text-blue-700 dark:text-blue-400">
-                    Belum disimpan
+                  <span
+                    className={`text-xs font-medium ${
+                      hasMissingTasks
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-blue-700 dark:text-blue-400'
+                    }`}
+                  >
+                    {hasMissingTasks
+                      ? `${missingTaskLabels.length} item kosong`
+                      : 'Belum disimpan'}
                   </span>
                 )}
                 <button
@@ -397,7 +408,12 @@ export function InputHarianDailyModal({
                 </button>
                 <button
                   type="button"
-                  disabled={!canEditDay || !hasUnsavedChanges || saving}
+                  disabled={!canEditDay || !hasUnsavedChanges || hasMissingTasks || saving}
+                  title={
+                    hasMissingTasks
+                      ? 'Lengkapi semua item yang masih kosong terlebih dahulu sebelum menyimpan'
+                      : undefined
+                  }
                   onClick={onSaveDay}
                   className="inline-flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:bg-blue-600 dark:hover:bg-blue-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
                 >
@@ -406,6 +422,31 @@ export function InputHarianDailyModal({
                 </button>
               </div>
             </div>
+
+            {canEditDay && hasMissingTasks && (
+              <div
+                role="alert"
+                className={`mt-3 flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
+                  hasUnsavedChanges
+                    ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/45 dark:text-amber-200'
+                    : 'border-amber-200 bg-amber-50/70 text-amber-800 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-300'
+                }`}
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <div>
+                  <span className="font-semibold">
+                    {hasUnsavedChanges
+                      ? `Tidak dapat Save — masih ada ${missingTaskLabels.length} item yang terlewat / kosong:`
+                      : `${missingTaskLabels.length} item tugas masih kosong:`}
+                  </span>{' '}
+                  <span className="font-semibold underline decoration-amber-400/80 underline-offset-2">
+                    {missingTaskLabels.join(', ')}
+                  </span>
+                  . Silakan input seluruh item yang kosong terlebih dahulu agar tombol{' '}
+                  <span className="font-semibold">Save</span> dapat digunakan.
+                </div>
+              </div>
+            )}
 
             {saveError && (
               <div
@@ -510,7 +551,7 @@ export function InputHarianDailyModal({
             </div>
 
             <div className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-              Tekan tombol Save di sebelah kanan baris outlet untuk menyimpan perubahan dan menghasilkan kode referensi otomatis. Tanggal sebelumnya yang belum pernah diisi tetap terbuka hingga disimpan
+              Tekan tombol Save di sebelah kanan baris outlet untuk menyimpan perubahan dan menghasilkan/memperbarui kode referensi otomatis. Semua item tugas wajib diisi (tidak boleh kosong) sebelum dapat disimpan
               {isAdmin ? '; nilai +/- negatif menandakan status PENDING.' : '.'}
             </div>
           </section>

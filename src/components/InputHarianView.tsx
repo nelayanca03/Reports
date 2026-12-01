@@ -197,6 +197,10 @@ export function InputHarianView({
     }
   }
   const hasUnsavedChanges = Object.keys(dirtyEntries).length > 0;
+  const missingTaskLabels = calculatedTasks
+    .filter((item) => !item.displayD.trim())
+    .map((item) => item.def.label);
+  const hasMissingTasks = missingTaskLabels.length > 0;
 
   const pendingCount = calculatedTasks.filter((item) => item.calc.pend).length;
   const updateCount = calculatedTasks.length - pendingCount;
@@ -265,6 +269,12 @@ export function InputHarianView({
 
   const handleSaveDay = async () => {
     if (!canEditDay || !hasUnsavedChanges || saving) return;
+    if (hasMissingTasks) {
+      setSaveError(
+        `Tidak dapat menyimpan: masih ada ${missingTaskLabels.length} item tugas yang terlewat / kosong (${missingTaskLabels.join(', ')}). Lengkapi semua item terlebih dahulu sebelum menyimpan.`
+      );
+      return;
+    }
     setSaving(true);
     setSaveError(null);
     setSavedNotice(null);
@@ -358,6 +368,7 @@ export function InputHarianView({
             r.outlet.toUpperCase() === activeOutlet.toUpperCase() &&
             r.summary.toUpperCase().startsWith('[INPUT HARIAN]') &&
             (canManageRecords ||
+              (isPicOwner && selectedDay === today) ||
               (currentUserUid
                 ? r.createdBy === currentUserUid
                 : r.createdByEmail.toLowerCase() === account.email.toLowerCase()))
@@ -461,17 +472,31 @@ export function InputHarianView({
               }
             : undefined
         }
-        onOpenEditDaily={isAdmin ? onEditRecordInDaily : undefined}
-        canEditRecordInDaily={
-          isAdmin
-            ? (record) => {
-                const targetCfg = roleConfigs[record.department];
-                return Boolean(
-                  targetCfg && targetCfg.tasks.length > 0 && targetCfg.outlets.length > 0
-                );
-              }
-            : undefined
-        }
+        onOpenEditDaily={onEditRecordInDaily}
+        canEditRecordInDaily={(record) => {
+          const targetCfg = roleConfigs[record.department];
+          if (!targetCfg || targetCfg.tasks.length === 0 || targetCfg.outlets.length === 0) {
+            return false;
+          }
+          if (isAdmin) return true;
+          if (record.department !== activeRoleId) return false;
+          const matchedOutlet = targetCfg.outlets.find(
+            (o) => o.code.trim().toUpperCase() === record.outlet.trim().toUpperCase()
+          );
+          const targetPic = matchedOutlet?.person || record.pic;
+          if (!canAccountEditPic(account, targetCfg.outlets, targetPic)) {
+            return false;
+          }
+          return canEditOutletDay(
+            store,
+            targetCfg.tasks,
+            days,
+            matchedOutlet?.code || record.outlet,
+            record.date,
+            today,
+            false
+          );
+        }}
         onOpenExportPhoto={
           hasDailySetup
             ? () => {
@@ -566,6 +591,7 @@ export function InputHarianView({
             selectedDayIsFuture={selectedDayIsFuture}
             selectedDayAlreadyFilled={selectedDayAlreadyFilled}
             hasUnsavedChanges={hasUnsavedChanges}
+            missingTaskLabels={missingTaskLabels}
             updateCount={updateCount}
             pendingCount={pendingCount}
             calculatedTasks={calculatedTasks}

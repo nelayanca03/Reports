@@ -89,11 +89,15 @@ export function InputHarianTaskRow({
       ? fmtWeekShort(quickTargetDate)
       : fmtDate(quickTargetDate);
 
+  const isMissingValue = canEditDay && !displayD.trim();
+
   return (
     <tr
       className={
         canEditDay
-          ? 'transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
+          ? isMissingValue
+            ? 'bg-amber-50/40 transition-colors hover:bg-amber-50/70 dark:bg-amber-950/15 dark:hover:bg-amber-950/25'
+            : 'transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
           : 'bg-slate-100/70 text-slate-500 dark:bg-slate-800/35 dark:text-slate-400'
       }
     >
@@ -149,7 +153,11 @@ export function InputHarianTaskRow({
                   cleared: false,
                 });
               }}
-              className="h-[38px] w-[150px] shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-900 tabular-nums disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:disabled:border-slate-700/70 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500"
+              className={`h-[38px] w-[150px] shrink-0 rounded-lg border px-2.5 py-1.5 font-mono text-xs tabular-nums disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:disabled:border-slate-700/70 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 ${
+                isMissingValue
+                  ? 'border-amber-400 bg-amber-50/70 text-slate-900 dark:border-amber-600 dark:bg-amber-950/30 dark:text-slate-100'
+                  : 'border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+              }`}
             />
           ) : isWeekly ? (
             <select
@@ -166,7 +174,11 @@ export function InputHarianTaskRow({
                   cleared: false,
                 });
               }}
-              className="h-[38px] w-[172px] shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-900 tabular-nums disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:disabled:border-slate-700/70 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500"
+              className={`h-[38px] w-[172px] shrink-0 rounded-lg border px-2.5 py-1.5 font-mono text-xs tabular-nums disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:disabled:border-slate-700/70 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 ${
+                isMissingValue
+                  ? 'border-amber-400 bg-amber-50/70 text-slate-900 dark:border-amber-600 dark:bg-amber-950/30 dark:text-slate-100'
+                  : 'border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+              }`}
             >
               <option value="">Pilih minggu...</option>
               {weekOptions.map((opt) => (
@@ -190,7 +202,11 @@ export function InputHarianTaskRow({
                   cleared: false,
                 });
               }}
-              className="h-[38px] w-[150px] shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-900 tabular-nums disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:disabled:border-slate-700/70 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500"
+              className={`h-[38px] w-[150px] shrink-0 rounded-lg border px-2.5 py-1.5 font-mono text-xs tabular-nums disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:disabled:border-slate-700/70 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 ${
+                isMissingValue
+                  ? 'border-amber-400 bg-amber-50/70 text-slate-900 dark:border-amber-600 dark:bg-amber-950/30 dark:text-slate-100'
+                  : 'border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+              }`}
             />
           )}
 
@@ -231,7 +247,11 @@ export function InputHarianTaskRow({
       </td>
 
       <td className="px-4 py-3.5 align-middle text-xs text-slate-500 dark:text-slate-400">
-        {isDirty ? (
+        {isMissingValue ? (
+          <span className="font-semibold text-amber-700 dark:text-amber-400">
+            Kosong · Wajib diisi
+          </span>
+        ) : isDirty ? (
           <span className="font-medium text-blue-700 dark:text-blue-400">Draft (klik Save)</span>
         ) : calc.source === 'own' && calc.d ? (
           formattedTs ? (

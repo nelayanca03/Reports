@@ -228,13 +228,20 @@ export function SavedRecordsSection({
     setFormOpen(true);
   };
 
+  const canEditDailyRow = (rec: SavedRecord): boolean =>
+    Boolean(onOpenEditDaily && (!canEditRecordInDaily || canEditRecordInDaily(rec)));
+
+  const canEditRow = (rec: SavedRecord): boolean => canManage || canEditDailyRow(rec);
+
   const openEditModal = (rec: SavedRecord) => {
-    if (!canManage) return;
+    const canEditDaily = canEditDailyRow(rec);
+    if (!canManage && !canEditDaily) return;
     setViewingRecord(null);
-    if (onOpenEditDaily && (!canEditRecordInDaily || canEditRecordInDaily(rec))) {
+    if (canEditDaily && onOpenEditDaily) {
       onOpenEditDaily(rec);
       return;
     }
+    if (!canManage) return;
     setEditingRecord(rec);
     setFormDate(rec.date);
     setFormOutlet(rec.outlet);
@@ -605,27 +612,27 @@ export function SavedRecordsSection({
                         >
                           <Eye className="h-3.5 w-3.5" />
                         </button>
+                        {canEditRow(rec) && (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(rec)}
+                            aria-label={`Edit data ${rec.refCode}`}
+                            title="Edit"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-blue-800 dark:hover:bg-blue-950/50 dark:hover:text-blue-400"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         {canManage && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(rec)}
-                              aria-label={`Edit data ${rec.refCode}`}
-                              title="Edit"
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-blue-800 dark:hover:bg-blue-950/50 dark:hover:text-blue-400"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeletingRecord(rec)}
-                              aria-label={`Hapus data ${rec.refCode}`}
-                              title="Hapus"
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-red-900/60 dark:hover:bg-red-950/40 dark:hover:text-red-400"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingRecord(rec)}
+                            aria-label={`Hapus data ${rec.refCode}`}
+                            title="Hapus"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-red-900/60 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
                         )}
                       </div>
                     </td>
@@ -669,6 +676,8 @@ export function SavedRecordsSection({
       <SavedRecordDetailModal
         record={viewingRecord}
         canManage={canManage}
+        canEdit={viewingRecord ? canEditRow(viewingRecord) : false}
+        canDelete={canManage}
         onClose={() => setViewingRecord(null)}
         onEdit={openEditModal}
         onRequestDelete={() => {

@@ -37,12 +37,14 @@ import {
   buildMonthWorkingDays,
   buildRecapTable,
   buildVisitTable,
+  canAccountEditPic,
   currentMonthKey,
   getAdminOverdueReturnTimeNotifications,
   getPendingAssignNotificationItems,
   getPendingManualVisitReturnNotifications,
   getPeopleMap,
   getPersonList,
+  isSunday,
   mergeWorkspaceStates,
   nearestWorkingDay,
   resolveAccountPic,
@@ -323,23 +325,11 @@ export default function App() {
   };
 
   const handleEditSavedRecordInDaily = (record: SavedRecord) => {
-    if (!isAdmin) return;
+    if (!currentAccount) return;
     const targetRole: OperationalRoleId = record.department;
     const targetConfig = roleConfigs[targetRole];
     if (!targetConfig || targetConfig.tasks.length === 0 || targetConfig.outlets.length === 0) {
       return;
-    }
-
-    const targetMonth = /^\d{4}-\d{2}-\d{2}$/.test(record.date)
-      ? record.date.slice(0, 7)
-      : activeMonth;
-
-    if (targetRole !== activeRoleId) {
-      setActiveRoleId(targetRole);
-    }
-    if (targetMonth !== activeMonth) {
-      setPrevActiveMonth(targetMonth);
-      setActiveMonth(targetMonth);
     }
 
     const targetOutlets = targetConfig.outlets;
@@ -352,6 +342,26 @@ export default function App() {
       targetPersonList.find((p) => p.trim().toUpperCase() === record.pic.trim().toUpperCase()) ||
       targetPersonList[0] ||
       '';
+
+    if (!isAdmin) {
+      const today = todayIso();
+      if (targetRole !== activeRoleId) return;
+      if (record.date !== today || isSunday(record.date)) return;
+      if (!canAccountEditPic(currentAccount, targetOutlets, matchedPic)) return;
+    }
+
+    const targetMonth = /^\d{4}-\d{2}-\d{2}$/.test(record.date)
+      ? record.date.slice(0, 7)
+      : activeMonth;
+
+    if (isAdmin && targetRole !== activeRoleId) {
+      setActiveRoleId(targetRole);
+    }
+    if (targetMonth !== activeMonth) {
+      setPrevActiveMonth(targetMonth);
+      setActiveMonth(targetMonth);
+    }
+
     const targetPeopleMap = getPeopleMap(targetOutlets);
     const resolvedOutlet =
       matchedOutletEntry?.code ||

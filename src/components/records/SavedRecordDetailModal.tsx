@@ -5,6 +5,8 @@ import { fmtDateSlash, fmtDateWeekdayLong, formatPicTitle } from '../../utils/ou
 interface SavedRecordDetailModalProps {
   record: SavedRecord | null;
   canManage: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
   onClose: () => void;
   onEdit: (record: SavedRecord) => void;
   onRequestDelete: () => void;
@@ -14,6 +16,8 @@ interface SavedRecordDetailModalProps {
 export function SavedRecordDetailModal({
   record,
   canManage,
+  canEdit = canManage,
+  canDelete = canManage,
   onClose,
   onEdit,
   onRequestDelete,
@@ -104,7 +108,8 @@ export function SavedRecordDetailModal({
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2.5 border-t border-slate-100 px-6 py-4 dark:border-slate-800">
-          {onOpenExportPhotoForRecord && record.summary.startsWith('[Input Harian]') && (
+          {onOpenExportPhotoForRecord &&
+            record.summary.toUpperCase().startsWith('[INPUT HARIAN]') && (
             <button
               type="button"
               onClick={() => {
@@ -117,25 +122,25 @@ export function SavedRecordDetailModal({
               <span>Ekspor Foto</span>
             </button>
           )}
-          {canManage && (
-            <>
-              <button
-                type="button"
-                onClick={onRequestDelete}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300 dark:hover:bg-red-950/70"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span>Hapus</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onEdit(record)}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
-              >
-                <Edit3 className="h-3.5 w-3.5" />
-                <span>Edit</span>
-              </button>
-            </>
+          {canDelete && (
+            <button
+              type="button"
+              onClick={onRequestDelete}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300 dark:hover:bg-red-950/70"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Hapus</span>
+            </button>
+          )}
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => onEdit(record)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              <span>Edit</span>
+            </button>
           )}
           <button
             type="button"

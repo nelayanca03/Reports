@@ -559,19 +559,37 @@ service cloud.firestore {
       );
     }
 
-    function canWriteSavedRecordAsAccount(acc, department, pic, outlet) {
-      let picUpper = accountPicFromData(acc);
+    function matchesPicUpper(picUpper, targetPic) {
       let firstToken = picUpper.split(' ')[0];
-      let cleanPic = pic is string ? pic.trim().upper() : '';
+      let cleanPic = targetPic is string ? targetPic.trim().upper() : '';
+      return picUpper != '' && cleanPic != '' && (
+        cleanPic == picUpper
+        || cleanPic == firstToken
+        || cleanPic.split(' ')[0] == firstToken
+      );
+    }
+
+    function canPicWriteSavedRecordWithCfg(roleId, picUpper, cfg, prefix, pic, outlet) {
+      let cfgPrefix = ('refPrefix' in cfg && isValidRefPrefix(cfg.refPrefix))
+        ? cfg.refPrefix
+        : defaultRefPrefixForRole(roleId);
+      return prefix == cfgPrefix
+        && matchesPicUpper(picUpper, pic)
+        && outlet in roleOutletsFromCfg(cfg, picUpper);
+    }
+
+    function canAccountCreateSavedRecord(acc, prefix, department, pic, outlet) {
+      let cfgPath = /databases/$(database)/documents/roleConfigs/$(department);
       return acc.active == true && (
-        acc.role in ['admin', 'accounting']
+        (acc.role == 'admin' && isValidRefPrefix(prefix))
+        || (acc.role == 'accounting' && isAuthorizedRecordPrefixForAcc(prefix, acc))
         || (
           isOperationalRole(acc.role)
           && acc.role != 'accounting'
           && department == acc.role
-          && picUpper != ''
-          && (cleanPic == picUpper || cleanPic == firstToken || cleanPic.split(' ')[0] == firstToken)
-          && outlet in roleOutletsForPic(acc.role, picUpper)
+          && isValidRefPrefix(prefix)
+          && exists(cfgPath)
+          && canPicWriteSavedRecordWithCfg(department, accountPicFromData(acc), get(cfgPath).data, prefix, pic, outlet)
         )
       );
     }
@@ -581,28 +599,43 @@ service cloud.firestore {
       return isBootstrappedAdmin() || (
         isVerifiedUser()
         && exists(path)
-        && isAuthorizedRecordPrefixForAcc(prefix, get(path).data)
-        && canWriteSavedRecordAsAccount(get(path).data, department, pic, outlet)
+        && canAccountCreateSavedRecord(get(path).data, prefix, department, pic, outlet)
       );
     }
 
-    function canUpdateSavedRecordAuth(existingCreatedBy, prefix, department, pic, outlet) {
+    function canAccountUpdateSavedRecord(acc, existingData, incomingData) {
+      let cfgPath = /databases/$(database)/documents/roleConfigs/$(existingData.department);
+      let isSameOwnerOrToday = existingData.createdBy == request.auth.uid
+        || existingData.createdByEmail.trim().lower() == request.auth.token.email.trim().lower()
+        || (existingData.date == currentWibDateKey() && incomingData.date == currentWibDateKey());
+      return acc.active == true && (
+        acc.role in ['admin', 'accounting']
+        || (
+          isOperationalRole(acc.role)
+          && acc.role != 'accounting'
+          && existingData.department == acc.role
+          && incomingData.date == existingData.date
+          && incomingData.outlet == existingData.outlet
+          && isSameOwnerOrToday
+          && exists(cfgPath)
+          && canPicWriteSavedRecordWithCfg(
+            existingData.department,
+            accountPicFromData(acc),
+            get(cfgPath).data,
+            existingData.prefix,
+            incomingData.pic,
+            incomingData.outlet
+          )
+        )
+      );
+    }
+
+    function canUpdateSavedRecordAuth(existingData, incomingData) {
       let path = accountDocPath();
       return isBootstrappedAdmin() || (
         isVerifiedUser()
         && exists(path)
-        && canAccountUpdateSavedRecord(get(path).data, existingCreatedBy, prefix, department, pic, outlet)
-      );
-    }
-
-    function canAccountUpdateSavedRecord(acc, existingCreatedBy, prefix, department, pic, outlet) {
-      return acc.active == true && (
-        acc.role in ['admin', 'accounting']
-        || (
-          existingCreatedBy == request.auth.uid
-          && isAuthorizedRecordPrefixForAcc(prefix, acc)
-          && canWriteSavedRecordAsAccount(acc, department, pic, outlet)
-        )
+        && canAccountUpdateSavedRecord(get(path).data, existingData, incomingData)
       );
     }
 
@@ -1487,7 +1520,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser()
         && isValidRecordId(recordId)
         && isValidSavedRecord(incoming())
-        && canUpdateSavedRecordAuth(existing().createdBy, existing().prefix, existing().department, incoming().pic, incoming().outlet)
+        && canUpdateSavedRecordAuth(existing(), incoming())
         && incoming().refCode == existing().refCode
         && incoming().prefix == existing().prefix
         && incoming().yymm == existing().yymm

@@ -909,8 +909,15 @@ export function useCalendarAndRecordsActions({
         currentAccount.role === 'admin' || currentAccount.role === 'accounting';
       if (!canManageAny) {
         const isOwnPic = canAccountEditPic(currentAccount, activeOutlets, cleanPic);
-        const picOutlets = getPeopleMap(activeOutlets)[cleanPic] || [];
-        if (!isOwnPic || !picOutlets.includes(cleanOutlet)) {
+        const peopleMap = getPeopleMap(activeOutlets);
+        const matchedPicKey = Object.keys(peopleMap).find(
+          (k) => k.trim().toUpperCase() === cleanPic.toUpperCase()
+        );
+        const picOutlets = matchedPicKey ? peopleMap[matchedPicKey] || [] : [];
+        const ownsOutlet = picOutlets.some(
+          (o) => o.trim().toUpperCase() === cleanOutlet.toUpperCase()
+        );
+        if (!isOwnPic || !ownsOutlet) {
           throw new Error(
             'Anda hanya dapat menyimpan data update daily untuk outlet dan tugas milik Anda sendiri.'
           );
@@ -1010,8 +1017,15 @@ export function useCalendarAndRecordsActions({
         currentAccount.role === 'admin' || currentAccount.role === 'accounting';
       if (!canManageAny) {
         const isOwnPic = canAccountEditPic(currentAccount, activeOutlets, cleanPic);
-        const picOutlets = getPeopleMap(activeOutlets)[cleanPic] || [];
-        if (!isOwnPic || !picOutlets.includes(cleanOutlet)) {
+        const peopleMap = getPeopleMap(activeOutlets);
+        const matchedPicKey = Object.keys(peopleMap).find(
+          (k) => k.trim().toUpperCase() === cleanPic.toUpperCase()
+        );
+        const picOutlets = matchedPicKey ? peopleMap[matchedPicKey] || [] : [];
+        const ownsOutlet = picOutlets.some(
+          (o) => o.trim().toUpperCase() === cleanOutlet.toUpperCase()
+        );
+        if (!isOwnPic || !ownsOutlet) {
           throw new Error(
             'Anda hanya dapat memperbarui data update daily untuk outlet dan tugas milik Anda sendiri.'
           );
