@@ -730,6 +730,60 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
       });
       await assertSucceeds(batch.commit());
 
+      // Same PIC updating own savedRecord on today -> succeeds
+      await assertSucceeds(
+        updateDoc(doc(db, 'savedRecords', refCode), {
+          date: today,
+          pic: 'PETER',
+          outlet: 'NKPM',
+          summary: '[INPUT HARIAN] HAM SPC: UPDATED',
+          notes: 'HAM SPC: UPDATED',
+          updatedAt: serverTimestamp(),
+          updatedBy: STOCK_UID,
+        })
+      );
+
+      // Same PIC attempting to change date or outlet on savedRecord -> denied
+      await assertFails(
+        updateDoc(doc(db, 'savedRecords', refCode), {
+          date: '2020-01-02',
+          pic: 'PETER',
+          outlet: 'NKPM',
+          summary: 'Tampered date',
+          notes: '',
+          updatedAt: serverTimestamp(),
+          updatedBy: STOCK_UID,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(db, 'savedRecords', refCode), {
+          date: today,
+          pic: 'PETER',
+          outlet: 'DELICA',
+          summary: 'Tampered outlet',
+          notes: '',
+          updatedAt: serverTimestamp(),
+          updatedBy: STOCK_UID,
+        })
+      );
+
+      // Another PIC in the same role attempting to update Peter's savedRecord -> denied
+      const otherCtx = testEnv.authenticatedContext('uid_other_charles', {
+        email: OTHER_EMAIL,
+        email_verified: true,
+      });
+      await assertFails(
+        updateDoc(doc(asFirestore(otherCtx), 'savedRecords', refCode), {
+          date: today,
+          pic: 'CHARLES',
+          outlet: 'NKPM',
+          summary: 'Unauthorized overwrite',
+          notes: '',
+          updatedAt: serverTimestamp(),
+          updatedBy: 'uid_other_charles',
+        })
+      );
+
       // Cross-department GL record by stock_accounting -> denied
       const glCode = `GL${yymm}0001`;
       const crossBatch = writeBatch(db);

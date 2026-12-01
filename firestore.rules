@@ -603,6 +603,12 @@ service cloud.firestore {
       );
     }
 
+    function canPicUpdateSavedRecordWithCfg(picUpper, cfg, pic, existingOutlet, incomingOutlet) {
+      let outlets = roleOutletsFromCfg(cfg, picUpper);
+      return matchesPicUpper(picUpper, pic)
+        && (incomingOutlet in outlets || existingOutlet in outlets);
+    }
+
     function canAccountUpdateSavedRecord(acc, existingData, incomingData) {
       let cfgPath = /databases/$(database)/documents/roleConfigs/$(existingData.department);
       let isSameOwnerOrToday = existingData.createdBy == request.auth.uid
@@ -615,15 +621,14 @@ service cloud.firestore {
           && acc.role != 'accounting'
           && existingData.department == acc.role
           && incomingData.date == existingData.date
-          && incomingData.outlet == existingData.outlet
-          && isSameOwnerOrToday
+          && incomingData.outlet.trim().upper() == existingData.outlet.trim().upper()
           && exists(cfgPath)
-          && canPicWriteSavedRecordWithCfg(
-            existingData.department,
+          && (isSameOwnerOrToday || isMonthUnlockedInCfg(get(cfgPath).data, existingData.date[0:7]))
+          && canPicUpdateSavedRecordWithCfg(
             accountPicFromData(acc),
             get(cfgPath).data,
-            existingData.prefix,
             incomingData.pic,
+            existingData.outlet,
             incomingData.outlet
           )
         )
