@@ -2933,14 +2933,22 @@ export function buildOutletsByPicMap(
   outlets: OutletAssignment[]
 ): Record<string, string[]> {
   const map: Record<string, string[]> = {};
+  const addCode = (key: string, code: string) => {
+    if (!key || !code) return;
+    if (!map[key]) {
+      map[key] = [code];
+    } else if (!map[key].includes(code)) {
+      map[key].push(code);
+    }
+  };
   for (const item of outlets) {
     const code = (item.code || '').trim();
     const pic = (item.person || '').trim().toUpperCase();
     if (!code || !pic) continue;
-    if (!map[pic]) {
-      map[pic] = [code];
-    } else if (!map[pic].includes(code)) {
-      map[pic].push(code);
+    addCode(pic, code);
+    const firstToken = pic.split(/\s+/)[0] || '';
+    if (firstToken && firstToken !== pic) {
+      addCode(firstToken, code);
     }
   }
   return map;

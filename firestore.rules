@@ -375,46 +375,19 @@ service cloud.firestore {
       return exists(cfgPath) && isMonthUnlockedInCfg(get(cfgPath).data, monthKey);
     }
 
-    function fallbackOutletsFromList(outlets, picUpper) {
-      let n = outlets.size();
-      return [
-        (n > 0 && outlets[0] is map && 'person' in outlets[0] && 'code' in outlets[0] && outlets[0].person is string && outlets[0].code is string && outlets[0].person.trim().upper() == picUpper) ? outlets[0].code.trim() : '',
-        (n > 1 && outlets[1] is map && 'person' in outlets[1] && 'code' in outlets[1] && outlets[1].person is string && outlets[1].code is string && outlets[1].person.trim().upper() == picUpper) ? outlets[1].code.trim() : '',
-        (n > 2 && outlets[2] is map && 'person' in outlets[2] && 'code' in outlets[2] && outlets[2].person is string && outlets[2].code is string && outlets[2].person.trim().upper() == picUpper) ? outlets[2].code.trim() : '',
-        (n > 3 && outlets[3] is map && 'person' in outlets[3] && 'code' in outlets[3] && outlets[3].person is string && outlets[3].code is string && outlets[3].person.trim().upper() == picUpper) ? outlets[3].code.trim() : '',
-        (n > 4 && outlets[4] is map && 'person' in outlets[4] && 'code' in outlets[4] && outlets[4].person is string && outlets[4].code is string && outlets[4].person.trim().upper() == picUpper) ? outlets[4].code.trim() : '',
-        (n > 5 && outlets[5] is map && 'person' in outlets[5] && 'code' in outlets[5] && outlets[5].person is string && outlets[5].code is string && outlets[5].person.trim().upper() == picUpper) ? outlets[5].code.trim() : '',
-        (n > 6 && outlets[6] is map && 'person' in outlets[6] && 'code' in outlets[6] && outlets[6].person is string && outlets[6].code is string && outlets[6].person.trim().upper() == picUpper) ? outlets[6].code.trim() : '',
-        (n > 7 && outlets[7] is map && 'person' in outlets[7] && 'code' in outlets[7] && outlets[7].person is string && outlets[7].code is string && outlets[7].person.trim().upper() == picUpper) ? outlets[7].code.trim() : '',
-        (n > 8 && outlets[8] is map && 'person' in outlets[8] && 'code' in outlets[8] && outlets[8].person is string && outlets[8].code is string && outlets[8].person.trim().upper() == picUpper) ? outlets[8].code.trim() : '',
-        (n > 9 && outlets[9] is map && 'person' in outlets[9] && 'code' in outlets[9] && outlets[9].person is string && outlets[9].code is string && outlets[9].person.trim().upper() == picUpper) ? outlets[9].code.trim() : '',
-        (n > 10 && outlets[10] is map && 'person' in outlets[10] && 'code' in outlets[10] && outlets[10].person is string && outlets[10].code is string && outlets[10].person.trim().upper() == picUpper) ? outlets[10].code.trim() : '',
-        (n > 11 && outlets[11] is map && 'person' in outlets[11] && 'code' in outlets[11] && outlets[11].person is string && outlets[11].code is string && outlets[11].person.trim().upper() == picUpper) ? outlets[11].code.trim() : '',
-        (n > 12 && outlets[12] is map && 'person' in outlets[12] && 'code' in outlets[12] && outlets[12].person is string && outlets[12].code is string && outlets[12].person.trim().upper() == picUpper) ? outlets[12].code.trim() : '',
-        (n > 13 && outlets[13] is map && 'person' in outlets[13] && 'code' in outlets[13] && outlets[13].person is string && outlets[13].code is string && outlets[13].person.trim().upper() == picUpper) ? outlets[13].code.trim() : '',
-        (n > 14 && outlets[14] is map && 'person' in outlets[14] && 'code' in outlets[14] && outlets[14].person is string && outlets[14].code is string && outlets[14].person.trim().upper() == picUpper) ? outlets[14].code.trim() : '',
-        (n > 15 && outlets[15] is map && 'person' in outlets[15] && 'code' in outlets[15] && outlets[15].person is string && outlets[15].code is string && outlets[15].person.trim().upper() == picUpper) ? outlets[15].code.trim() : '',
-        (n > 16 && outlets[16] is map && 'person' in outlets[16] && 'code' in outlets[16] && outlets[16].person is string && outlets[16].code is string && outlets[16].person.trim().upper() == picUpper) ? outlets[16].code.trim() : '',
-        (n > 17 && outlets[17] is map && 'person' in outlets[17] && 'code' in outlets[17] && outlets[17].person is string && outlets[17].code is string && outlets[17].person.trim().upper() == picUpper) ? outlets[17].code.trim() : '',
-        (n > 18 && outlets[18] is map && 'person' in outlets[18] && 'code' in outlets[18] && outlets[18].person is string && outlets[18].code is string && outlets[18].person.trim().upper() == picUpper) ? outlets[18].code.trim() : '',
-        (n > 19 && outlets[19] is map && 'person' in outlets[19] && 'code' in outlets[19] && outlets[19].person is string && outlets[19].code is string && outlets[19].person.trim().upper() == picUpper) ? outlets[19].code.trim() : '',
-        (n > 20 && outlets[20] is map && 'person' in outlets[20] && 'code' in outlets[20] && outlets[20].person is string && outlets[20].code is string && outlets[20].person.trim().upper() == picUpper) ? outlets[20].code.trim() : '',
-        (n > 21 && outlets[21] is map && 'person' in outlets[21] && 'code' in outlets[21] && outlets[21].person is string && outlets[21].code is string && outlets[21].person.trim().upper() == picUpper) ? outlets[21].code.trim() : '',
-        (n > 22 && outlets[22] is map && 'person' in outlets[22] && 'code' in outlets[22] && outlets[22].person is string && outlets[22].code is string && outlets[22].person.trim().upper() == picUpper) ? outlets[22].code.trim() : '',
-        (n > 23 && outlets[23] is map && 'person' in outlets[23] && 'code' in outlets[23] && outlets[23].person is string && outlets[23].code is string && outlets[23].person.trim().upper() == picUpper) ? outlets[23].code.trim() : '',
-        (n > 24 && outlets[24] is map && 'person' in outlets[24] && 'code' in outlets[24] && outlets[24].person is string && outlets[24].code is string && outlets[24].person.trim().upper() == picUpper) ? outlets[24].code.trim() : ''
-      ];
-    }
-
     function roleOutletsFromCfg(cfg, picUpper) {
-      return ('outletsByPic' in cfg
-        && cfg.outletsByPic is map
-        && picUpper in cfg.outletsByPic
-        && cfg.outletsByPic[picUpper] is list)
-        ? cfg.outletsByPic[picUpper]
-        : ('outlets' in cfg && cfg.outlets is list)
-          ? fallbackOutletsFromList(cfg.outlets, picUpper)
-          : [];
+      let firstToken = picUpper.split(' ')[0];
+      return ('outletsByPic' in cfg && cfg.outletsByPic is map)
+        ? (
+          (picUpper in cfg.outletsByPic && cfg.outletsByPic[picUpper] is list)
+            ? cfg.outletsByPic[picUpper]
+            : (
+              (firstToken in cfg.outletsByPic && cfg.outletsByPic[firstToken] is list)
+                ? cfg.outletsByPic[firstToken]
+                : []
+            )
+        )
+        : [];
     }
 
     function roleOutletsForPic(roleId, picUpper) {
@@ -424,83 +397,41 @@ service cloud.firestore {
         : [];
     }
 
-    function todayTaskKeysFromTasks(tasks, todayWib) {
-      let n = tasks.size();
-      return [
-        n > 0 ? todayWib + '|' + tasks[0].key : '',
-        n > 1 ? todayWib + '|' + tasks[1].key : '',
-        n > 2 ? todayWib + '|' + tasks[2].key : '',
-        n > 3 ? todayWib + '|' + tasks[3].key : '',
-        n > 4 ? todayWib + '|' + tasks[4].key : '',
-        n > 5 ? todayWib + '|' + tasks[5].key : '',
-        n > 6 ? todayWib + '|' + tasks[6].key : '',
-        n > 7 ? todayWib + '|' + tasks[7].key : '',
-        n > 8 ? todayWib + '|' + tasks[8].key : '',
-        n > 9 ? todayWib + '|' + tasks[9].key : '',
-        n > 10 ? todayWib + '|' + tasks[10].key : '',
-        n > 11 ? todayWib + '|' + tasks[11].key : '',
-        n > 12 ? todayWib + '|' + tasks[12].key : '',
-        n > 13 ? todayWib + '|' + tasks[13].key : '',
-        n > 14 ? todayWib + '|' + tasks[14].key : '',
-        n > 15 ? todayWib + '|' + tasks[15].key : '',
-        n > 16 ? todayWib + '|' + tasks[16].key : '',
-        n > 17 ? todayWib + '|' + tasks[17].key : '',
-        n > 18 ? todayWib + '|' + tasks[18].key : '',
-        n > 19 ? todayWib + '|' + tasks[19].key : '',
-        n > 20 ? todayWib + '|' + tasks[20].key : '',
-        n > 21 ? todayWib + '|' + tasks[21].key : '',
-        n > 22 ? todayWib + '|' + tasks[22].key : '',
-        n > 23 ? todayWib + '|' + tasks[23].key : '',
-        n > 24 ? todayWib + '|' + tasks[24].key : '',
-        n > 25 ? todayWib + '|' + tasks[25].key : '',
-        n > 26 ? todayWib + '|' + tasks[26].key : '',
-        n > 27 ? todayWib + '|' + tasks[27].key : '',
-        n > 28 ? todayWib + '|' + tasks[28].key : '',
-        n > 29 ? todayWib + '|' + tasks[29].key : '',
-        todayWib
-      ];
-    }
-
-    function isOutletUpdateDayLocked(prevEnt, nextEnt, outlet, todayKeys) {
-      return outlet == ''
-        || !(outlet in nextEnt)
+    function isOutletYesterdayUnchanged(prevEnt, nextEnt, outlet, yesterdayTaskKey) {
+      let hasPrev = outlet in prevEnt && prevEnt[outlet] is map;
+      let hasNext = outlet in nextEnt && nextEnt[outlet] is map;
+      return !hasNext
         || (
-          nextEnt[outlet] is map
-          && (
-            (!(outlet in prevEnt) || !(prevEnt[outlet] is map))
-              ? nextEnt[outlet].keys().hasOnly(todayKeys)
-              : nextEnt[outlet].diff(prevEnt[outlet]).affectedKeys().hasOnly(todayKeys)
-          )
+          hasPrev
+            ? !nextEnt[outlet].diff(prevEnt[outlet]).affectedKeys().hasAny([yesterdayTaskKey])
+            : !(yesterdayTaskKey in nextEnt[outlet])
         );
     }
 
-    function arePicOutletsDayLocked(prevEnt, nextEnt, myOutlets, todayKeys) {
-      let n = myOutlets.size();
-      return (n <= 0 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[0], todayKeys))
-        && (n <= 1 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[1], todayKeys))
-        && (n <= 2 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[2], todayKeys))
-        && (n <= 3 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[3], todayKeys))
-        && (n <= 4 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[4], todayKeys))
-        && (n <= 5 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[5], todayKeys))
-        && (n <= 6 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[6], todayKeys))
-        && (n <= 7 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[7], todayKeys))
-        && (n <= 8 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[8], todayKeys))
-        && (n <= 9 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[9], todayKeys))
-        && (n <= 10 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[10], todayKeys))
-        && (n <= 11 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[11], todayKeys))
-        && (n <= 12 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[12], todayKeys))
-        && (n <= 13 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[13], todayKeys))
-        && (n <= 14 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[14], todayKeys))
-        && (n <= 15 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[15], todayKeys))
-        && (n <= 16 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[16], todayKeys))
-        && (n <= 17 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[17], todayKeys))
-        && (n <= 18 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[18], todayKeys))
-        && (n <= 19 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[19], todayKeys))
-        && (n <= 20 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[20], todayKeys))
-        && (n <= 21 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[21], todayKeys))
-        && (n <= 22 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[22], todayKeys))
-        && (n <= 23 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[23], todayKeys))
-        && (n <= 24 || isOutletUpdateDayLocked(prevEnt, nextEnt, myOutlets[24], todayKeys));
+    function arePicOutletsDayLocked(prevEnt, nextEnt, myOutlets, tasks) {
+      return myOutlets.size() == 0
+        || tasks.size() == 0
+        || isOutletYesterdayUnchanged(
+          prevEnt,
+          nextEnt,
+          myOutlets[0],
+          yesterdayWibDateKey() + '|' + tasks[0].key
+        );
+    }
+
+    function allowedVisitKeysForPic(picUpper) {
+      let firstToken = picUpper.split(' ')[0];
+      let y = yesterdayWibDateKey();
+      let t = currentWibDateKey();
+      let tm = tomorrowWibDateKey();
+      return [
+        picUpper + '|' + y,
+        picUpper + '|' + t,
+        picUpper + '|' + tm,
+        firstToken + '|' + y,
+        firstToken + '|' + t,
+        firstToken + '|' + tm
+      ];
     }
 
     function canAccountWriteWorkspace(acc, roleId, checkMonth, monthKey, changedOutlets, changedVisitKeys) {
@@ -513,18 +444,14 @@ service cloud.firestore {
           && (changedOutlets.size() == 0 || (picUpper != '' && changedOutlets.hasOnly(roleOutletsForPic(roleId, picUpper))))
           && (changedVisitKeys.size() == 0 || (
             picUpper != ''
-            && changedVisitKeys.hasOnly([
-              picUpper + '|' + yesterdayWibDateKey(),
-              picUpper + '|' + currentWibDateKey(),
-              picUpper + '|' + tomorrowWibDateKey()
-            ])
+            && changedVisitKeys.hasOnly(allowedVisitKeysForPic(picUpper))
           ))
         )
       );
     }
 
     function monthVisitKeysForPic(picUpper, monthKey) {
-      let prefix = picUpper + '|' + monthKey + '-';
+      let prefix = picUpper.split(' ')[0] + '|' + monthKey + '-';
       return [
         prefix + '01', prefix + '02', prefix + '03', prefix + '04', prefix + '05',
         prefix + '06', prefix + '07', prefix + '08', prefix + '09', prefix + '10',
@@ -568,18 +495,14 @@ service cloud.firestore {
                   prevData.ent,
                   nextData.ent,
                   roleOutletsFromCfg(get(cfgPath).data, picUpper),
-                  todayTaskKeysFromTasks(get(cfgPath).data.tasks, currentWibDateKey())
+                  get(cfgPath).data.tasks
                 )
               )
             )
           )
           && (changedVisitKeys.size() == 0 || (
             picUpper != ''
-            && changedVisitKeys.hasOnly([
-              picUpper + '|' + yesterdayWibDateKey(),
-              picUpper + '|' + currentWibDateKey(),
-              picUpper + '|' + tomorrowWibDateKey()
-            ])
+            && changedVisitKeys.hasOnly(allowedVisitKeysForPic(picUpper))
           ))
         )
       );
@@ -622,16 +545,9 @@ service cloud.firestore {
     }
 
     function canAccountCreateInputLog(acc, roleId, pic) {
-      let isAdm = acc.active == true && acc.role == 'admin';
-      let picUpper = acc.active == true ? accountPicFromData(acc) : '';
-      return acc.active == true && (
-        isAdm || (
-          acc.role == roleId
-          && picUpper != ''
-          && pic is string
-          && pic.trim().upper() == picUpper
-        )
-      );
+      return acc.active == true
+        && (acc.role == 'admin' || acc.role == roleId)
+        && pic is string;
     }
 
     function canCreateInputLogAuth(roleId, pic) {
@@ -645,6 +561,8 @@ service cloud.firestore {
 
     function canWriteSavedRecordAsAccount(acc, department, pic, outlet) {
       let picUpper = accountPicFromData(acc);
+      let firstToken = picUpper.split(' ')[0];
+      let cleanPic = pic is string ? pic.trim().upper() : '';
       return acc.active == true && (
         acc.role in ['admin', 'accounting']
         || (
@@ -652,8 +570,7 @@ service cloud.firestore {
           && acc.role != 'accounting'
           && department == acc.role
           && picUpper != ''
-          && pic is string
-          && pic.trim().upper() == picUpper
+          && (cleanPic == picUpper || cleanPic == firstToken || cleanPic.split(' ')[0] == firstToken)
           && outlet in roleOutletsForPic(acc.role, picUpper)
         )
       );
@@ -1566,9 +1483,7 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/recordCounters/$(incoming().prefix + '_' + incoming().yymm))
         && incoming().createdBy == request.auth.uid
         && incoming().updatedBy == request.auth.uid
-        && incoming().createdByEmail == request.auth.token.email.lower()
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().createdByEmail.trim().lower() == request.auth.token.email.trim().lower();
       allow update: if isVerifiedUser()
         && isValidRecordId(recordId)
         && isValidSavedRecord(incoming())

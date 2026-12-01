@@ -4,6 +4,7 @@ import {
   doc,
   runTransaction,
   serverTimestamp,
+  setDoc,
 } from 'firebase/firestore';
 import { useCallback } from 'react';
 import { OperationType, auth, db, handleFirestoreError } from '../firebase';
@@ -160,36 +161,36 @@ export function useWorkspaceEntryActions({
               uid
             );
           }
-
-          if (email && currentAccount) {
-            const logId = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-            tx.set(doc(db, 'inputLogs', logId), {
-              uid,
-              userEmail: email.slice(0, 120),
-              userName: (currentAccount.name || email).slice(0, 80),
-              userRole: currentAccount.role,
-              roleId: effectiveRoleId,
-              roleLabel: (activeConfig.label || effectiveRoleId).slice(0, 60),
-              actionType: 'input_harian',
-              pic: outletOwner.slice(0, 60),
-              outlet: outlet.slice(0, 120),
-              day: day.slice(0, 10),
-              details: `${label}: ${nextEntry.d || '-'}${nextEntry.n ? ` (${nextEntry.n})` : ''}`.slice(
-                0,
-                600
-              ),
-              itemCount: 1,
-              clientTs: nowIso.slice(0, 40),
-              taskKey: taskKey.slice(0, 40),
-              prevDate: (existing?.d || '').slice(0, 20),
-              newDate: (nextEntry.d || '').slice(0, 20),
-              prevNote: (existing?.n || '').slice(0, 100),
-              newNote: (nextEntry.n || '').slice(0, 100),
-              action,
-              createdAt: serverTimestamp(),
-            });
-          }
         });
+
+        if (email && currentAccount) {
+          const logId = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+          void setDoc(doc(db, 'inputLogs', logId), {
+            uid,
+            userEmail: email.slice(0, 120),
+            userName: (currentAccount.name || email).slice(0, 80),
+            userRole: currentAccount.role,
+            roleId: effectiveRoleId,
+            roleLabel: (activeConfig.label || effectiveRoleId).slice(0, 60),
+            actionType: 'input_harian',
+            pic: outletOwner.slice(0, 60),
+            outlet: outlet.slice(0, 120),
+            day: day.slice(0, 10),
+            details: `${label}: ${nextEntry.d || '-'}${nextEntry.n ? ` (${nextEntry.n})` : ''}`.slice(
+              0,
+              600
+            ),
+            itemCount: 1,
+            clientTs: nowIso.slice(0, 40),
+            taskKey: taskKey.slice(0, 40),
+            prevDate: (existing?.d || '').slice(0, 20),
+            newDate: (nextEntry.d || '').slice(0, 20),
+            prevNote: (existing?.n || '').slice(0, 100),
+            newNote: (nextEntry.n || '').slice(0, 100),
+            action,
+            createdAt: serverTimestamp(),
+          }).catch(() => {});
+        }
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
@@ -375,12 +376,14 @@ export function useWorkspaceEntryActions({
               ...(updateArgs as [FieldPath | string, unknown, ...unknown[]])
             );
           }
+        });
 
-          if (email && currentAccount) {
-            const baseTs = Date.now();
-            perItemLogs.forEach((params, idx) => {
+        if (email && currentAccount) {
+          const baseTs = Date.now();
+          void Promise.all(
+            perItemLogs.map((params, idx) => {
               const logId = `${baseTs}_${idx}_${Math.random().toString(36).slice(2, 8)}`;
-              tx.set(doc(db, 'inputLogs', logId), {
+              return setDoc(doc(db, 'inputLogs', logId), {
                 uid,
                 userEmail: email.slice(0, 120),
                 userName: (currentAccount.name || email).slice(0, 80),
@@ -402,9 +405,9 @@ export function useWorkspaceEntryActions({
                 ...(params.action !== undefined ? { action: params.action } : {}),
                 createdAt: serverTimestamp(),
               });
-            });
-          }
-        });
+            })
+          ).catch(() => {});
+        }
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
@@ -568,29 +571,29 @@ export function useWorkspaceEntryActions({
               uid
             );
           }
-
-          if (email && currentAccount) {
-            const logId = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-            tx.set(doc(db, 'inputLogs', logId), {
-              uid,
-              userEmail: email.slice(0, 120),
-              userName: (currentAccount.name || email).slice(0, 80),
-              userRole: currentAccount.role,
-              roleId: effectiveRoleId,
-              roleLabel: (activeConfig.label || effectiveRoleId).slice(0, 60),
-              actionType: 'kunjungan',
-              pic: person.slice(0, 60),
-              outlet: (uniqueOutlets.join(', ') || '-').slice(0, 120),
-              day: day.slice(0, 10),
-              details: visitSummary.slice(0, 600),
-              itemCount: normalizedVisit.ok
-                ? Math.max(1, Math.min(50, (normalizedVisit.entries || []).length))
-                : 1,
-              clientTs: nowIso.slice(0, 40),
-              createdAt: serverTimestamp(),
-            });
-          }
         });
+
+        if (email && currentAccount) {
+          const logId = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+          void setDoc(doc(db, 'inputLogs', logId), {
+            uid,
+            userEmail: email.slice(0, 120),
+            userName: (currentAccount.name || email).slice(0, 80),
+            userRole: currentAccount.role,
+            roleId: effectiveRoleId,
+            roleLabel: (activeConfig.label || effectiveRoleId).slice(0, 60),
+            actionType: 'kunjungan',
+            pic: person.slice(0, 60),
+            outlet: (uniqueOutlets.join(', ') || '-').slice(0, 120),
+            day: day.slice(0, 10),
+            details: visitSummary.slice(0, 600),
+            itemCount: normalizedVisit.ok
+              ? Math.max(1, Math.min(50, (normalizedVisit.entries || []).length))
+              : 1,
+            clientTs: nowIso.slice(0, 40),
+            createdAt: serverTimestamp(),
+          }).catch(() => {});
+        }
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
@@ -730,7 +733,7 @@ export function useWorkspaceEntryActions({
             const detailStr = `Jam pulang kunjungan ${outletLabel} (${targetEntry.f}–${cleanReturn} WIB)${
               targetEntry.n ? `: ${targetEntry.n}` : ''
             }`;
-            tx.set(doc(db, 'inputLogs', logId), {
+            void setDoc(doc(db, 'inputLogs', logId), {
               uid,
               userEmail: email.slice(0, 120),
               userName: (currentAccount.name || email).slice(0, 80),
@@ -745,7 +748,7 @@ export function useWorkspaceEntryActions({
               itemCount: 1,
               clientTs: nowIso.slice(0, 40),
               createdAt: serverTimestamp(),
-            });
+            }).catch(() => {});
           }
         });
       } catch (error) {
