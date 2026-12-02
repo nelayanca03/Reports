@@ -15,6 +15,7 @@ import {
 } from '../../types/outlet';
 import {
   getAccountPicUpper,
+  getEffectiveAssignResponse,
   getOrderedRoleIds,
   getRoleDisplayLabel,
   getVisitEntries,
@@ -162,6 +163,9 @@ export function formatGridItemTitle(
       return `${baseTitle} (${targetShort})`;
     }
   }
+  if (item.groupedPics && item.groupedPics.length > 1) {
+    return `${baseTitle} (${item.groupedPics.join(', ')})`;
+  }
   return baseTitle;
 }
 
@@ -173,6 +177,51 @@ export function formatGridItemChipLabel(
     return formatGridItemTitle(item, roleConfigs);
   }
   return `${formatTimeAmPm(item.startTime)} ${formatGridItemTitle(item, roleConfigs)}`;
+}
+
+export function getAssignItemEffectiveStatus(
+  item: Extract<CalendarGridItem, { kind: 'assign' }>,
+  isAdmin: boolean,
+  viewerPicUpper: string
+): CalendarAssignStatus {
+  if (
+    isAdmin &&
+    item.groupedEvents &&
+    item.groupedEvents.length > 1 &&
+    item.event.assignScope !== 'division'
+  ) {
+    const statuses = item.groupedEvents.map(
+      (ev) =>
+        getEffectiveAssignResponse(
+          ev,
+          ev.assignedPicUpper || ev.assignedPic,
+          item.occurrenceDate
+        ).status
+    );
+    if (statuses.every((s) => s === 'completed')) return 'completed';
+    if (statuses.every((s) => s === 'cancelled')) return 'cancelled';
+    return 'assigned';
+  }
+  if (
+    !isAdmin &&
+    item.groupedEvents &&
+    item.groupedEvents.length > 1 &&
+    item.event.assignScope !== 'division' &&
+    viewerPicUpper
+  ) {
+    const viewerEvt =
+      item.groupedEvents.find(
+        (ev) =>
+          (ev.assignedPicUpper || (ev.assignedPic || '').trim().toUpperCase()).trim() ===
+          viewerPicUpper
+      ) || item.event;
+    return getEffectiveAssignResponse(viewerEvt, viewerPicUpper, item.occurrenceDate).status;
+  }
+  return getEffectiveAssignResponse(
+    item.event,
+    isAdmin ? undefined : viewerPicUpper,
+    item.occurrenceDate
+  ).status;
 }
 
 export interface PersonalReminderFormPayload {
@@ -208,6 +257,7 @@ export type CalendarGridItem =
       event: CalendarEvent;
       groupedEvents?: CalendarEvent[];
       groupedDivisions?: OperationalRoleId[];
+      groupedPics?: string[];
     }
   | {
       kind: 'visit';
@@ -278,6 +328,20 @@ function getDivisionAssignGroupSignature(event: CalendarEvent, occurrenceDate: s
   ].join('|');
 }
 
+function getPicAssignGroupSignature(event: CalendarEvent, occurrenceDate: string): string {
+  return [
+    occurrenceDate,
+    (event.startTime || '').trim(),
+    (event.title || '').trim().toUpperCase(),
+    (event.assignedOutlet || '').trim().toUpperCase(),
+    (event.notes || '').trim().toUpperCase(),
+    event.repeatFreq || 'none',
+    String(event.repeatInterval || 1),
+    event.repeatUntil || '',
+    (event.repeatWeekdays || []).join(','),
+  ].join('|');
+}
+
 export function groupCalendarAssignOccurrences(
   occurrences: Array<{
     event: CalendarEvent;
@@ -297,56 +361,113 @@ export function groupCalendarAssignOccurrences(
     events: CalendarEvent[];
     divisions: Set<OperationalRoleId>;
   };
+  type PicBucket = {
+    occurrenceDate: string;
+    isRecurring: boolean;
+    events: CalendarEvent[];
+    picIdentities: Set<string>;
+    pics: string[];
+  };
 
   const orderedEntries: Array<
     | { kind: 'single'; item: Extract<CalendarGridItem, { kind: 'assign' }> }
-    | { kind: 'bucket'; bucket: DivisionBucket }
+    | { kind: 'div_bucket'; bucket: DivisionBucket }
+    | { kind: 'pic_bucket'; bucket: PicBucket }
   > = [];
-  const bucketsBySig = new Map<string, DivisionBucket[]>();
+  const divBucketsBySig = new Map<string, DivisionBucket[]>();
+  const picBucketsBySig = new Map<string, PicBucket[]>();
 
   for (const occ of occurrences) {
-    const isDivAssign =
-      occ.event.eventType === 'assign' && occ.event.assignScope === 'division';
+    const isAssign = occ.event.eventType === 'assign';
+    const isDivAssign = isAssign && occ.event.assignScope === 'division';
     const divRole = (occ.event.assignedDivision || occ.event.assignedRole) as
       | OperationalRoleId
       | undefined;
 
-    if (!isDivAssign || !divRole || !isValidRoleId(divRole)) {
-      orderedEntries.push({
-        kind: 'single',
-        item: {
-          kind: 'assign',
-          key: `assign_${occ.event.id}_${occ.occurrenceDate}`,
+    if (isDivAssign && divRole && isValidRoleId(divRole)) {
+      const sig = getDivisionAssignGroupSignature(occ.event, occ.occurrenceDate);
+      const sigBuckets = divBucketsBySig.get(sig) || [];
+      let targetBucket = sigBuckets.find((b) => !b.divisions.has(divRole));
+      if (!targetBucket) {
+        targetBucket = {
           occurrenceDate: occ.occurrenceDate,
-          startTime: occ.event.startTime,
-          title: occ.event.title,
           isRecurring: occ.isRecurring,
-          event: occ.event,
-        },
-      });
+          events: [],
+          divisions: new Set<OperationalRoleId>(),
+        };
+        sigBuckets.push(targetBucket);
+        divBucketsBySig.set(sig, sigBuckets);
+        orderedEntries.push({ kind: 'div_bucket', bucket: targetBucket });
+      }
+      targetBucket.events.push(occ.event);
+      targetBucket.divisions.add(divRole);
       continue;
     }
 
-    const sig = getDivisionAssignGroupSignature(occ.event, occ.occurrenceDate);
-    const sigBuckets = bucketsBySig.get(sig) || [];
-    let targetBucket = sigBuckets.find((b) => !b.divisions.has(divRole));
-    if (!targetBucket) {
-      targetBucket = {
-        occurrenceDate: occ.occurrenceDate,
-        isRecurring: occ.isRecurring,
-        events: [],
-        divisions: new Set<OperationalRoleId>(),
-      };
-      sigBuckets.push(targetBucket);
-      bucketsBySig.set(sig, sigBuckets);
-      orderedEntries.push({ kind: 'bucket', bucket: targetBucket });
+    const picDisplay = (
+      (occ.event.assignedPic || '').trim() ||
+      (occ.event.assignedPicUpper || '').trim()
+    ).toUpperCase();
+    if (isAssign && !isDivAssign && picDisplay) {
+      const picRole = (occ.event.assignedRole || 'stock_accounting') as OperationalRoleId;
+      const picIdentity = `${picRole}|${picDisplay}`;
+      const sig = getPicAssignGroupSignature(occ.event, occ.occurrenceDate);
+      const sigBuckets = picBucketsBySig.get(sig) || [];
+      let targetBucket = sigBuckets.find((b) => !b.picIdentities.has(picIdentity));
+      if (!targetBucket) {
+        targetBucket = {
+          occurrenceDate: occ.occurrenceDate,
+          isRecurring: occ.isRecurring,
+          events: [],
+          picIdentities: new Set<string>(),
+          pics: [],
+        };
+        sigBuckets.push(targetBucket);
+        picBucketsBySig.set(sig, sigBuckets);
+        orderedEntries.push({ kind: 'pic_bucket', bucket: targetBucket });
+      }
+      targetBucket.events.push(occ.event);
+      targetBucket.picIdentities.add(picIdentity);
+      if (!targetBucket.pics.includes(picDisplay)) {
+        targetBucket.pics.push(picDisplay);
+      }
+      continue;
     }
-    targetBucket.events.push(occ.event);
-    targetBucket.divisions.add(divRole);
+
+    orderedEntries.push({
+      kind: 'single',
+      item: {
+        kind: 'assign',
+        key: `assign_${occ.event.id}_${occ.occurrenceDate}`,
+        occurrenceDate: occ.occurrenceDate,
+        startTime: occ.event.startTime,
+        title: occ.event.title,
+        isRecurring: occ.isRecurring,
+        event: occ.event,
+      },
+    });
   }
 
   return orderedEntries.map((entry) => {
     if (entry.kind === 'single') return entry.item;
+    if (entry.kind === 'pic_bucket') {
+      const { bucket } = entry;
+      const events = bucket.events;
+      const primary = events[0];
+      const isGrouped = events.length > 1;
+      return {
+        kind: 'assign',
+        key: isGrouped
+          ? `assign_pic_group_${events.map((e) => e.id).sort().join('_')}_${bucket.occurrenceDate}`
+          : `assign_${primary.id}_${bucket.occurrenceDate}`,
+        occurrenceDate: bucket.occurrenceDate,
+        startTime: primary.startTime,
+        title: primary.title,
+        isRecurring: bucket.isRecurring,
+        event: primary,
+        ...(isGrouped ? { groupedEvents: events, groupedPics: bucket.pics } : {}),
+      };
+    }
     const { bucket } = entry;
     const sortedEvents = [...bucket.events].sort((a, b) => {
       const aRole = (a.assignedDivision || a.assignedRole || 'stock_accounting') as OperationalRoleId;

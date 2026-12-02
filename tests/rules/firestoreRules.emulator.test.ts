@@ -957,22 +957,23 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
       );
       await assertSucceeds(deleteDoc(accAssignRef));
 
-      // Accounting cannot create an assign targeting accounting itself
-      await assertFails(
-        setDoc(doc(accDb, 'calendarEvents', 'asg_acc_self_denied'), {
-          title: 'SELF ASSIGN',
+      // Accounting can also create and delete an assign targeting accounting itself
+      const accSelfAssignRef = doc(accDb, 'calendarEvents', 'asg_acc_self_allowed');
+      await assertSucceeds(
+        setDoc(accSelfAssignRef, {
+          title: 'MEETING',
           date: today,
           startTime: '09:00',
           visibleTo: ['accounting'],
-          notes: '',
+          notes: 'MEETING TAX PLANNING',
           eventType: 'assign',
           assignScope: 'pic',
           assignedDivision: '',
-          assignedPic: 'ACC_PIC',
-          assignedPicUpper: 'ACC_PIC',
+          assignedPic: 'CARINA',
+          assignedPicUpper: 'CARINA',
           assignedEmail: ACC_EMAIL,
           assignedRole: 'accounting',
-          assignedOutlet: '',
+          assignedOutlet: 'DELICA',
           assignStatus: 'assigned',
           returnTime: '',
           cancelReason: '',
@@ -987,6 +988,7 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
           createdByName: 'ACCOUNTING LEAD',
         })
       );
+      await assertSucceeds(deleteDoc(accSelfAssignRef));
     });
 
     it('enforces /appSettings/leaveApprovalFlow and /leaveRequests approval & visibility rules', async () => {

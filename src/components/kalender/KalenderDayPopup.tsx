@@ -2,7 +2,6 @@ import { Bell, CalendarOff, CheckCircle2, MapPin, Plus, Repeat, X, XCircle } fro
 import { OperationalRoleId, RoleConfig } from '../../types/outlet';
 import {
   fmtDateWeekdayLong,
-  getEffectiveAssignResponse,
   parseUtcDate,
 } from '../../utils/outletLogic';
 import {
@@ -10,6 +9,7 @@ import {
   WEEKDAY_UPPER,
   formatGridItemTitle,
   formatTimeAmPm,
+  getAssignItemEffectiveStatus,
 } from './calendarUtils';
 
 interface KalenderDayPopupProps {
@@ -91,11 +91,7 @@ export function KalenderDayPopup({
             const isVisit = item.kind === 'visit';
             const status =
               item.kind === 'assign'
-                ? getEffectiveAssignResponse(
-                    item.event,
-                    isAdmin ? undefined : viewerPicUpper,
-                    item.occurrenceDate
-                  ).status
+                ? getAssignItemEffectiveStatus(item, isAdmin, viewerPicUpper)
                 : undefined;
             const dotColor = isHolidayAdjustment
               ? 'bg-rose-500 dark:bg-rose-400'

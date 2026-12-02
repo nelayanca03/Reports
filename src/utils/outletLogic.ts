@@ -1739,6 +1739,22 @@ export function getVisitEntries(visitItem?: VisitItem): VisitEntry[] {
   return [];
 }
 
+/**
+ * An entry counts toward the Kunjungan total (+1 kunjungan) if:
+ * - It is a manual visit entry (!entry.assignEventId), OR
+ * - It is an Admin assign entry whose return time (jam pulang) has been recorded.
+ */
+export function isVisitEntryCounted(entry: VisitEntry): boolean {
+  if (!entry.assignEventId) return true;
+  if (entry.assignStatus === 'cancelled') return false;
+  return Boolean((entry.t || '').trim());
+}
+
+export function getCountableVisitEntries(visitItem?: VisitItem): VisitEntry[] {
+  if (!visitItem?.ok) return [];
+  return getVisitEntries(visitItem).filter(isVisitEntryCounted);
+}
+
 export function calcVisitLeaderboard(
   state: OutletStoreState,
   days: string[],
@@ -1765,10 +1781,10 @@ export function calcVisitLeaderboard(
     let totalVisits = 0;
     for (const d of workingDays) {
       const v = state.visit[`${person}|${d}`];
-      if (v?.ok) {
+      const entries = getCountableVisitEntries(v);
+      if (entries.length > 0) {
         visitedCount++;
-        const entries = getVisitEntries(v);
-        totalVisits += Math.max(1, entries.length);
+        totalVisits += entries.length;
       }
     }
     const personElapsedDays =
@@ -2041,8 +2057,8 @@ export function buildVisitTable(
   for (const person of personList) {
     for (const day of days) {
       const v = state.visit[`${person}|${day}`];
-      const entries = v?.ok ? getVisitEntries(v) : [];
-      if (v?.ok && entries.length > 0) {
+      const entries = getCountableVisitEntries(v);
+      if (entries.length > 0) {
         entries.forEach((entry, idx) => {
           rows.push([
             config.label,
@@ -2061,12 +2077,12 @@ export function buildVisitTable(
           config.label,
           person,
           day,
-          v?.ok ? 'Ya' : 'Tidak',
-          v?.ok ? 1 : 0,
-          v?.outlet || '',
-          v?.f || '',
-          v?.t || '',
-          v?.n || '',
+          'Tidak',
+          0,
+          '',
+          '',
+          '',
+          '',
         ]);
       }
     }
@@ -2300,8 +2316,7 @@ export function getAssignableRolesForAccount(
 ): OperationalRoleId[] {
   const role = typeof accountOrRole === 'string' ? accountOrRole : accountOrRole?.role;
   const allRoles = getOrderedRoleIds(roleConfigs);
-  if (role === 'admin') return allRoles;
-  if (role === 'accounting') return allRoles.filter((r) => r !== 'accounting');
+  if (role === 'admin' || role === 'accounting') return allRoles;
   return [];
 }
 
@@ -2320,7 +2335,7 @@ export function canAccountManageAssignEvent(
     event.assignScope === 'division'
       ? event.assignedDivision || event.assignedRole
       : event.assignedRole;
-  return Boolean(targetRole && isValidRoleId(targetRole) && targetRole !== 'accounting');
+  return Boolean(targetRole && isValidRoleId(targetRole));
 }
 
 export function canUserViewCalendarEvent(
@@ -3157,9 +3172,10 @@ export function mergeAssignsIntoVisitMap(
     );
     const existingManual = nextVisit[key]?.entries || [];
     const combined = [...assignEntries, ...existingManual];
-    const first = combined[0];
+    const countable = combined.filter(isVisitEntryCounted);
+    const first = countable[0] || combined[0];
     nextVisit[key] = {
-      ok: true,
+      ok: countable.length > 0,
       outlet: first.outlet,
       f: first.f,
       t: first.t,

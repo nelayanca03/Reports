@@ -118,6 +118,10 @@ export function KalenderDetailModal({
         ? selectedItem.groupedEvents
         : [selectedItem.event]
       : [];
+  const isMultiPicGroup =
+    selectedItem?.kind === 'assign' &&
+    selectedItem.event.assignScope !== 'division' &&
+    groupedAssignEvents.length > 1;
   const viewerTargetAssignEvent: CalendarEvent | null =
     selectedItem?.kind === 'assign'
       ? !isAdmin &&
@@ -127,16 +131,43 @@ export function KalenderDetailModal({
         ? groupedAssignEvents.find(
             (ev) => (ev.assignedDivision || ev.assignedRole) === viewerRole
           ) || selectedItem.event
-        : selectedItem.event
+        : !isAdmin && isMultiPicGroup && viewerPicUpper
+          ? groupedAssignEvents.find(
+              (ev) =>
+                (ev.assignedPicUpper || (ev.assignedPic || '').trim().toUpperCase()).trim() ===
+                viewerPicUpper
+            ) || selectedItem.event
+          : selectedItem.event
       : null;
 
   const effectiveResp =
     selectedItem?.kind === 'assign' && viewerTargetAssignEvent
-      ? getEffectiveAssignResponse(
-          viewerTargetAssignEvent,
-          isAdmin ? undefined : viewerPicUpper,
-          selectedItem.occurrenceDate
-        )
+      ? isAdmin && isMultiPicGroup
+        ? (() => {
+            const resps = groupedAssignEvents.map((ev) =>
+              getEffectiveAssignResponse(
+                ev,
+                ev.assignedPicUpper || ev.assignedPic,
+                selectedItem.occurrenceDate
+              )
+            );
+            if (resps.every((r) => r.status === 'completed')) {
+              return resps[0];
+            }
+            if (resps.every((r) => r.status === 'cancelled')) {
+              return resps[0];
+            }
+            return {
+              status: 'assigned' as CalendarAssignStatus,
+              returnTime: '',
+              cancelReason: '',
+            };
+          })()
+        : getEffectiveAssignResponse(
+            viewerTargetAssignEvent,
+            isAdmin ? undefined : viewerPicUpper,
+            selectedItem.occurrenceDate
+          )
       : null;
   const initialReturnTime =
     selectedItem?.kind === 'visit'
@@ -223,6 +254,24 @@ export function KalenderDetailModal({
       })()
     : [];
 
+  const multiPicResponseEntries = isMultiPicGroup
+    ? groupedAssignEvents.map((ev) => {
+        const picName = (
+          (ev.assignedPic || '').trim() ||
+          (ev.assignedPicUpper || '').trim()
+        ).toUpperCase();
+        const evRole = (ev.assignedRole || 'stock_accounting') as OperationalRoleId;
+        const divisionLabel = getRoleDisplayLabel(evRole, roleConfigs);
+        const resp = getEffectiveAssignResponse(ev, picName, selectedItem.occurrenceDate);
+        return {
+          rowKey: ev.id,
+          picName,
+          divisionLabel,
+          resp,
+        };
+      })
+    : [];
+
   const handleSaveReturnTime = async () => {
     const targetEvent = viewerTargetAssignEvent || assignEvent;
     if (!targetEvent) return;
@@ -240,14 +289,18 @@ export function KalenderDetailModal({
     }
     setResponseBusy(true);
     try {
-      await onUpdateAssignResponse(targetEvent.id, {
-        assignStatus: 'completed',
-        returnTime: trimmed,
-        cancelReason: '',
-        notificationDismissed: true,
-        occurrenceDate: selectedItem.occurrenceDate,
-        ...(!isAdmin && isDivisionAssign ? { targetPic: viewerPicUpper } : {}),
-      });
+      const targetEvents =
+        isAdmin && isMultiPicGroup ? groupedAssignEvents : [targetEvent];
+      for (const ev of targetEvents) {
+        await onUpdateAssignResponse(ev.id, {
+          assignStatus: 'completed',
+          returnTime: trimmed,
+          cancelReason: '',
+          notificationDismissed: true,
+          occurrenceDate: selectedItem.occurrenceDate,
+          ...(!isAdmin && isDivisionAssign ? { targetPic: viewerPicUpper } : {}),
+        });
+      }
       onClose();
     } catch (err) {
       setResponseError(formatFriendlyFirestoreError(err, 'Gagal menyimpan jam pulang.'));
@@ -262,7 +315,7 @@ export function KalenderDetailModal({
     setResponseBusy(true);
     try {
       const targetEvents =
-        isAdmin && isDivisionAssign
+        isAdmin && (isDivisionAssign || isMultiPicGroup)
           ? groupedAssignEvents
           : [viewerTargetAssignEvent || assignEvent];
       for (const ev of targetEvents) {
@@ -329,7 +382,8 @@ export function KalenderDetailModal({
     setResponseError(null);
     setResponseBusy(true);
     try {
-      const targetEvents = isDivisionAssign ? groupedAssignEvents : [assignEvent];
+      const targetEvents =
+        isDivisionAssign || isMultiPicGroup ? groupedAssignEvents : [assignEvent];
       for (const ev of targetEvents) {
         await onUpdateAssignResponse(ev.id, {
           assignStatus: 'assigned',
@@ -406,12 +460,14 @@ export function KalenderDetailModal({
                           ? 'Assign Multi Divisi'
                           : isDivisionAssign
                             ? 'Assign Divisi'
-                            : 'Assign PIC'}
+                            : isMultiPicGroup
+                              ? `Assign Multi PIC (${groupedAssignEvents.length} Orang)`
+                              : 'Assign PIC'}
                     </span>
                     {assignStatus === 'completed' ? (
                       <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                         <CheckCircle2 className="h-3 w-3" />
-                        Selesai · Pulang {effectiveReturnTime}
+                        Selesai · Pulang {effectiveReturnTime} (+1 Kunjungan)
                       </span>
                     ) : assignStatus === 'cancelled' ? (
                       <span className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-800 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
@@ -420,7 +476,7 @@ export function KalenderDetailModal({
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
-                        Ditugaskan (+1 Kunjungan)
+                        Ditugaskan (Menunggu Jam Pulang)
                       </span>
                     )}
                   </>
@@ -838,6 +894,15 @@ export function KalenderDetailModal({
                                 : '(Semua akun divisi)'}
                             </span>
                           </>
+                        ) : isMultiPicGroup ? (
+                          <>
+                            <span className="text-xs text-slate-500 dark:text-slate-400">
+                              PIC Tujuan ({groupedAssignEvents.length} Orang):{' '}
+                            </span>
+                            <span className="font-semibold">
+                              {multiPicResponseEntries.map((e) => e.picName).join(', ')}
+                            </span>
+                          </>
                         ) : (
                           <>
                             <span className="text-xs text-slate-500 dark:text-slate-400">PIC Tujuan: </span>
@@ -932,43 +997,50 @@ export function KalenderDetailModal({
               </div>
             )}
 
-            {isAssign && isAdmin && isDivisionAssign && divisionResponseEntries.length > 0 && (
-              <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
-                <div className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Status Laporan Per PIC ({divisionResponseEntries.length})
-                </div>
-                <div className="space-y-1.5 text-xs">
-                  {divisionResponseEntries.map(({ rowKey, picName, divisionLabel, resp }) => (
-                    <div
-                      key={rowKey}
-                      className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
-                    >
-                      <span className="font-semibold text-slate-800 dark:text-slate-100">
-                        {picName}
-                        {groupedDivisions.length > 1 && divisionLabel && (
-                          <span className="ml-1.5 text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                            ({divisionLabel})
+            {isAssign &&
+              isAdmin &&
+              ((isDivisionAssign && divisionResponseEntries.length > 0) ||
+                (isMultiPicGroup && multiPicResponseEntries.length > 0)) && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
+                  <div className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Status Laporan Per PIC (
+                    {isDivisionAssign ? divisionResponseEntries.length : multiPicResponseEntries.length}
+                    )
+                  </div>
+                  <div className="space-y-1.5 text-xs">
+                    {(isDivisionAssign ? divisionResponseEntries : multiPicResponseEntries).map(
+                      ({ rowKey, picName, divisionLabel, resp }) => (
+                        <div
+                          key={rowKey}
+                          className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          <span className="font-semibold text-slate-800 dark:text-slate-100">
+                            {picName}
+                            {divisionLabel && (
+                              <span className="ml-1.5 text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                                ({divisionLabel})
+                              </span>
+                            )}
                           </span>
-                        )}
-                      </span>
-                      {resp.status === 'completed' ? (
-                        <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                          Selesai · Pulang {resp.returnTime} WIB
-                        </span>
-                      ) : resp.status === 'cancelled' ? (
-                        <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-400">
-                          Tidak Jadi Pergi (0){resp.cancelReason ? ` · ${resp.cancelReason}` : ''}
-                        </span>
-                      ) : (
-                        <span className="text-[11px] text-amber-700 dark:text-amber-400">
-                          Ditugaskan
-                        </span>
-                      )}
-                    </div>
-                  ))}
+                          {resp.status === 'completed' ? (
+                            <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                              Selesai · Pulang {resp.returnTime} WIB (+1)
+                            </span>
+                          ) : resp.status === 'cancelled' ? (
+                            <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-400">
+                              Tidak Jadi Pergi (0){resp.cancelReason ? ` · ${resp.cancelReason}` : ''}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-amber-700 dark:text-amber-400">
+                              Ditugaskan (Menunggu Pulang)
+                            </span>
+                          )}
+                        </div>
+                      )
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
             {isAssign && assignEvent && canRespondToAssign && (
               <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 dark:border-blue-900/60 dark:bg-blue-950/25">

@@ -301,7 +301,7 @@ describe('workspace helpers: PIC, visits, records, and locking', () => {
     );
     assert.deepEqual(
       getAssignableRolesForAccount({ role: 'accounting' }, extendedConfigs),
-      ['stock_accounting', 'gl', 'tax_audit']
+      ['stock_accounting', 'gl', 'accounting', 'tax_audit']
     );
   });
 });

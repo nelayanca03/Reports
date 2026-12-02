@@ -19,8 +19,8 @@ import {
   getOrderedRoleIds,
   getPersonList,
   getSelectableMonths,
+  getCountableVisitEntries,
   getTaskInputType,
-  getVisitEntries,
   isSunday,
   isTaskActiveOnDay,
   parseUtcDate,
@@ -555,8 +555,8 @@ export function computeMlInsightsSuite(params: ComputeMlSuiteParams): MlInsights
       for (const person of personList) {
         if (picFilter !== 'ALL' && person !== picFilter) continue;
         const v = ws.visit[`${person}|${dayItem}`];
-        if (!v?.ok) continue;
-        const entries = getVisitEntries(v);
+        const entries = getCountableVisitEntries(v);
+        if (entries.length === 0) continue;
         for (const entry of entries) {
           const vOutlet = entry.outlet || '';
           if (!vOutlet) continue;
@@ -1479,9 +1479,8 @@ export function computeMlInsightsSuite(params: ComputeMlSuiteParams): MlInsights
     for (let i = allDaysChrono.length - 1; i >= 0; i--) {
       const d = allDaysChrono[i];
       const v = ws.visit[`${first.pic}|${d}`];
-      if (!v?.ok) continue;
-      const entries = getVisitEntries(v);
-      if (entries.some((e) => e.outlet === first.outlet) || v.outlet === first.outlet) {
+      const entries = getCountableVisitEntries(v);
+      if (entries.some((e) => e.outlet === first.outlet)) {
         lastVisitDay = d;
         break;
       }

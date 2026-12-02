@@ -121,7 +121,7 @@ export function useCalendarAndRecordsActions({
       const allowedRoles = getAssignableRolesForAccount(currentAccount, roleConfigs);
       if (!allowedRoles.includes(assignedRole)) {
         throw new Error(
-          'Akun Accounting tidak dapat mengatur assign untuk divisi Accounting sendiri.'
+          'Akun Anda tidak memiliki izin untuk mengatur assign pada divisi tersebut.'
         );
       }
 
@@ -244,7 +244,7 @@ export function useCalendarAndRecordsActions({
       const existingEvt = calendarEvents.find((e) => e.id === eventId);
       if (existingEvt && !canAccountManageAssignEvent(currentAccount, existingEvt)) {
         throw new Error(
-          'Akun Accounting hanya dapat mengubah assign untuk divisi Stock Accounting atau GL.'
+          'Akun Anda tidak memiliki izin untuk mengubah assign pada divisi tersebut.'
         );
       }
       const cleanTitle = input.title.trim().toUpperCase().slice(0, 120);
@@ -272,7 +272,7 @@ export function useCalendarAndRecordsActions({
       const allowedRoles = getAssignableRolesForAccount(currentAccount, roleConfigs);
       if (!allowedRoles.includes(assignedRole)) {
         throw new Error(
-          'Akun Accounting tidak dapat mengatur assign untuk divisi Accounting sendiri.'
+          'Akun Anda tidak memiliki izin untuk mengatur assign pada divisi tersebut.'
         );
       }
 
@@ -354,7 +354,7 @@ export function useCalendarAndRecordsActions({
       };
       if (typeof input.notificationDismissed === 'boolean') {
         payload.notificationDismissed = input.notificationDismissed;
-      } else if (assignScope === 'pic') {
+      } else {
         payload.notificationDismissed = Boolean(existingEvt?.notificationDismissed);
       }
       if (input.resetDismissedBy) {
@@ -383,7 +383,7 @@ export function useCalendarAndRecordsActions({
       const existingEvt = calendarEvents.find((e) => e.id === eventId);
       if (existingEvt && !canAccountManageAssignEvent(currentAccount, existingEvt)) {
         throw new Error(
-          'Akun Accounting hanya dapat menghapus assign untuk divisi Stock Accounting atau GL.'
+          'Akun Anda tidak memiliki izin untuk menghapus assign pada divisi tersebut.'
         );
       }
       const evtPath = `calendarEvents/${eventId}`;
@@ -410,7 +410,7 @@ export function useCalendarAndRecordsActions({
       const allowedRoles = getAssignableRolesForAccount(currentAccount, roleConfigs);
       if (rows.some((r) => !allowedRoles.includes(r.assignedRole))) {
         throw new Error(
-          'Akun Accounting tidak dapat mengunggah assign untuk divisi tersebut.'
+          'Akun Anda tidak memiliki izin untuk mengunggah assign pada divisi tersebut.'
         );
       }
 

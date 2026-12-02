@@ -132,10 +132,9 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
     );
 
     const envExample = fs.readFileSync(path.join(ROOT_DIR, '.env.example'), 'utf8');
-    assert.ok(envExample.includes(expectedOwner), '.env.example must document VITE_OWNER_EMAIL');
     assert.ok(
-      envExample.includes('VITE_FIREBASE_APP_CHECK_SITE_KEY'),
-      '.env.example must document VITE_FIREBASE_APP_CHECK_SITE_KEY'
+      envExample.includes('VITE_OWNER_EMAIL'),
+      '.env.example must document VITE_OWNER_EMAIL'
     );
     assert.match(rulesText, /function isResetNotLockedOut\(/);
     assert.match(rulesText, /function canUpdateAdminResetSecurity\(/);

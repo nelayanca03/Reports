@@ -763,12 +763,23 @@ export function KalenderView({
         )
       : [roleId];
     setFormAssignedDivisions(groupDivisions.length > 0 ? groupDivisions : [roleId]);
-    const picUpper = (
-      evt.assignedPicUpper ||
-      (evt.assignedPic || '').trim().toUpperCase()
-    ).trim();
-    const key = picUpper ? `${roleId}|${picUpper}` : '';
-    setFormAssignedPicKeys(key ? [key] : []);
+    const picKeys = isDiv
+      ? []
+      : Array.from(
+          new Set(
+            sourceGroup
+              .map((ev) => {
+                const rId: OperationalRoleId = ev.assignedRole || 'stock_accounting';
+                const pUpper = (
+                  ev.assignedPicUpper ||
+                  (ev.assignedPic || '').trim().toUpperCase()
+                ).trim();
+                return pUpper ? `${rId}|${pUpper}` : '';
+              })
+              .filter(Boolean)
+          )
+        );
+    setFormAssignedPicKeys(picKeys);
     setFormAssignedOutlet(evt.assignedOutlet || '');
 
     const freq = normalizeCalendarRecurrenceFreq(evt.repeatFreq);
@@ -1083,13 +1094,14 @@ export function KalenderView({
 
           const buildPicPayload = (
             picOpt: (typeof selectedPics)[number],
-            forUpdate: boolean
+            baseOldEvt?: CalendarEvent
           ): CalendarEventFormPayload => {
             const targetChanged =
-              forUpdate &&
-              existingEvt &&
-              (existingEvt.assignScope === 'division' ||
-                existingEvt.assignedPicUpper !== picOpt.picUpper);
+              baseOldEvt &&
+              (baseOldEvt.assignScope === 'division' ||
+                (baseOldEvt.assignedPicUpper || (baseOldEvt.assignedPic || '').trim().toUpperCase()) !==
+                  picOpt.picUpper ||
+                baseOldEvt.assignedRole !== picOpt.roleId);
             return {
               title: effectiveTitle,
               date: formDate,
@@ -1106,14 +1118,14 @@ export function KalenderView({
               repeatUntil: '',
               repeatWeekdays: [],
               excludedDates: [],
-              ...(forUpdate && existingEvt
+              ...(baseOldEvt
                 ? {
-                    assignStatus: existingEvt.assignStatus,
-                    returnTime: existingEvt.returnTime,
-                    cancelReason: existingEvt.cancelReason,
+                    assignStatus: baseOldEvt.assignStatus,
+                    returnTime: baseOldEvt.returnTime,
+                    cancelReason: baseOldEvt.cancelReason,
                     notificationDismissed: targetChanged
                       ? false
-                      : existingEvt.notificationDismissed,
+                      : baseOldEvt.notificationDismissed,
                     resetDismissedBy: Boolean(targetChanged),
                   }
                 : {}),
@@ -1122,13 +1134,32 @@ export function KalenderView({
 
           const picNamesLabel = selectedPics.map((p) => p.pic).join(', ');
           if (editingId) {
-            const [firstPic, ...extraPics] = selectedPics;
-            await onUpdateEvent(editingId, buildPicPayload(firstPic, true));
-            for (const extraPic of extraPics) {
-              await onCreateEvent(buildPicPayload(extraPic, false));
+            const oldPicEvents = sourceGroup.filter((ev) => ev.assignScope !== 'division');
+            const usedOldIds = new Set<string>();
+
+            for (const picOpt of selectedPics) {
+              const exactOld = oldPicEvents.find(
+                (ev) =>
+                  !usedOldIds.has(ev.id) &&
+                  (ev.assignedRole || 'stock_accounting') === picOpt.roleId &&
+                  (ev.assignedPicUpper || (ev.assignedPic || '').trim().toUpperCase()).trim() ===
+                    picOpt.picUpper
+              );
+              const targetOld =
+                exactOld ||
+                (usedOldIds.size === 0 && existingEvt && !usedOldIds.has(existingEvt.id)
+                  ? existingEvt
+                  : undefined);
+              if (targetOld) {
+                usedOldIds.add(targetOld.id);
+                await onUpdateEvent(targetOld.id, buildPicPayload(picOpt, targetOld));
+              } else {
+                await onCreateEvent(buildPicPayload(picOpt));
+              }
             }
+
             for (const extraOld of sourceGroup) {
-              if (extraOld.id !== editingId) {
+              if (!usedOldIds.has(extraOld.id)) {
                 await onDeleteEvent(extraOld.id);
               }
             }
@@ -1138,7 +1169,7 @@ export function KalenderView({
             });
           } else {
             for (const picOpt of selectedPics) {
-              await onCreateEvent(buildPicPayload(picOpt, false));
+              await onCreateEvent(buildPicPayload(picOpt));
             }
             setFeedback({
               type: 'ok',
@@ -1657,11 +1688,11 @@ export function KalenderView({
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-sm bg-blue-600" />
-              <span>Assign Ditugaskan (+1 Kunjungan)</span>
+              <span>Assign Ditugaskan (Menunggu Pulang)</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-sm bg-emerald-600" />
-              <span>Selesai (Jam Pulang Diisi)</span>
+              <span>Selesai (Jam Pulang Diisi · +1 Kunjungan)</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-sm bg-rose-500" />

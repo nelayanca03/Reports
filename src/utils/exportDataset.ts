@@ -28,9 +28,9 @@ import {
   getPersonList,
   getRoleDisplayLabel,
   getSelectableMonths,
+  getCountableVisitEntries,
   getTaskInputType,
   getTaskTolerance,
-  getVisitEntries,
   isSunday,
   isTaskActiveOnDay,
   parseUtcDate,
@@ -426,16 +426,15 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
           totalSlot > 0 ? Number((sumSelisih / totalSlot).toFixed(4)) : 0;
 
         const v = ws.visit[`${person}|${d}`];
-        const vEntries = v?.ok
-          ? getVisitEntries(v).filter(
-              (entry) => outletFilter === 'ALL' || (entry.outlet || '') === outletFilter
-            )
-          : [];
+        const allCountableEntries = getCountableVisitEntries(v);
+        const vEntries = allCountableEntries.filter(
+          (entry) => outletFilter === 'ALL' || (entry.outlet || '') === outletFilter
+        );
         const visitOk =
-          v?.ok && (outletFilter === 'ALL' || vEntries.length > 0) ? 1 : 0;
+          allCountableEntries.length > 0 && (outletFilter === 'ALL' || vEntries.length > 0) ? 1 : 0;
         const jumlahKunjungan = visitOk
           ? outletFilter === 'ALL'
-            ? Math.max(1, getVisitEntries(v).length)
+            ? allCountableEntries.length
             : vEntries.length
           : 0;
 
@@ -485,13 +484,9 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
       for (const person of personList) {
         if (picFilter !== 'ALL' && person !== picFilter) continue;
         const v = ws.visit[`${person}|${d}`];
-        if (!v?.ok) continue;
-        const entries = getVisitEntries(v);
-        const rowsToEmit =
-          entries.length > 0
-            ? entries
-            : [{ id: 'v_1', outlet: v.outlet || '', f: v.f || '', t: v.t || '', n: v.n || '' }];
-        const totalToday = Math.max(1, rowsToEmit.length);
+        const rowsToEmit = getCountableVisitEntries(v);
+        if (rowsToEmit.length === 0) continue;
+        const totalToday = rowsToEmit.length;
 
         rowsToEmit.forEach((entry, idx) => {
           if (outletFilter !== 'ALL' && (entry.outlet || '') !== outletFilter) return;
@@ -715,12 +710,13 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
         const returnTime = effResp.returnTime || '';
         const durasi = calcDurationMinutes(evt.startTime, returnTime);
         const visitRecord = divWs?.visit?.[`${pic}|${d}`];
-        const visitEntries = visitRecord?.ok ? getVisitEntries(visitRecord) : [];
-        const matchedVisit = visitRecord?.ok
-          ? outlet
-            ? visitEntries.some((ve) => (ve.outlet || '').toUpperCase() === outlet.toUpperCase())
-            : true
-          : false;
+        const visitEntries = getCountableVisitEntries(visitRecord);
+        const matchedVisit =
+          visitEntries.length > 0
+            ? outlet
+              ? visitEntries.some((ve) => (ve.outlet || '').toUpperCase() === outlet.toUpperCase())
+              : true
+            : false;
 
         factAssignRows.push({
           event_id: evt.id,
@@ -755,12 +751,13 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
       const returnTime = effResp.returnTime || '';
       const durasi = calcDurationMinutes(evt.startTime, returnTime);
       const visitRecord = pic ? roleWs?.visit?.[`${pic}|${d}`] : undefined;
-      const visitEntries = visitRecord?.ok ? getVisitEntries(visitRecord) : [];
-      const matchedVisit = visitRecord?.ok
-        ? outlet
-          ? visitEntries.some((ve) => (ve.outlet || '').toUpperCase() === outlet.toUpperCase())
-          : true
-        : false;
+      const visitEntries = getCountableVisitEntries(visitRecord);
+      const matchedVisit =
+        visitEntries.length > 0
+          ? outlet
+            ? visitEntries.some((ve) => (ve.outlet || '').toUpperCase() === outlet.toUpperCase())
+            : true
+          : false;
 
       factAssignRows.push({
         event_id: evt.id,

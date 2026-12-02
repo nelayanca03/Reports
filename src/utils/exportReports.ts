@@ -32,9 +32,9 @@ import {
   getPersonList,
   getRoleDisplayLabel,
   getSelectableMonths,
+  getCountableVisitEntries,
   getTaskInputType,
   getTaskTolerance,
-  getVisitEntries,
   isSunday,
   isTaskActiveOnDay,
   parseUtcDate,
@@ -551,7 +551,7 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
           const dayAdj = getAdjustmentForPersonDay(cfg.dayAdjustments, person, dayItem);
           if (dayAdj) {
             const v = ws.visit[`${person}|${dayItem}`];
-            const visitEntries = v?.ok ? getVisitEntries(v) : [];
+            const visitEntries = getCountableVisitEntries(v);
             const visitedOutlets = Array.from(
               new Set(visitEntries.map((e) => e.outlet).filter(Boolean))
             ).join(', ');
@@ -567,7 +567,7 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
                 0,
                 0,
                 DAY_ADJUSTMENT_TYPE_LABELS[dayAdj.type],
-                v?.ok ? `${Math.max(1, visitEntries.length)}x` : '0x',
+                visitEntries.length > 0 ? `${visitEntries.length}x` : '0x',
                 visitedOutlets || '-',
               ],
             });
@@ -595,7 +595,7 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
           const pct = totalTasks > 0 ? Math.round((updatedTasks / totalTasks) * 100) : 0;
 
           const v = ws.visit[`${person}|${dayItem}`];
-          const visitEntries = v?.ok ? getVisitEntries(v) : [];
+          const visitEntries = getCountableVisitEntries(v);
           const visitedOutlets = Array.from(
             new Set(visitEntries.map((e) => e.outlet).filter(Boolean))
           ).join(', ');
@@ -612,7 +612,7 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
               updatedTasks,
               pendingTasks,
               `${pct}%`,
-              v?.ok ? `${Math.max(1, visitEntries.length)}x` : '0x',
+              visitEntries.length > 0 ? `${visitEntries.length}x` : '0x',
               visitedOutlets || '-',
             ],
           });
@@ -734,8 +734,8 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
         for (const person of personList) {
           if (picFilter !== 'ALL' && person !== picFilter) continue;
           const v = ws.visit[`${person}|${d}`];
-          if (!v?.ok) continue;
-          const entries = getVisitEntries(v);
+          const entries = getCountableVisitEntries(v);
+          if (entries.length === 0) continue;
           entries.forEach((entry, idx) => {
             if (outletFilter !== 'ALL' && entry.outlet !== outletFilter) return;
             rawRows.push({
@@ -816,9 +816,7 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
         let weekVisits = 0;
         for (const d of wDays) {
           const v = ws.visit[`${person}|${d}`];
-          if (v?.ok) {
-            weekVisits += Math.max(1, getVisitEntries(v).length);
-          }
+          weekVisits += getCountableVisitEntries(v).length;
         }
 
         const compliance = totalSlots > 0 ? Math.round((upd / totalSlots) * 100) : 0;
@@ -929,8 +927,7 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
         const catCount: Record<string, number> = {};
         for (const d of mDays) {
           const v = ws.visit[`${person}|${d}`];
-          if (!v?.ok) continue;
-          for (const entry of getVisitEntries(v)) {
+          for (const entry of getCountableVisitEntries(v)) {
             if (outletFilter !== 'ALL' && entry.outlet !== outletFilter) continue;
             const cat = classifyVisitCategory(entry.n);
             catCount[cat] = (catCount[cat] || 0) + 1;
@@ -1076,8 +1073,7 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
 
         for (const d of evalDays) {
           const v = ws.visit[`${person}|${d}`];
-          if (!v?.ok) continue;
-          for (const entry of getVisitEntries(v)) {
+          for (const entry of getCountableVisitEntries(v)) {
             if (entry.outlet === outlet) {
               const cat = classifyVisitCategory(entry.n);
               counts[cat] = (counts[cat] || 0) + 1;
@@ -1100,8 +1096,7 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
         const extraCountsByLabel = new Map<string, Record<string, number>>();
         for (const d of evalDays) {
           const v = ws.visit[`${person}|${d}`];
-          if (!v?.ok) continue;
-          for (const entry of getVisitEntries(v)) {
+          for (const entry of getCountableVisitEntries(v)) {
             const rawOutlet = (entry.outlet || '').trim();
             if (rawOutlet && knownSet.has(rawOutlet)) continue;
             if (outletFilter !== 'ALL') {
@@ -1165,9 +1160,9 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
           if (getAdjustmentForPersonDay(cfg.dayAdjustments, person, dayItem)) continue;
 
           const v = ws.visit[`${person}|${dayItem}`];
-          const visitInfo = v?.ok
-            ? `YA (${Math.max(1, getVisitEntries(v).length)}x)`
-            : 'TIDAK';
+          const countableVisits = getCountableVisitEntries(v);
+          const visitInfo =
+            countableVisits.length > 0 ? `YA (${countableVisits.length}x)` : 'TIDAK';
 
           for (const t of getActiveTasksForDay(cfg.tasks, dayItem)) {
             const c = calcTask(ws, calendarDays, cfg.tasks, outlet, dayItem, t.key, today);
@@ -1335,8 +1330,7 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
         let totalVisitMins = 0;
         for (const d of wDays) {
           const v = ws.visit[`${person}|${d}`];
-          if (!v?.ok) continue;
-          for (const entry of getVisitEntries(v)) {
+          for (const entry of getCountableVisitEntries(v)) {
             if (entry.outlet === outlet) {
               outletVisits++;
               const [fh, fm] = (entry.f || '').split(':').map(Number);
@@ -1682,12 +1676,13 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
           if (picFilter !== 'ALL' && pic !== picFilter) continue;
           const eff = getEffectiveAssignResponse(evt, pic);
           const v = divWs?.visit?.[`${pic}|${d}`];
-          const entries = v?.ok ? getVisitEntries(v) : [];
-          const hasVisit = v?.ok
-            ? outlet
-              ? entries.some((e) => (e.outlet || '').toUpperCase() === outlet.toUpperCase())
-              : true
-            : false;
+          const entries = getCountableVisitEntries(v);
+          const hasVisit =
+            entries.length > 0
+              ? outlet
+                ? entries.some((e) => (e.outlet || '').toUpperCase() === outlet.toUpperCase())
+                : true
+              : false;
           const statusLabel =
             eff.status === 'completed'
               ? 'SELESAI'
@@ -1724,12 +1719,13 @@ export function buildExportReport(params: BuildExportReportParams): ExportReport
         const ws = allWorkspaces[assignRole];
         const eff = getEffectiveAssignResponse(evt, pic);
         const v = pic ? ws?.visit?.[`${pic}|${d}`] : undefined;
-        const entries = v?.ok ? getVisitEntries(v) : [];
-        const hasVisit = v?.ok
-          ? outlet
-            ? entries.some((e) => (e.outlet || '').toUpperCase() === outlet.toUpperCase())
-            : true
-          : false;
+        const entries = getCountableVisitEntries(v);
+        const hasVisit =
+          entries.length > 0
+            ? outlet
+              ? entries.some((e) => (e.outlet || '').toUpperCase() === outlet.toUpperCase())
+              : true
+            : false;
         const statusLabel =
           eff.status === 'completed'
             ? 'SELESAI'

@@ -137,10 +137,11 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
       },
     };
 
-    // 1. Active assign automatically increments visit count by +1
+    // 1. Active assign (before jam pulang is recorded) is present in entries for UI response
+    //    but does NOT count as +1 visit yet (ok: false, totalVisits remains 1 from manual visit)
     const activeAssign = makeAssign({ id: 'evt_a', date: '2026-11-26', assignStatus: 'assigned' });
     const mergedActive = mergeAssignsIntoVisitMap(baseState.visit, [activeAssign], 'stock_accounting', outlets);
-    assert.equal(mergedActive['Peter|2026-11-26']?.ok, true);
+    assert.equal(mergedActive['Peter|2026-11-26']?.ok, false);
     assert.equal(mergedActive['Peter|2026-11-26']?.entries?.length, 1);
     assert.equal(mergedActive['Peter|2026-11-26']?.entries?.[0].t, '');
 
@@ -151,9 +152,9 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
       '2026-11-26'
     );
     const peterActive = lbActive.rows.find((r) => r.person === 'Peter');
-    assert.equal(peterActive?.totalVisits, 2);
+    assert.equal(peterActive?.totalVisits, 1);
 
-    // 2. Completed assign fills return time t
+    // 2. Completed assign (after jam pulang is recorded) increments visit count by +1
     const completedAssign = makeAssign({
       id: 'evt_a',
       date: '2026-11-26',
@@ -161,7 +162,17 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
       returnTime: '15:30',
     });
     const mergedCompleted = mergeAssignsIntoVisitMap(baseState.visit, [completedAssign], 'stock_accounting', outlets);
+    assert.equal(mergedCompleted['Peter|2026-11-26']?.ok, true);
     assert.equal(mergedCompleted['Peter|2026-11-26']?.entries?.[0].t, '15:30');
+
+    const lbCompleted = calcVisitLeaderboard(
+      { ...baseState, visit: mergedCompleted },
+      days,
+      ['Peter', 'Habel'],
+      '2026-11-26'
+    );
+    const peterCompleted = lbCompleted.rows.find((r) => r.person === 'Peter');
+    assert.equal(peterCompleted?.totalVisits, 2);
 
     // 3. Cancelled assign results in 0 visits for that day
     const cancelledAssign = makeAssign({
@@ -398,7 +409,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     const merged = mergeAssignsIntoVisitMap({}, [divAssign], 'stock_accounting', outlets);
     assert.equal(merged['Peter|2026-11-26']?.ok, true);
     assert.equal(merged['Peter|2026-11-26']?.entries?.[0].t, '14:30');
-    assert.equal(merged['Charles|2026-11-26']?.ok, true);
+    assert.equal(merged['Charles|2026-11-26']?.ok, false);
     assert.equal(merged['Charles|2026-11-26']?.entries?.[0].t, '');
     assert.equal(merged['Habel|2026-11-26'], undefined); // Cancelled by Habel => 0 visits
   });
@@ -471,7 +482,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     );
   });
 
-  it('allows accounting users to view and manage calendar assigns for stock_accounting and gl while blocking stock_accounting/gl', () => {
+  it('allows accounting users to view and manage calendar assigns across all operational roles while blocking stock_accounting/gl', () => {
     const accountingAcc: AccountProfile = {
       id: 'acc_user',
       email: 'accounting@company.com',
@@ -493,6 +504,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.deepEqual(getAssignableRolesForAccount(accountingAcc), [
       'stock_accounting',
       'gl',
+      'accounting',
     ]);
     assert.deepEqual(getAssignableRolesForAccount(peterAcc), []);
 
@@ -525,7 +537,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.equal(canAccountManageAssignEvent(adminAcc, accDivAssign), true);
     assert.equal(canAccountManageAssignEvent(accountingAcc, saPicAssign), true);
     assert.equal(canAccountManageAssignEvent(accountingAcc, glDivAssign), true);
-    assert.equal(canAccountManageAssignEvent(accountingAcc, accDivAssign), false);
+    assert.equal(canAccountManageAssignEvent(accountingAcc, accDivAssign), true);
 
     assert.equal(canUserViewCalendarEvent(saPicAssign, accountingAcc), true);
     assert.equal(canUserViewCalendarEvent(glDivAssign, accountingAcc), true);
@@ -550,7 +562,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     );
     assert.ok(assignableForAccounting.some((p) => p.roleId === 'stock_accounting'));
     assert.ok(assignableForAccounting.some((p) => p.roleId === 'gl'));
-    assert.ok(!assignableForAccounting.some((p) => p.roleId === 'accounting'));
+    assert.ok(assignableForAccounting.some((p) => p.roleId === 'accounting'));
   });
 
   it('tracks recurring assign status, returnTime, and visit map independently per occurrenceDate', () => {
@@ -675,7 +687,8 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.equal(groupedTwo.length, 1);
     assert.equal(formatGridItemTitle(groupedTwo[0]), 'NCBC-MEETING (STOCK ACCOUNTING, GL)');
 
-    // Same-division duplicate stays in a separate bucket, and PIC assigns stay ungrouped
+    // Same-division duplicate stays in a separate bucket, and multi-PIC assigns at the same slot
+    // collapse into 1 item listing all PIC names going to that outlet
     const mixed = groupCalendarAssignOccurrences([
       { event: saMeeting, occurrenceDate: '2026-11-30', isRecurring: false },
       { event: glMeeting, occurrenceDate: '2026-11-30', isRecurring: false },
@@ -684,12 +697,13 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
       { event: picA, occurrenceDate: '2026-11-30', isRecurring: false },
       { event: picB, occurrenceDate: '2026-11-30', isRecurring: false },
     ]);
-    assert.equal(mixed.length, 4);
+    assert.equal(mixed.length, 3);
     assert.equal(mixed[0].groupedEvents?.length, 3);
     assert.equal(mixed[1].groupedEvents, undefined);
     assert.equal(mixed[1].event.id, 'div_sa_2');
-    assert.equal(formatGridItemTitle(mixed[2]), 'NCBC-CEK ASSET');
-    assert.equal(formatGridItemTitle(mixed[3]), 'NCBC-CEK ASSET');
+    assert.equal(mixed[2].groupedEvents?.length, 2);
+    assert.deepEqual(mixed[2].groupedPics, ['PETER', 'HABEL']);
+    assert.equal(formatGridItemTitle(mixed[2]), 'NCBC-CEK ASSET (PETER, HABEL)');
   });
 
   it('allows Tutup while assign date >= today and locks with Isi Jam Pulang warning once date has passed even if dismissed earlier', () => {

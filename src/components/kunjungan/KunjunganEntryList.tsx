@@ -118,7 +118,7 @@ export function KunjunganEntryList({
                   disabled={!canEditSelectedCell}
                   value={entry.outlet}
                   onChange={(e) => onUpdateRow(entry.id, { outlet: e.target.value })}
-                  className={`min-h-[40px] w-full rounded-lg border bg-white px-3 py-2 text-xs font-medium text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 ${
+                  className={`min-h-[40px] w-full rounded-lg border bg-white px-3 py-2 text-xs font-medium text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-800 focus:border-blue-600 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/70 dark:disabled:text-slate-200 ${
                     canEditSelectedCell && showValidationErrors && missingOutlet
                       ? 'border-red-400 dark:border-red-500'
                       : 'border-slate-200 dark:border-slate-700'
@@ -169,7 +169,7 @@ export function KunjunganEntryList({
                     }
                     onUpdateRow(entry.id, patch);
                   }}
-                  className={`min-h-[40px] w-full rounded-lg border bg-white px-2.5 py-2 font-mono text-xs text-slate-900 tabular-nums disabled:cursor-not-allowed disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 ${
+                  className={`min-h-[40px] w-full rounded-lg border bg-white px-2.5 py-2 font-mono text-xs text-slate-900 tabular-nums disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-800 focus:border-blue-600 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/70 dark:disabled:text-slate-200 ${
                     canEditSelectedCell && (showValidationErrors || isRowConflicting) && invalidFrom
                       ? 'border-red-400 dark:border-red-500'
                       : 'border-slate-200 dark:border-slate-700'
@@ -211,7 +211,7 @@ export function KunjunganEntryList({
                       });
                     }
                   }}
-                  className={`min-h-[40px] w-full rounded-lg border bg-white px-2.5 py-2 text-xs text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 ${
+                  className={`min-h-[40px] w-full rounded-lg border bg-white px-2.5 py-2 text-xs text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-800 focus:border-blue-600 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/70 dark:disabled:text-slate-200 ${
                     canEditSelectedCell && showValidationErrors && missingNote
                       ? 'border-red-400 dark:border-red-500'
                       : 'border-slate-200 dark:border-slate-700'
@@ -260,7 +260,7 @@ export function KunjunganEntryList({
                       });
                     }
                   }}
-                  className={`min-h-[40px] w-full rounded-lg border bg-white px-3 py-1.5 text-xs uppercase text-slate-900 placeholder:text-slate-400 disabled:cursor-not-allowed disabled:bg-slate-200/80 disabled:text-slate-400 focus:border-blue-600 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 ${
+                  className={`min-h-[40px] w-full rounded-lg border bg-white px-3 py-1.5 text-xs uppercase text-slate-900 placeholder:text-slate-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-800 focus:border-blue-600 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:disabled:bg-slate-800/70 dark:disabled:text-slate-200 ${
                     canEditSelectedCell &&
                     showValidationErrors &&
                     missingNote &&

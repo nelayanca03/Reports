@@ -12,7 +12,6 @@ import { OperationalRoleId, RoleConfig } from '../../types/outlet';
 import {
   CALENDAR_TIME_SLOTS,
   fmtDateWeekdayLong,
-  getEffectiveAssignResponse,
   parseUtcDate,
 } from '../../utils/outletLogic';
 import {
@@ -21,6 +20,7 @@ import {
   WEEKDAY_SHORT,
   formatGridItemTitle,
   formatTimeAmPm,
+  getAssignItemEffectiveStatus,
 } from './calendarUtils';
 
 interface KalenderGridViewsProps {
@@ -94,12 +94,8 @@ function getItemStyles(
       titleClass: '',
     };
   }
-  const resp = getEffectiveAssignResponse(
-    item.event,
-    isAdmin ? undefined : viewerPicUpper,
-    item.occurrenceDate
-  );
-  if (resp.status === 'completed') {
+  const assignStatus = getAssignItemEffectiveStatus(item, isAdmin, viewerPicUpper);
+  if (assignStatus === 'completed') {
     return {
       buttonClass:
         'border-emerald-200 bg-emerald-50/90 text-slate-900 hover:border-emerald-400 hover:bg-emerald-100/80 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-slate-100 dark:hover:bg-emerald-900/60',
@@ -107,7 +103,7 @@ function getItemStyles(
       titleClass: '',
     };
   }
-  if (resp.status === 'cancelled') {
+  if (assignStatus === 'cancelled') {
     return {
       buttonClass:
         'border-rose-200/80 bg-rose-50/70 text-slate-500 hover:border-rose-300 hover:bg-rose-100/70 dark:border-rose-900/60 dark:bg-rose-950/35 dark:text-slate-400 dark:hover:bg-rose-950/60',
@@ -185,12 +181,8 @@ export function KalenderGridViews({
         />
       );
     }
-    const resp = getEffectiveAssignResponse(
-      item.event,
-      isAdmin ? undefined : viewerPicUpper,
-      item.occurrenceDate
-    );
-    if (resp.status === 'completed') {
+    const assignStatus = getAssignItemEffectiveStatus(item, isAdmin, viewerPicUpper);
+    if (assignStatus === 'completed') {
       return (
         <CheckCircle2
           aria-label="Selesai"
@@ -198,7 +190,7 @@ export function KalenderGridViews({
         />
       );
     }
-    if (resp.status === 'cancelled') {
+    if (assignStatus === 'cancelled') {
       return (
         <XCircle
           aria-label="Tidak jadi pergi"

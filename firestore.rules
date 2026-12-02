@@ -714,8 +714,10 @@ service cloud.firestore {
     match /adminRegistry/{registryId} {
       allow get: if isVerifiedUser()
         && isValidId(registryId)
-        && (registryId == 'accounts' || registryId == 'resetSecurity')
-        && isAdmin();
+        && (
+          (registryId == 'accounts' && isAccountingOrAdmin())
+          || (registryId == 'resetSecurity' && isAdmin())
+        );
       allow list: if false;
       allow create: if isVerifiedUser()
         && isValidId(registryId)
@@ -995,8 +997,8 @@ service cloud.firestore {
 
     function isAccountingManagedAssignData(data) {
       return 'eventType' in data && data.eventType == 'assign'
-        && (!('assignedDivision' in data) || data.assignedDivision != 'accounting')
-        && (!('assignedRole' in data) || data.assignedRole != 'accounting');
+        && (!('assignedDivision' in data) || data.assignedDivision == '' || isOperationalRole(data.assignedDivision))
+        && (!('assignedRole' in data) || isOperationalRole(data.assignedRole));
     }
 
     function canAccountViewCalendarEvent(acc, data) {
@@ -1022,8 +1024,13 @@ service cloud.firestore {
           && data.assignedDivision == acc.role
         )
         || (
-          (!('eventType' in data) || data.eventType != 'assign')
-          && 'visibleTo' in data
+          'assignedRole' in data
+          && data.assignedRole is string
+          && data.assignedRole != ''
+          && data.assignedRole == acc.role
+        )
+        || (
+          'visibleTo' in data
           && data.visibleTo is list
           && acc.role in data.visibleTo
         )
@@ -1044,6 +1051,7 @@ service cloud.firestore {
         || (picUpper != '' && data.assignedPicUpper == picUpper)
         || data.assignedEmail == request.auth.token.email.lower()
         || (isOperationalRole(acc.role) && data.assignedDivision == acc.role)
+        || (isOperationalRole(acc.role) && data.assignedRole == acc.role)
         || (isOperationalRole(acc.role) && acc.role in data.visibleTo)
       );
     }

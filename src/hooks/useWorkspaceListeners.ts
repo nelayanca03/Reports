@@ -454,16 +454,25 @@ export function useWorkspaceListeners({
         )
       );
     } else {
-      // Combine 3 single-field queries (zero composite index needed) so PIC assigns
-      // (matched by PIC name or email) and Division assigns appear immediately on login.
-      const buckets: Record<'pic' | 'email' | 'division', Map<string, CalendarEvent>> = {
+      // Combine single-field queries (zero composite index needed) so PIC assigns,
+      // Division assigns, and same-division teammates' assigns appear immediately on login.
+      type BucketKey = 'pic' | 'email' | 'division' | 'role' | 'visible';
+      const buckets: Record<BucketKey, Map<string, CalendarEvent>> = {
         pic: new Map(),
         email: new Map(),
         division: new Map(),
+        role: new Map(),
+        visible: new Map(),
       };
       const flushMergedEvents = () => {
         const merged = new Map<string, CalendarEvent>();
-        for (const map of [buckets.pic, buckets.email, buckets.division]) {
+        for (const map of [
+          buckets.pic,
+          buckets.email,
+          buckets.division,
+          buckets.role,
+          buckets.visible,
+        ]) {
           for (const [id, evt] of map.entries()) {
             merged.set(id, evt);
           }
@@ -472,7 +481,7 @@ export function useWorkspaceListeners({
       };
 
       const attachBucketQuery = (
-        bucketKey: 'pic' | 'email' | 'division',
+        bucketKey: BucketKey,
         q: ReturnType<typeof query>
       ) => {
         unsubs.push(
@@ -512,6 +521,17 @@ export function useWorkspaceListeners({
       attachBucketQuery(
         'division',
         query(collection(db, 'calendarEvents'), where('assignedDivision', '==', currentAccount.role))
+      );
+      attachBucketQuery(
+        'role',
+        query(collection(db, 'calendarEvents'), where('assignedRole', '==', currentAccount.role))
+      );
+      attachBucketQuery(
+        'visible',
+        query(
+          collection(db, 'calendarEvents'),
+          where('visibleTo', 'array-contains', currentAccount.role)
+        )
       );
     }
 
@@ -937,41 +957,51 @@ export function useWorkspaceListeners({
     };
   }, [authStatus, currentAccount, activeMonth, selectableMonths, orderedRoleIds]);
 
-  // Admin-only listeners: adminRegistry + inputLogs
+  // Admin & Accounting listener: adminRegistry/accounts (for assignable PIC resolution & account management)
+  useEffect(() => {
+    if (
+      authStatus !== 'ready' ||
+      (currentAccount?.role !== 'admin' && currentAccount?.role !== 'accounting')
+    ) {
+      return;
+    }
+
+    const regPath = 'adminRegistry/accounts';
+    const unsub = onSnapshot(
+      doc(db, 'adminRegistry', 'accounts'),
+      (snap) => {
+        if (snap.exists()) {
+          const accountsMap = (snap.data().accounts || {}) as Record<
+            string,
+            Omit<AccountProfile, 'id'>
+          >;
+          const list: AccountProfile[] = Object.entries(accountsMap)
+            .map(([id, val]) => ({
+              id,
+              email: String(val.email || ''),
+              name: String(val.name || ''),
+              role: (val.role as AccountRole) || 'stock_accounting',
+              picName: String(val.picName || ''),
+              ...(isValidRecordPrefix(val.refPrefix)
+                ? { refPrefix: val.refPrefix.trim().toUpperCase() as RecordPrefix }
+                : {}),
+              active: Boolean(val.active),
+            }))
+            .sort((a, b) => a.role.localeCompare(b.role) || a.name.localeCompare(b.name));
+          setManagedAccounts(list);
+        }
+      },
+      (error) => handleFirestoreError(error, OperationType.GET, regPath)
+    );
+
+    return () => unsub();
+  }, [authStatus, currentAccount?.role]);
+
+  // Admin-only listeners: adminRegistry/resetSecurity + inputLogs
   useEffect(() => {
     if (authStatus !== 'ready' || currentAccount?.role !== 'admin') return;
 
     const unsubs: Array<() => void> = [];
-
-    const regPath = 'adminRegistry/accounts';
-    unsubs.push(
-      onSnapshot(
-        doc(db, 'adminRegistry', 'accounts'),
-        (snap) => {
-          if (snap.exists()) {
-            const accountsMap = (snap.data().accounts || {}) as Record<
-              string,
-              Omit<AccountProfile, 'id'>
-            >;
-            const list: AccountProfile[] = Object.entries(accountsMap)
-              .map(([id, val]) => ({
-                id,
-                email: String(val.email || ''),
-                name: String(val.name || ''),
-                role: (val.role as AccountRole) || 'stock_accounting',
-                picName: String(val.picName || ''),
-                ...(isValidRecordPrefix(val.refPrefix)
-                  ? { refPrefix: val.refPrefix.trim().toUpperCase() as RecordPrefix }
-                  : {}),
-                active: Boolean(val.active),
-              }))
-              .sort((a, b) => a.role.localeCompare(b.role) || a.name.localeCompare(b.name));
-            setManagedAccounts(list);
-          }
-        },
-        (error) => handleFirestoreError(error, OperationType.GET, regPath)
-      )
-    );
 
     const resetSecPath = 'adminRegistry/resetSecurity';
     unsubs.push(
