@@ -281,6 +281,55 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
       );
     }
   });
+
+  it('keeps calendarEvents rules under Firestore AST expression limit by preventing duplicate helper inlining', () => {
+    assert.ok(
+      !rulesText.includes('match /test/'),
+      'firestore.rules must not contain any temporary /test/ collection rules'
+    );
+
+    const canUpdateFn = rulesText.slice(
+      rulesText.indexOf('function canUpdateCalendarEvent('),
+      rulesText.indexOf('function canAccountManageCalendarEvent(')
+    );
+    const adminUpdateCalls = (canUpdateFn.match(/canAdminUpdateCalendarEvent\(/g) || []).length;
+    assert.equal(
+      adminUpdateCalls,
+      1,
+      'canUpdateCalendarEvent must call canAdminUpdateCalendarEvent only once to stay below the 1000-expression AST limit'
+    );
+    const accountUpdateCalls = (canUpdateFn.match(/canAccountUpdateCalendarEvent\(/g) || []).length;
+    assert.equal(
+      accountUpdateCalls,
+      1,
+      'canUpdateCalendarEvent must call canAccountUpdateCalendarEvent only once to stay below the 1000-expression AST limit'
+    );
+
+    const canAccountUpdateFn = rulesText.slice(
+      rulesText.indexOf('function canAccountUpdateCalendarEvent('),
+      rulesText.indexOf('function canUpdateCalendarEvent(')
+    );
+    const dismissedAppendCalls = (
+      canAccountUpdateFn.match(/isValidDismissedByAppend\(/g) || []
+    ).length;
+    assert.equal(
+      dismissedAppendCalls,
+      1,
+      'canAccountUpdateCalendarEvent must inline isValidDismissedByAppend only once'
+    );
+
+    const canCreateFn = rulesText.slice(
+      rulesText.indexOf('function canCreateCalendarEvent('),
+      rulesText.indexOf('function canDeleteCalendarEvent(')
+    );
+    const manageCreateCalls = (canCreateFn.match(/canAccountManageCalendarEvent\(/g) || []).length;
+    assert.equal(
+      manageCreateCalls,
+      1,
+      'canCreateCalendarEvent must inline canAccountManageCalendarEvent only once'
+    );
+  });
 });
+
 
 
