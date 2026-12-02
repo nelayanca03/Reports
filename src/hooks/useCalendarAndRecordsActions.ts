@@ -109,13 +109,15 @@ export function useCalendarAndRecordsActions({
 
       const assignScope: CalendarAssignScope =
         input.assignScope === 'division' ? 'division' : 'pic';
+      const rawDiv = typeof input.assignedDivision === 'string' ? input.assignedDivision.trim().toLowerCase() : '';
+      const rawRole = typeof input.assignedRole === 'string' ? input.assignedRole.trim().toLowerCase() : '';
       const assignedRole: OperationalRoleId =
         assignScope === 'division'
-          ? isValidRoleId(input.assignedDivision)
-            ? input.assignedDivision
+          ? isValidRoleId(rawDiv)
+            ? rawDiv
             : 'stock_accounting'
-          : isValidRoleId(input.assignedRole)
-            ? input.assignedRole
+          : isValidRoleId(rawRole)
+            ? rawRole
             : 'stock_accounting';
 
       const allowedRoles = getAssignableRolesForAccount(currentAccount, roleConfigs);
@@ -260,13 +262,15 @@ export function useCalendarAndRecordsActions({
 
       const assignScope: CalendarAssignScope =
         input.assignScope === 'division' ? 'division' : 'pic';
+      const rawDiv = typeof input.assignedDivision === 'string' ? input.assignedDivision.trim().toLowerCase() : '';
+      const rawRole = typeof input.assignedRole === 'string' ? input.assignedRole.trim().toLowerCase() : '';
       const assignedRole: OperationalRoleId =
         assignScope === 'division'
-          ? isValidRoleId(input.assignedDivision)
-            ? input.assignedDivision
+          ? isValidRoleId(rawDiv)
+            ? rawDiv
             : 'stock_accounting'
-          : isValidRoleId(input.assignedRole)
-            ? input.assignedRole
+          : isValidRoleId(rawRole)
+            ? rawRole
             : 'stock_accounting';
 
       const allowedRoles = getAssignableRolesForAccount(currentAccount, roleConfigs);

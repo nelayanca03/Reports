@@ -47,15 +47,23 @@ service cloud.firestore {
       return /databases/$(database)/documents/accounts/$(emailDocId());
     }
 
+    function normalizedRoleFromAcc(acc) {
+      return ('role' in acc && acc.role is string) ? acc.role.trim().lower() : '';
+    }
+
+    function isAccountActive(acc) {
+      return ('active' in acc && acc.active == true);
+    }
+
     function hasActiveAccount() {
       let path = accountDocPath();
       return isVerifiedUser()
         && exists(path)
-        && get(path).data.active == true;
+        && isAccountActive(get(path).data);
     }
 
     function currentAccountRole() {
-      return get(accountDocPath()).data.role;
+      return normalizedRoleFromAcc(get(accountDocPath()).data);
     }
 
     function isAdmin() {
@@ -63,35 +71,38 @@ service cloud.firestore {
       return isBootstrappedAdmin() || (
         isVerifiedUser()
         && exists(path)
-        && get(path).data.active == true
-        && get(path).data.role == 'admin'
+        && isAccountActive(get(path).data)
+        && normalizedRoleFromAcc(get(path).data) == 'admin'
       );
     }
 
     function isOperationalRole(roleId) {
+      let cleanRole = (roleId is string) ? roleId.trim().lower() : '';
       return roleId is string
-        && roleId.size() >= 2
-        && roleId.size() <= 30
-        && roleId != 'admin'
-        && roleId != 'all'
-        && roleId.matches('^[a-z][a-z0-9_]{1,29}$');
+        && cleanRole.size() >= 2
+        && cleanRole.size() <= 30
+        && cleanRole != 'admin'
+        && cleanRole != 'all'
+        && cleanRole.matches('^[a-z][a-z0-9_]{1,29}$');
     }
 
     function isBuiltInRole(roleId) {
-      return roleId in ['stock_accounting', 'gl', 'accounting'];
+      return (roleId is string) && roleId.trim().lower() in ['stock_accounting', 'gl', 'accounting'];
     }
 
     function isAccountRole(role) {
-      return role == 'admin' || isOperationalRole(role);
+      let cleanRole = (role is string) ? role.trim().lower() : '';
+      return cleanRole == 'admin' || isOperationalRole(cleanRole);
     }
 
     function hasRoleAccess(roleId) {
       let path = accountDocPath();
+      let cleanTarget = (roleId is string) ? roleId.trim().lower() : '';
       return isBootstrappedAdmin() || (
         isVerifiedUser()
         && exists(path)
-        && get(path).data.active == true
-        && (get(path).data.role == 'admin' || get(path).data.role == roleId)
+        && isAccountActive(get(path).data)
+        && (normalizedRoleFromAcc(get(path).data) == 'admin' || normalizedRoleFromAcc(get(path).data) == cleanTarget)
       );
     }
 
@@ -100,8 +111,8 @@ service cloud.firestore {
       return isBootstrappedAdmin() || (
         isVerifiedUser()
         && exists(path)
-        && get(path).data.active == true
-        && get(path).data.role in ['admin', 'accounting']
+        && isAccountActive(get(path).data)
+        && normalizedRoleFromAcc(get(path).data) in ['admin', 'accounting']
       );
     }
 
@@ -1003,8 +1014,9 @@ service cloud.firestore {
 
     function canAccountViewCalendarEvent(acc, data) {
       let picUpper = accountPicFromData(acc);
-      return acc.active == true && (
-        acc.role in ['admin', 'accounting']
+      let accRole = normalizedRoleFromAcc(acc);
+      return isAccountActive(acc) && (
+        accRole in ['admin', 'accounting']
         || (
           picUpper != ''
           && 'assignedPicUpper' in data
@@ -1021,18 +1033,18 @@ service cloud.firestore {
           'assignedDivision' in data
           && data.assignedDivision is string
           && data.assignedDivision != ''
-          && data.assignedDivision == acc.role
+          && data.assignedDivision.trim().lower() == accRole
         )
         || (
           'assignedRole' in data
           && data.assignedRole is string
           && data.assignedRole != ''
-          && data.assignedRole == acc.role
+          && data.assignedRole.trim().lower() == accRole
         )
         || (
           'visibleTo' in data
           && data.visibleTo is list
-          && acc.role in data.visibleTo
+          && accRole in data.visibleTo
         )
       );
     }
@@ -1046,13 +1058,14 @@ service cloud.firestore {
 
     function canAccountListCalendarEvent(acc, data) {
       let picUpper = accountPicFromData(acc);
-      return acc.active == true && (
-        acc.role in ['admin', 'accounting']
+      let accRole = normalizedRoleFromAcc(acc);
+      return isAccountActive(acc) && (
+        accRole in ['admin', 'accounting']
         || (picUpper != '' && data.assignedPicUpper == picUpper)
         || data.assignedEmail == request.auth.token.email.lower()
-        || (isOperationalRole(acc.role) && data.assignedDivision == acc.role)
-        || (isOperationalRole(acc.role) && data.assignedRole == acc.role)
-        || (isOperationalRole(acc.role) && acc.role in data.visibleTo)
+        || (isOperationalRole(accRole) && data.assignedDivision == accRole)
+        || (isOperationalRole(accRole) && data.assignedRole == accRole)
+        || (isOperationalRole(accRole) && accRole in data.visibleTo)
       );
     }
 
@@ -1066,7 +1079,7 @@ service cloud.firestore {
     function isAccountAssignedPic(acc, data) {
       let picUpper = accountPicFromData(acc);
       let nameUpper = ('name' in acc && acc.name is string) ? acc.name.trim().upper() : '';
-      return acc.active == true
+      return isAccountActive(acc)
         && 'eventType' in data && data.eventType == 'assign'
         && (!('assignScope' in data) || data.assignScope != 'division')
         && (
@@ -1079,10 +1092,11 @@ service cloud.firestore {
     }
 
     function isAccountDivisionMember(acc, data) {
-      return acc.active == true
+      let accRole = normalizedRoleFromAcc(acc);
+      return isAccountActive(acc)
         && 'eventType' in data && data.eventType == 'assign'
         && 'assignScope' in data && data.assignScope == 'division'
-        && 'assignedDivision' in data && data.assignedDivision == acc.role;
+        && 'assignedDivision' in data && data.assignedDivision.trim().lower() == accRole;
     }
 
     function isValidAssignResponseFields(nextData) {
@@ -1190,13 +1204,14 @@ service cloud.firestore {
       let myPic = accountPicFromData(acc);
       let assignedPic = assignedPicKeyFromEvent(prevData, myPic);
       let changedKeys = nextData.diff(prevData).affectedKeys();
-      return acc.active == true && (
-        // Tier 1 (Admin or Accounting managing stock_accounting / gl assigns): full management of calendar assignments
+      let accRole = normalizedRoleFromAcc(acc);
+      return isAccountActive(acc) && (
+        // Tier 1 (Admin or Accounting managing operational assigns): full management of calendar assignments
         (
           (
-            acc.role == 'admin'
+            accRole == 'admin'
             || (
-              acc.role == 'accounting'
+              accRole == 'accounting'
               && isAccountingManagedAssignData(prevData)
               && isAccountingManagedAssignData(nextData)
             )
@@ -1288,9 +1303,11 @@ service cloud.firestore {
     }
 
     function canAccountManageCalendarEvent(acc, data) {
-      return acc.active == true && (
+      return isAccountActive(acc) && (
         acc.role == 'admin'
+        || normalizedRoleFromAcc(acc) == 'admin'
         || (acc.role == 'accounting' && isAccountingManagedAssignData(data))
+        || (normalizedRoleFromAcc(acc) == 'accounting' && isAccountingManagedAssignData(data))
       );
     }
 

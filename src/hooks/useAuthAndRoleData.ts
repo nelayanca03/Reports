@@ -345,11 +345,12 @@ export function useAuthAndRoleData() {
             }
 
             const data = snap.data();
+            const rawRole = typeof data.role === 'string' ? data.role.trim().toLowerCase() : '';
             const profile: AccountProfile = {
               id: accId,
               email: String(data.email || email),
               name: String(data.name || user.displayName || email),
-              role: isBootstrappedOwner ? 'admin' : ((data.role as AccountRole) || 'stock_accounting'),
+              role: isBootstrappedOwner ? 'admin' : ((rawRole as AccountRole) || 'stock_accounting'),
               picName: String(data.picName || ''),
               ...(isValidRecordPrefix(data.refPrefix)
                 ? { refPrefix: data.refPrefix.trim().toUpperCase() as RecordPrefix }
