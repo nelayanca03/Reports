@@ -25,9 +25,9 @@ import {
 } from '../types/outlet';
 import { ParsedAssignImportRow } from '../utils/assignImportExport';
 import {
+  canAccountCreateCalendarAssigns,
   canAccountEditPic,
   canAccountManageAssignEvent,
-  canAccountManageCalendarAssigns,
   expandCalendarEventsForRange,
   formatReferenceCode,
   formatYymmFromIsoDate,
@@ -93,8 +93,8 @@ export function useCalendarAndRecordsActions({
       if (!uid || !email || !currentAccount) {
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
       }
-      if (!canAccountManageCalendarAssigns(currentAccount)) {
-        throw new Error('Hanya Admin atau Accounting yang dapat membuat assign pada kalender.');
+      if (!canAccountCreateCalendarAssigns(currentAccount)) {
+        throw new Error('Akun Anda tidak memiliki izin untuk membuat assign pada kalender.');
       }
       const cleanTitle = input.title.trim().toUpperCase().slice(0, 120);
       if (!cleanTitle) {
@@ -240,8 +240,8 @@ export function useCalendarAndRecordsActions({
       if (!uid || !currentAccount) {
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
       }
-      if (!canAccountManageCalendarAssigns(currentAccount)) {
-        throw new Error('Hanya Admin atau Accounting yang dapat mengubah assign kalender.');
+      if (!canAccountCreateCalendarAssigns(currentAccount)) {
+        throw new Error('Akun Anda tidak memiliki izin untuk mengubah assign kalender.');
       }
       const existingEvt = calendarEvents.find((e) => e.id === eventId);
       if (existingEvt && !canAccountManageAssignEvent(currentAccount, existingEvt)) {
@@ -381,8 +381,8 @@ export function useCalendarAndRecordsActions({
       if (!uid || !currentAccount) {
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
       }
-      if (!canAccountManageCalendarAssigns(currentAccount)) {
-        throw new Error('Hanya Admin atau Accounting yang dapat menghapus assign kalender.');
+      if (!canAccountCreateCalendarAssigns(currentAccount)) {
+        throw new Error('Akun Anda tidak memiliki izin untuk menghapus assign kalender.');
       }
       const existingEvt = calendarEvents.find((e) => e.id === eventId);
       if (existingEvt && !canAccountManageAssignEvent(currentAccount, existingEvt)) {
@@ -407,8 +407,8 @@ export function useCalendarAndRecordsActions({
       if (!uid || !email || !currentAccount) {
         throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
       }
-      if (!canAccountManageCalendarAssigns(currentAccount)) {
-        throw new Error('Hanya Admin atau Accounting yang dapat mengunggah data assign.');
+      if (!canAccountCreateCalendarAssigns(currentAccount)) {
+        throw new Error('Akun Anda tidak memiliki izin untuk mengunggah data assign.');
       }
       if (!rows.length) return 0;
       const allowedRoles = getAssignableRolesForAccount(currentAccount, roleConfigs);

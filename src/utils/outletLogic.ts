@@ -2303,21 +2303,41 @@ export function getAccountPicUpper(
   return ((account.picName || '').trim() || (account.name || '').trim()).toUpperCase();
 }
 
+export function isAssignUiHiddenForRole(
+  accountOrRole: AccountRole | Pick<AccountProfile, 'role'> | null | undefined
+): boolean {
+  const role = (
+    typeof accountOrRole === 'string' ? accountOrRole : accountOrRole?.role || ''
+  )
+    .trim()
+    .toLowerCase();
+  return role === 'stock_accounting' || role === 'gl';
+}
+
+export function canAccountCreateCalendarAssigns(
+  accountOrRole: AccountRole | Pick<AccountProfile, 'role'> | null | undefined
+): boolean {
+  const role = (
+    typeof accountOrRole === 'string' ? accountOrRole : accountOrRole?.role || ''
+  )
+    .trim()
+    .toLowerCase();
+  return role === 'admin' || isValidRoleId(role);
+}
+
 export function canAccountManageCalendarAssigns(
   accountOrRole: AccountRole | Pick<AccountProfile, 'role'> | null | undefined
 ): boolean {
-  const role = typeof accountOrRole === 'string' ? accountOrRole : accountOrRole?.role;
-  return role === 'admin' || role === 'accounting';
+  if (!canAccountCreateCalendarAssigns(accountOrRole)) return false;
+  return !isAssignUiHiddenForRole(accountOrRole);
 }
 
 export function getAssignableRolesForAccount(
   accountOrRole: AccountRole | Pick<AccountProfile, 'role'> | null | undefined,
   roleConfigs?: Partial<Record<OperationalRoleId, Partial<RoleConfig>>> | null
 ): OperationalRoleId[] {
-  const role = typeof accountOrRole === 'string' ? accountOrRole : accountOrRole?.role;
-  const allRoles = getOrderedRoleIds(roleConfigs);
-  if (role === 'admin' || role === 'accounting') return allRoles;
-  return [];
+  if (!canAccountCreateCalendarAssigns(accountOrRole)) return [];
+  return getOrderedRoleIds(roleConfigs);
 }
 
 export function canAccountManageAssignEvent(
@@ -2327,9 +2347,13 @@ export function canAccountManageAssignEvent(
     'eventType' | 'assignScope' | 'assignedDivision' | 'assignedRole'
   >
 ): boolean {
-  const role = typeof accountOrRole === 'string' ? accountOrRole : accountOrRole?.role;
+  const role = (
+    typeof accountOrRole === 'string' ? accountOrRole : accountOrRole?.role || ''
+  )
+    .trim()
+    .toLowerCase();
   if (role === 'admin') return true;
-  if (role !== 'accounting') return false;
+  if (!canAccountManageCalendarAssigns(role)) return false;
   if (event.eventType !== 'assign') return false;
   const targetRole =
     event.assignScope === 'division'
@@ -2355,13 +2379,13 @@ export function canUserViewCalendarEvent(
     | Pick<AccountProfile, 'role' | 'picName' | 'name' | 'email'>
 ): boolean {
   if (typeof accountOrRole === 'string') {
-    if (accountOrRole === 'admin' || accountOrRole === 'accounting') return true;
+    if (canAccountManageCalendarAssigns(accountOrRole)) return true;
     if (event.eventType === 'assign') {
       return event.assignScope === 'division' && event.assignedDivision === accountOrRole;
     }
     return event.visibleTo.includes(accountOrRole);
   }
-  if (accountOrRole.role === 'admin' || accountOrRole.role === 'accounting') return true;
+  if (canAccountManageCalendarAssigns(accountOrRole)) return true;
   if (event.eventType !== 'assign') return false;
   if (event.assignScope === 'division') {
     return Boolean(event.assignedDivision && event.assignedDivision === accountOrRole.role);

@@ -29,6 +29,7 @@ import {
   CALENDAR_TIME_SLOTS,
   DAY_ADJUSTMENT_TYPE_LABELS,
   LEAVE_TYPE_LABELS,
+  canAccountCreateCalendarAssigns,
   canAccountEditPic,
   canAccountManageAssignEvent,
   canAccountManageCalendarAssigns,
@@ -45,6 +46,7 @@ import {
   getMasterOutletOptions,
   getOrderedRoleIds,
   getRoleDisplayLabel,
+  isAssignUiHiddenForRole,
   normalizeCalendarInterval,
   normalizeCalendarRecurrenceFreq,
   normalizeCalendarWeekdays,
@@ -182,7 +184,9 @@ export function KalenderView({
 }: KalenderViewProps) {
   const today = todayIso();
   const isAdmin = account.role === 'admin';
-  const canManageAssigns = canAccountManageCalendarAssigns(account);
+  const canCreateAssigns = canAccountCreateCalendarAssigns(account);
+  const hideAssignToolbarButtons = isAssignUiHiddenForRole(account);
+  const canManageAssigns = canCreateAssigns && !hideAssignToolbarButtons && canAccountManageCalendarAssigns(account);
   const assignableRoles = useMemo(
     () => getAssignableRolesForAccount(account, roleConfigs),
     [account, roleConfigs]
@@ -1653,7 +1657,7 @@ export function KalenderView({
               <span>Reminder Personal</span>
             </button>
 
-            {canManageAssigns && (
+            {canCreateAssigns && !hideAssignToolbarButtons && (
               <>
                 <button
                   type="button"

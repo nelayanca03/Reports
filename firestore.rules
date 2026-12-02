@@ -125,7 +125,10 @@ service cloud.firestore {
     function isAccountingOrAdmin() {
       let myRole = currentAccountRole();
       return isBootstrappedAdmin() || (
-        hasActiveAccount() && myRole in ['admin', 'accounting']
+        hasActiveAccount() && (
+          myRole in ['admin', 'accounting']
+          || (isOperationalRole(myRole) && !(myRole in ['stock_accounting', 'gl']))
+        )
       );
     }
 
@@ -1030,6 +1033,7 @@ service cloud.firestore {
       let accRole = normalizedRoleFromAcc(acc);
       return isAccountActive(acc) && (
         accRole in ['admin', 'accounting']
+        || (isOperationalRole(accRole) && !(accRole in ['stock_accounting', 'gl']))
         || (
           picUpper != ''
           && 'assignedPicUpper' in data
@@ -1074,6 +1078,7 @@ service cloud.firestore {
       let accRole = normalizedRoleFromAcc(acc);
       return isAccountActive(acc) && (
         accRole in ['admin', 'accounting']
+        || (isOperationalRole(accRole) && !(accRole in ['stock_accounting', 'gl']))
         || (picUpper != '' && data.assignedPicUpper == picUpper)
         || data.assignedEmail == request.auth.token.email.lower()
         || (isOperationalRole(accRole) && data.assignedDivision == accRole)
@@ -1219,12 +1224,17 @@ service cloud.firestore {
       let changedKeys = nextData.diff(prevData).affectedKeys();
       let accRole = normalizedRoleFromAcc(acc);
       return isAccountActive(acc) && (
-        // Tier 1 (Admin or Accounting managing operational assigns): full management of calendar assignments
+        // Tier 1 (Admin or operational role managing calendar assignments): full management of calendar assignments
         (
           (
             accRole == 'admin'
             || (
               accRole == 'accounting'
+              && isAccountingManagedAssignData(prevData)
+              && isAccountingManagedAssignData(nextData)
+            )
+            || (
+              isOperationalRole(accRole)
               && isAccountingManagedAssignData(prevData)
               && isAccountingManagedAssignData(nextData)
             )

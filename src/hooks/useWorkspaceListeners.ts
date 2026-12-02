@@ -43,6 +43,7 @@ import {
   FIRESTORE_SPARK_LIMIT_BYTES,
   buildMonthWorkingDays,
   buildOutletsByPicMap,
+  canAccountManageCalendarAssigns,
   createDefaultCustomRoleConfig,
   estimateFirestoreDocBytes,
   getAccountPicUpper,
@@ -226,8 +227,7 @@ export function useWorkspaceListeners({
       };
     };
 
-    const canListAllRoleConfigs =
-      currentAccount.role === 'admin' || currentAccount.role === 'accounting';
+    const canListAllRoleConfigs = canAccountManageCalendarAssigns(currentAccount);
 
     if (canListAllRoleConfigs) {
       const syncOutlets = currentAccount.role === 'admin';
@@ -342,8 +342,7 @@ export function useWorkspaceListeners({
 
     const canAccessAllRecords =
       currentAccount.role === 'admin' || currentAccount.role === 'accounting';
-    const isAdminViewer =
-      currentAccount.role === 'admin' || currentAccount.role === 'accounting';
+    const isAdminViewer = canAccountManageCalendarAssigns(currentAccount);
     const myPicUpper = getAccountPicUpper(currentAccount);
     const myEmail = (currentAccount.email || auth.currentUser?.email || '').trim().toLowerCase();
 
@@ -961,7 +960,7 @@ export function useWorkspaceListeners({
   useEffect(() => {
     if (
       authStatus !== 'ready' ||
-      (currentAccount?.role !== 'admin' && currentAccount?.role !== 'accounting')
+      !canAccountManageCalendarAssigns(currentAccount)
     ) {
       return;
     }
@@ -995,7 +994,7 @@ export function useWorkspaceListeners({
     );
 
     return () => unsub();
-  }, [authStatus, currentAccount?.role]);
+  }, [authStatus, currentAccount]);
 
   // Admin-only listeners: adminRegistry/resetSecurity + inputLogs
   useEffect(() => {

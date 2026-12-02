@@ -29,6 +29,7 @@ import {
   CALENDAR_TIME_SLOTS,
   DEFAULT_ROLE_CONFIGS,
   calcVisitLeaderboard,
+  canAccountCreateCalendarAssigns,
   canAccountManageAssignEvent,
   canAccountManageCalendarAssigns,
   canUserViewCalendarEvent,
@@ -38,6 +39,7 @@ import {
   getPendingAssignNotificationItems,
   getPendingAssignNotifications,
   getPendingManualVisitReturnNotifications,
+  isAssignUiHiddenForRole,
   mergeAssignsIntoVisitMap,
   resolveAllAssignablePics,
   validateAssignReturnTimeTiming,
@@ -482,7 +484,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     );
   });
 
-  it('allows accounting users to view and manage calendar assigns across all operational roles while blocking stock_accounting/gl', () => {
+  it('allows all roles to create calendar assigns while hiding assign toolbar buttons for stock_accounting and gl', () => {
     const accountingAcc: AccountProfile = {
       id: 'acc_user',
       email: 'accounting@company.com',
@@ -491,10 +493,42 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
       picName: 'Sari',
       active: true,
     };
+    const glAcc: AccountProfile = {
+      id: 'gl_user',
+      email: 'gl@company.com',
+      name: 'Rina GL',
+      role: 'gl',
+      picName: 'Rina',
+      active: true,
+    };
+    const customRoleAcc: AccountProfile = {
+      id: 'tax_user',
+      email: 'tax@company.com',
+      name: 'Budi Tax',
+      role: 'tax_audit',
+      picName: 'Budi',
+      active: true,
+    };
+
+    // Assign creation is allowed for all roles
+    assert.equal(canAccountCreateCalendarAssigns(adminAcc), true);
+    assert.equal(canAccountCreateCalendarAssigns(accountingAcc), true);
+    assert.equal(canAccountCreateCalendarAssigns(peterAcc), true);
+    assert.equal(canAccountCreateCalendarAssigns(glAcc), true);
+    assert.equal(canAccountCreateCalendarAssigns(customRoleAcc), true);
+
+    // UI toolbar buttons (Buat Assign, Upload Assign, Ekspor Assign) are hidden only for stock_accounting and gl
+    assert.equal(isAssignUiHiddenForRole(adminAcc), false);
+    assert.equal(isAssignUiHiddenForRole(accountingAcc), false);
+    assert.equal(isAssignUiHiddenForRole(customRoleAcc), false);
+    assert.equal(isAssignUiHiddenForRole(peterAcc), true);
+    assert.equal(isAssignUiHiddenForRole(glAcc), true);
 
     assert.equal(canAccountManageCalendarAssigns(adminAcc), true);
     assert.equal(canAccountManageCalendarAssigns(accountingAcc), true);
+    assert.equal(canAccountManageCalendarAssigns(customRoleAcc), true);
     assert.equal(canAccountManageCalendarAssigns(peterAcc), false);
+    assert.equal(canAccountManageCalendarAssigns(glAcc), false);
 
     assert.deepEqual(getAssignableRolesForAccount(adminAcc), [
       'stock_accounting',
@@ -506,7 +540,21 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
       'gl',
       'accounting',
     ]);
-    assert.deepEqual(getAssignableRolesForAccount(peterAcc), []);
+    assert.deepEqual(getAssignableRolesForAccount(peterAcc), [
+      'stock_accounting',
+      'gl',
+      'accounting',
+    ]);
+    assert.deepEqual(getAssignableRolesForAccount(glAcc), [
+      'stock_accounting',
+      'gl',
+      'accounting',
+    ]);
+    assert.deepEqual(getAssignableRolesForAccount(customRoleAcc), [
+      'stock_accounting',
+      'gl',
+      'accounting',
+    ]);
 
     const saPicAssign = makeAssign({
       id: 'sa_pic',
@@ -538,10 +586,14 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.equal(canAccountManageAssignEvent(accountingAcc, saPicAssign), true);
     assert.equal(canAccountManageAssignEvent(accountingAcc, glDivAssign), true);
     assert.equal(canAccountManageAssignEvent(accountingAcc, accDivAssign), true);
+    assert.equal(canAccountManageAssignEvent(customRoleAcc, saPicAssign), true);
+    assert.equal(canAccountManageAssignEvent(peterAcc, saPicAssign), false);
+    assert.equal(canAccountManageAssignEvent(glAcc, glDivAssign), false);
 
     assert.equal(canUserViewCalendarEvent(saPicAssign, accountingAcc), true);
     assert.equal(canUserViewCalendarEvent(glDivAssign, accountingAcc), true);
     assert.equal(canUserViewCalendarEvent(accDivAssign, accountingAcc), true);
+    assert.equal(canUserViewCalendarEvent(saPicAssign, customRoleAcc), true);
     assert.equal(canUserViewCalendarEvent(saPicAssign, adminAcc), true);
 
     const roleConfigsWithAll = {
