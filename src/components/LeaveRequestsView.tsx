@@ -26,6 +26,7 @@ import {
   todayIso,
 } from '../utils/outletLogic';
 import { ConfirmModal } from './ConfirmModal';
+import { DateRangeFilterPopover } from './records/DateRangeFilterPopover';
 
 interface LeaveRequestsViewProps {
   account: AccountProfile;
@@ -341,44 +342,25 @@ export function LeaveRequestsView({
             </select>
           </div>
 
-          <div className="lg:col-span-2">
-            <label
-              htmlFor="leave-from"
-              className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400"
-            >
-              Tanggal Mulai
-            </label>
-            <input
-              id="leave-from"
-              type="date"
-              required
-              value={dateFrom}
-              onChange={(e) => {
-                const next = e.target.value;
-                setDateFrom(next);
-                if (!dateTo || dateTo < next) {
-                  setDateTo(next);
-                }
+          <div className="lg:col-span-4">
+            <DateRangeFilterPopover
+              id="leave-date-range"
+              label={`Tanggal / Rentang Cuti (${previewWorkingDays} hr kerja)`}
+              today={today}
+              allowClear={false}
+              dateExact={dateFrom === dateTo ? dateFrom : ''}
+              dateFrom={dateFrom}
+              dateTo={dateTo}
+              labelClassName="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400"
+              triggerClassName="min-h-[40px] bg-slate-50 dark:bg-slate-800 px-3 text-xs"
+              onSelectSingleDate={(iso) => {
+                setDateFrom(iso);
+                setDateTo(iso);
               }}
-              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-            />
-          </div>
-
-          <div className="lg:col-span-2">
-            <label
-              htmlFor="leave-to"
-              className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400"
-            >
-              Tanggal Selesai
-            </label>
-            <input
-              id="leave-to"
-              type="date"
-              required
-              min={dateFrom}
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              onSelectDateRange={(start, end) => {
+                setDateFrom(start);
+                setDateTo(end);
+              }}
             />
           </div>
 

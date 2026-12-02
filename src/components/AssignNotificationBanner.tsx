@@ -42,20 +42,20 @@ export function AssignNotificationBanner({
   // all active notifications reappear automatically.
   const [prevSessionKey, setPrevSessionKey] = useState<string>(sessionKey);
   const [sessionDismissedMap, setSessionDismissedMap] = useState<Record<string, string>>({});
-  const [adminMinimized, setAdminMinimized] = useState(false);
+  const [isMinimized, setIsMinimized] = useState(false);
 
   if (prevSessionKey !== sessionKey) {
     setPrevSessionKey(sessionKey);
     setSessionDismissedMap({});
-    setAdminMinimized(false);
+    setIsMinimized(false);
   }
 
-  const canCloseItem = (item: AssignNotificationItem) => isAdmin || item.canDismiss;
+  // Overdue "Isi Jam Pulang" warnings (for both Admin and PIC users) stay active until Jam Pulang
+  // is filled in, and can be minimized ("Perkecil") or maximized ("Perbesar") at any time.
+  const canCloseItem = (item: AssignNotificationItem) => !isAdmin && item.canDismiss;
 
   const getItemStamp = (item: AssignNotificationItem) =>
-    isAdmin
-      ? `admin|${item.key}|${(item.pendingPics || []).join(',')}|${item.event.startTime}`
-      : `${item.key}|${item.occurrenceDate}|${item.event.createdAtIso || item.event.date}|${item.event.startTime}`;
+    `${item.key}|${item.occurrenceDate}|${item.event.createdAtIso || item.event.date}|${item.event.startTime}`;
 
   const dismissForSession = (itemsToMark: AssignNotificationItem[]) => {
     const dismissible = itemsToMark.filter((item) => canCloseItem(item));
@@ -69,8 +69,6 @@ export function AssignNotificationBanner({
     });
   };
 
-  // Non-admin overdue "Isi Jam Pulang" warnings can NEVER be closed until Jam Pulang is submitted;
-  // Admin warnings are reminder-only so Admin can minimize ("Perkecil") or close them for this session.
   const visibleNotifications = notifications.filter((item) => {
     if (!canCloseItem(item)) return true;
     return sessionDismissedMap[item.key] !== getItemStamp(item);
@@ -87,27 +85,6 @@ export function AssignNotificationBanner({
   const hasIsiJamPulang = isiJamPulangItems.length > 0;
   const hasLockedOverdue = lockedItems.length > 0;
 
-  if (isAdmin && adminMinimized) {
-    return (
-      <aside
-        role="alert"
-        aria-live="polite"
-        aria-label="Warning isi jam pulang"
-        className="fixed top-3 left-1/2 z-40 -translate-x-1/2"
-      >
-        <button
-          type="button"
-          onClick={() => setAdminMinimized(false)}
-          className="inline-flex items-center gap-2 rounded-full border border-rose-500 bg-rose-700 px-4 py-2 text-xs font-bold text-white shadow-lg transition-colors hover:bg-rose-800 dark:border-rose-400 dark:bg-rose-600 dark:hover:bg-rose-500"
-        >
-          <AlertTriangle className="h-4 w-4 animate-pulse" />
-          <span>Warning Isi Jam Pulang ({visibleNotifications.length})</span>
-          <ChevronDown className="h-3.5 w-3.5" />
-        </button>
-      </aside>
-    );
-  }
-
   const headerTitle = isAdmin
     ? `Warning Isi Jam Pulang (${visibleNotifications.length})`
     : hasIsiJamPulang && newAssignItems.length > 0
@@ -117,12 +94,44 @@ export function AssignNotificationBanner({
         : `Penugasan Baru (${visibleNotifications.length})`;
 
   const headerSubtitle = isAdmin
-    ? 'Reminder untuk Admin · Penugasan & kunjungan lewat tanggal yang belum diisi jam pulang'
+    ? 'User belum menginput jam pulang · Dapat diperkecil atau diperbesar'
     : hasLockedOverdue
       ? 'Penugasan / kunjungan lewat tanggal tidak dapat ditutup sampai Anda mengisi jam pulang'
       : hasIsiJamPulang
         ? 'Kunjungan belum diisi jam pulang · Dapat ditutup selama tanggal belum terlewat'
         : 'Diurutkan dari terbaru · Dapat ditutup sementara selama tanggal belum terlewat';
+
+  if (isMinimized) {
+    return (
+      <aside
+        role="alert"
+        aria-live="polite"
+        aria-label={headerTitle}
+        className="fixed top-3 left-1/2 z-40 -translate-x-1/2"
+      >
+        <button
+          type="button"
+          onClick={() => setIsMinimized(false)}
+          className={`inline-flex items-center gap-2.5 rounded-xl border-2 px-4 py-2 text-xs font-bold text-white shadow-xl transition-colors whitespace-nowrap ${
+            hasIsiJamPulang || isAdmin
+              ? 'border-rose-400 bg-rose-700 hover:bg-rose-800 dark:border-rose-400 dark:bg-rose-600 dark:hover:bg-rose-500'
+              : 'border-blue-400 bg-blue-700 hover:bg-blue-800 dark:border-blue-400 dark:bg-blue-600 dark:hover:bg-blue-500'
+          }`}
+        >
+          {hasIsiJamPulang || isAdmin ? (
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+          ) : (
+            <BellRing className="h-4 w-4 shrink-0" />
+          )}
+          <span>{headerTitle}</span>
+          <span className="inline-flex items-center gap-1 rounded-md border border-white/30 bg-white/15 px-2 py-0.5 text-[11px] font-semibold">
+            <ChevronDown className="h-3.5 w-3.5" />
+            <span>Perbesar</span>
+          </span>
+        </button>
+      </aside>
+    );
+  }
 
   return (
     <aside
@@ -145,9 +154,9 @@ export function AssignNotificationBanner({
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15">
             {hasIsiJamPulang || isAdmin ? (
-              <AlertTriangle className="h-4 w-4 animate-pulse" />
+              <AlertTriangle className="h-4 w-4" />
             ) : (
-              <BellRing className="h-4 w-4 animate-pulse" />
+              <BellRing className="h-4 w-4" />
             )}
           </span>
           <div className="min-w-0">
@@ -163,21 +172,19 @@ export function AssignNotificationBanner({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={() => setAdminMinimized(true)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/30 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/20"
-            >
-              <ChevronUp className="h-3.5 w-3.5" />
-              <span>Perkecil</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setIsMinimized(true)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/30 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/20 whitespace-nowrap"
+          >
+            <ChevronUp className="h-3.5 w-3.5" />
+            <span>Perkecil</span>
+          </button>
           {dismissibleItems.length > 1 && (
             <button
               type="button"
               onClick={() => dismissForSession(dismissibleItems)}
-              className="shrink-0 rounded-lg border border-white/30 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/20"
+              className="shrink-0 rounded-lg border border-white/30 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/20 whitespace-nowrap"
             >
               Tutup Semua
             </button>

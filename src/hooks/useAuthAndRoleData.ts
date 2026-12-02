@@ -102,6 +102,12 @@ export function useAuthAndRoleData() {
     return candidates[candidates.length - 1] || '';
   }, [roleConfigs]);
 
+  const unlockedPastMonthsKey = (activeConfig.unlockedPastMonths || []).join(',');
+  const stableUnlockedPastMonths = useMemo(
+    () => (unlockedPastMonthsKey ? unlockedPastMonthsKey.split(',') : []),
+    [unlockedPastMonthsKey]
+  );
+
   const selectableMonths = useMemo(
     () =>
       getSelectableMonths(
@@ -110,7 +116,7 @@ export function useAuthAndRoleData() {
         isAdminAccount ? maxAdminOpenMonth : activeConfig.openUntilMonth,
         {
           isAdmin: isAdminAccount,
-          unlockedPastMonths: activeConfig.unlockedPastMonths,
+          unlockedPastMonths: stableUnlockedPastMonths,
         }
       ),
     [
@@ -118,7 +124,7 @@ export function useAuthAndRoleData() {
       isAdminAccount,
       maxAdminOpenMonth,
       activeConfig.openUntilMonth,
-      activeConfig.unlockedPastMonths,
+      stableUnlockedPastMonths,
     ]
   );
 

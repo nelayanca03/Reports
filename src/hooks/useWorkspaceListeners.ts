@@ -864,7 +864,10 @@ export function useWorkspaceListeners({
 
   // Admin-only listeners: live onSnapshot for active/previous month per role + one-time getDoc for historical months
   useEffect(() => {
-    if (authStatus !== 'ready' || currentAccount?.role !== 'admin') return;
+    if (authStatus !== 'ready' || currentAccount?.role !== 'admin') {
+      loadedAdminMonthlyDocsRef.current.clear();
+      return;
+    }
 
     const unsubs: Array<() => void> = [];
     let cancelled = false;
@@ -931,10 +934,10 @@ export function useWorkspaceListeners({
             )
           );
         } else if (!loadedAdminMonthlyDocsRef.current.has(docId)) {
-          loadedAdminMonthlyDocsRef.current.add(docId);
           void getDoc(doc(db, 'roleMonthlyWorkspaces', docId))
             .then((snap) => {
               if (cancelled) return;
+              loadedAdminMonthlyDocsRef.current.add(docId);
               applyMonthlySnap(
                 docId,
                 mPath,
@@ -1128,8 +1131,16 @@ export function useWorkspaceListeners({
   const adminAllWorkspaces: Record<OperationalRoleId, OutletStoreState> = useMemo(() => {
     const result = {} as Record<OperationalRoleId, OutletStoreState>;
     for (const rId of orderedRoleIds) {
-      const monthStates = selectableMonths.map((m) => adminMonthlySlices[`${rId}_${m}`]);
-      const merged = mergeWorkspaceStates(adminLegacySlices[rId], ...monthStates);
+      const monthStates = selectableMonths.map(
+        (m) => adminMonthlySlices[`${rId}_${m}`] || (rId === effectiveRoleId ? monthlySlices[`${rId}_${m}`] : undefined)
+      );
+      const baseLegacy =
+        adminLegacySlices[rId] || (rId === effectiveRoleId ? legacySlice : EMPTY_SLICE);
+      const merged = mergeWorkspaceStates(
+        baseLegacy,
+        ...(rId === effectiveRoleId ? [legacySlice] : []),
+        ...monthStates
+      );
       const outlets = roleConfigs[rId]?.outlets || [];
       result[rId] = {
         ...merged,
@@ -1138,7 +1149,18 @@ export function useWorkspaceListeners({
       };
     }
     return result;
-  }, [adminLegacySlices, adminMonthlySlices, selectableMonths, activeMonth, calendarEvents, roleConfigs, orderedRoleIds]);
+  }, [
+    adminLegacySlices,
+    adminMonthlySlices,
+    legacySlice,
+    monthlySlices,
+    effectiveRoleId,
+    selectableMonths,
+    activeMonth,
+    calendarEvents,
+    roleConfigs,
+    orderedRoleIds,
+  ]);
 
   const firebaseStorage: FirebaseStorageStats | null = useMemo(() => {
     if (currentAccount?.role !== 'admin') return null;
