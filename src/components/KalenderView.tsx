@@ -190,6 +190,7 @@ export function KalenderView({
   const viewerPicUpper = getAccountPicUpper(account);
 
   const [viewMode, setViewMode] = useState<CalendarViewMode>('month');
+  const [hasSwitchedViewMode, setHasSwitchedViewMode] = useState(false);
   const [cursorDate, setCursorDate] = useState<string>(today);
   const [adminPicFilter, setAdminPicFilter] = useState<string>('ALL');
   const [showAssigned, setShowAssigned] = useState<boolean>(true);
@@ -1594,8 +1595,13 @@ export function KalenderView({
                   <button
                     key={mode}
                     type="button"
-                    onClick={() => setViewMode(mode)}
-                    className={`min-h-[30px] rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
+                    onClick={() => {
+                      if (mode !== viewMode) {
+                        setHasSwitchedViewMode(true);
+                      }
+                      setViewMode(mode);
+                    }}
+                    className={`min-h-[30px] rounded-md px-3 py-1 text-xs font-semibold transition-all duration-200 ease-out ${
                       active
                         ? 'bg-blue-700 text-white dark:bg-blue-600'
                         : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
@@ -1681,24 +1687,30 @@ export function KalenderView({
         </div>
       </section>
 
-      <KalenderGridViews
-        viewMode={viewMode}
-        today={today}
-        cursorDate={cursorDate}
-        isAdmin={canManageAssigns}
-        viewerPicUpper={viewerPicUpper}
-        roleConfigs={roleConfigs}
-        monthGridDays={monthGridDays}
-        weekDays={weekDays}
-        itemsByDate={itemsByDate}
-        onSelectItem={setSelectedItem}
-        onOpenCreateModal={(d, t) => openCreateModal(d, t)}
-        onOpenDayOverflowPopup={openDayOverflowPopup}
-        onSelectDayView={(dayIso) => {
-          setCursorDate(dayIso);
-          setViewMode('day');
-        }}
-      />
+      <div
+        key={viewMode}
+        className={`flex min-h-0 flex-1 flex-col ${hasSwitchedViewMode ? 'page-transition-fade' : ''}`}
+      >
+        <KalenderGridViews
+          viewMode={viewMode}
+          today={today}
+          cursorDate={cursorDate}
+          isAdmin={canManageAssigns}
+          viewerPicUpper={viewerPicUpper}
+          roleConfigs={roleConfigs}
+          monthGridDays={monthGridDays}
+          weekDays={weekDays}
+          itemsByDate={itemsByDate}
+          onSelectItem={setSelectedItem}
+          onOpenCreateModal={(d, t) => openCreateModal(d, t)}
+          onOpenDayOverflowPopup={openDayOverflowPopup}
+          onSelectDayView={(dayIso) => {
+            setCursorDate(dayIso);
+            setHasSwitchedViewMode(true);
+            setViewMode('day');
+          }}
+        />
+      </div>
 
       <KalenderBannerImage
         isAdmin={isAdmin}

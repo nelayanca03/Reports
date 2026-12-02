@@ -14,6 +14,7 @@ interface TopBarProps {
   onToggleTheme: () => void;
   onOpenMobileMenu: () => void;
   onQuickExportXlsx: () => void;
+  isViewPending?: boolean;
 }
 
 const VIEW_TITLES: Record<AppView, string> = {
@@ -40,6 +41,7 @@ export function TopBar({
   onToggleTheme,
   onOpenMobileMenu,
   onQuickExportXlsx,
+  isViewPending = false,
 }: TopBarProps) {
   const isAdminView =
     activeView === 'admin_tasks' ||
@@ -65,7 +67,10 @@ export function TopBar({
           <span className="hidden text-slate-300 sm:inline dark:text-slate-700" aria-hidden="true">
             /
           </span>
-          <h1 className="truncate font-semibold text-slate-900 dark:text-slate-100">
+          <h1
+            key={activeView}
+            className="topbar-title-enter truncate font-semibold text-slate-900 dark:text-slate-100"
+          >
             {VIEW_TITLES[activeView]}
           </h1>
         </div>
@@ -137,6 +142,15 @@ export function TopBar({
           </button>
         )}
       </div>
+
+      {isViewPending && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-blue-600/15 dark:bg-blue-400/15"
+        >
+          <div className="route-progress-indicator h-full w-1/3 rounded-full bg-blue-600 dark:bg-blue-400" />
+        </div>
+      )}
     </header>
   );
 }

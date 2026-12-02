@@ -31,6 +31,7 @@ interface SidebarProps {
   onChangeRoleId: (roleId: OperationalRoleId) => void;
   activeView: AppView;
   onSelectView: (view: AppView) => void;
+  onPrefetchView?: (view: AppView) => void;
   firebaseStorage: FirebaseStorageStats | null;
   pendingLeaveCount?: number;
   mobileOpen: boolean;
@@ -67,6 +68,7 @@ export function Sidebar({
   onChangeRoleId,
   activeView,
   onSelectView,
+  onPrefetchView,
   firebaseStorage,
   pendingLeaveCount = 0,
   mobileOpen,
@@ -125,13 +127,15 @@ export function Sidebar({
               <button
                 key={item.id}
                 type="button"
+                onMouseEnter={() => onPrefetchView?.(item.id)}
+                onFocus={() => onPrefetchView?.(item.id)}
                 onClick={() => {
                   onSelectView(item.id);
                   onCloseMobile();
                 }}
-                className={`flex min-h-[42px] w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                className={`flex min-h-[42px] w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium transition-all duration-200 ease-out whitespace-nowrap focus-visible:outline-2 focus-visible:outline-blue-600 ${
                   isActive
-                    ? 'bg-blue-700 text-white dark:bg-blue-600'
+                    ? 'bg-blue-700 text-white shadow-xs dark:bg-blue-600'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'
                 }`}
               >
@@ -167,13 +171,15 @@ export function Sidebar({
                   <button
                     key={item.id}
                     type="button"
+                    onMouseEnter={() => onPrefetchView?.(item.id)}
+                    onFocus={() => onPrefetchView?.(item.id)}
                     onClick={() => {
                       onSelectView(item.id);
                       onCloseMobile();
                     }}
-                    className={`flex min-h-[42px] w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                    className={`flex min-h-[42px] w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium transition-all duration-200 ease-out whitespace-nowrap focus-visible:outline-2 focus-visible:outline-blue-600 ${
                       isActive
-                        ? 'bg-blue-700 text-white dark:bg-blue-600'
+                        ? 'bg-blue-700 text-white shadow-xs dark:bg-blue-600'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'
                     }`}
                   >
@@ -241,16 +247,27 @@ export function Sidebar({
     <>
       <aside className="hidden w-64 shrink-0 lg:block">{sidebarContent}</aside>
 
-      {mobileOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
-          <div
-            className="fixed inset-0 bg-slate-950/50"
-            onClick={onCloseMobile}
-            aria-hidden="true"
-          />
-          <div className="relative z-50 h-full w-64 max-w-[82vw]">{sidebarContent}</div>
+      <div
+        aria-hidden={!mobileOpen}
+        className={`fixed inset-0 z-40 flex transition-[visibility] duration-250 lg:hidden ${
+          mobileOpen ? 'pointer-events-auto visible' : 'pointer-events-none invisible'
+        }`}
+      >
+        <div
+          className={`fixed inset-0 bg-slate-950/50 transition-opacity duration-250 ease-out ${
+            mobileOpen ? 'opacity-100' : 'opacity-0'
+          }`}
+          onClick={onCloseMobile}
+          aria-hidden="true"
+        />
+        <div
+          className={`relative z-50 h-full w-64 max-w-[82vw] transition-transform duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            mobileOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
+        >
+          {sidebarContent}
         </div>
-      )}
+      </div>
     </>
   );
 }

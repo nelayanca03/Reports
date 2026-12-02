@@ -157,7 +157,15 @@ export function AdminTasksOutletsView({
   onDeleteAccount,
 }: AdminTasksOutletsViewProps) {
   const [activeSection, setActiveSection] = useState<MasterSectionId>(initialSection);
+  const [hasSwitchedSection, setHasSwitchedSection] = useState(false);
   const [targetRole, setTargetRole] = useState<OperationalRoleId>(initialRoleId);
+
+  const selectMasterSection = (nextSection: MasterSectionId) => {
+    if (nextSection !== activeSection) {
+      setHasSwitchedSection(true);
+    }
+    setActiveSection(nextSection);
+  };
   const orderedRoles = useMemo(() => getOrderedOperationalRoles(roleConfigs), [roleConfigs]);
   const safeTargetRole: OperationalRoleId = roleConfigs[targetRole]
     ? targetRole
@@ -819,12 +827,12 @@ export function AdminTasksOutletsView({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => {
-                  setActiveSection(sec.id);
+                  selectMasterSection(sec.id);
                   setFeedback(null);
                 }}
-                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all duration-200 ease-out ${
                   isActive
-                    ? 'border-blue-700 bg-blue-700 text-white dark:border-blue-600 dark:bg-blue-600'
+                    ? 'border-blue-700 bg-blue-700 text-white shadow-xs dark:border-blue-600 dark:bg-blue-600'
                     : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                 }`}
               >
@@ -843,7 +851,7 @@ export function AdminTasksOutletsView({
             <span className="font-semibold">Alur Master Terhubung:</span>
             <button
               type="button"
-              onClick={() => setActiveSection('roles')}
+              onClick={() => selectMasterSection('roles')}
               className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
                 activeSection === 'roles'
                   ? 'bg-blue-700 text-white dark:bg-blue-600'
@@ -855,7 +863,7 @@ export function AdminTasksOutletsView({
             <ArrowRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
             <button
               type="button"
-              onClick={() => setActiveSection('outlets')}
+              onClick={() => selectMasterSection('outlets')}
               className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
                 activeSection === 'outlets'
                   ? 'bg-blue-700 text-white dark:bg-blue-600'
@@ -867,7 +875,7 @@ export function AdminTasksOutletsView({
             <ArrowRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
             <button
               type="button"
-              onClick={() => setActiveSection('users')}
+              onClick={() => selectMasterSection('users')}
               className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
                 activeSection === 'users'
                   ? 'bg-blue-700 text-white dark:bg-blue-600'
@@ -879,7 +887,7 @@ export function AdminTasksOutletsView({
             <ArrowRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
             <button
               type="button"
-              onClick={() => setActiveSection('pic_outlets')}
+              onClick={() => selectMasterSection('pic_outlets')}
               className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
                 activeSection === 'pic_outlets'
                   ? 'bg-blue-700 text-white dark:bg-blue-600'
@@ -912,6 +920,7 @@ export function AdminTasksOutletsView({
           )}
       </section>
 
+      <div key={activeSection} className={hasSwitchedSection ? 'page-transition-fade' : ''}>
       {/* 1. Periode Kerja */}
       {activeSection === 'period' && (
       <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
@@ -1890,6 +1899,7 @@ export function AdminTasksOutletsView({
           onFeedback={setFeedback}
         />
       )}
+      </div>
 
       {editingScheduleTask && (
         <div

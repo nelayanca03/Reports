@@ -1,32 +1,41 @@
-import { Suspense, lazy, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, useTransition } from 'react';
 import { AssignNotificationBanner } from './components/AssignNotificationBanner';
 import { LoginView } from './components/LoginView';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 
+const loadAdminExportTools = () => import('./components/AdminExportTools');
+const loadAdminLogsView = () => import('./components/AdminLogsView');
+const loadAdminTasksOutletsView = () => import('./components/AdminTasksOutletsView');
+const loadInputHarianView = () => import('./components/InputHarianView');
+const loadKalenderView = () => import('./components/KalenderView');
+const loadKunjunganView = () => import('./components/KunjunganView');
+const loadLeaveRequestsView = () => import('./components/LeaveRequestsView');
+const loadRekapRankingView = () => import('./components/RekapRankingView');
+
 const AdminExportTools = lazy(() =>
-  import('./components/AdminExportTools').then((m) => ({ default: m.AdminExportTools }))
+  loadAdminExportTools().then((m) => ({ default: m.AdminExportTools }))
 );
 const AdminLogsView = lazy(() =>
-  import('./components/AdminLogsView').then((m) => ({ default: m.AdminLogsView }))
+  loadAdminLogsView().then((m) => ({ default: m.AdminLogsView }))
 );
 const AdminTasksOutletsView = lazy(() =>
-  import('./components/AdminTasksOutletsView').then((m) => ({ default: m.AdminTasksOutletsView }))
+  loadAdminTasksOutletsView().then((m) => ({ default: m.AdminTasksOutletsView }))
 );
 const InputHarianView = lazy(() =>
-  import('./components/InputHarianView').then((m) => ({ default: m.InputHarianView }))
+  loadInputHarianView().then((m) => ({ default: m.InputHarianView }))
 );
 const KalenderView = lazy(() =>
-  import('./components/KalenderView').then((m) => ({ default: m.KalenderView }))
+  loadKalenderView().then((m) => ({ default: m.KalenderView }))
 );
 const KunjunganView = lazy(() =>
-  import('./components/KunjunganView').then((m) => ({ default: m.KunjunganView }))
+  loadKunjunganView().then((m) => ({ default: m.KunjunganView }))
 );
 const LeaveRequestsView = lazy(() =>
-  import('./components/LeaveRequestsView').then((m) => ({ default: m.LeaveRequestsView }))
+  loadLeaveRequestsView().then((m) => ({ default: m.LeaveRequestsView }))
 );
 const RekapRankingView = lazy(() =>
-  import('./components/RekapRankingView').then((m) => ({ default: m.RekapRankingView }))
+  loadRekapRankingView().then((m) => ({ default: m.RekapRankingView }))
 );
 import { BOOTSTRAPPED_ADMIN_EMAIL } from './firebase';
 import { useAuthAndRoleData } from './hooks/useAuthAndRoleData';
@@ -52,6 +61,34 @@ import {
   todayIso,
   yesterdayIso,
 } from './utils/outletLogic';
+
+const VIEW_ORDER: Record<AppView, number> = {
+  calendar: 0,
+  leave: 1,
+  input: 2,
+  rekap: 3,
+  kunj: 4,
+  export: 5,
+  admin_tasks: 6,
+  admin_accounts: 6,
+  admin_logs: 7,
+};
+
+const VIEW_PREFETCHERS: Record<AppView, () => Promise<unknown>> = {
+  calendar: loadKalenderView,
+  leave: loadLeaveRequestsView,
+  input: loadInputHarianView,
+  rekap: loadRekapRankingView,
+  kunj: loadKunjunganView,
+  export: loadAdminExportTools,
+  admin_tasks: loadAdminTasksOutletsView,
+  admin_accounts: loadAdminTasksOutletsView,
+  admin_logs: loadAdminLogsView,
+};
+
+function prefetchViewChunk(view: AppView) {
+  void VIEW_PREFETCHERS[view]?.().catch(() => {});
+}
 
 export default function App() {
   const {
@@ -125,7 +162,30 @@ export default function App() {
   } = useAuthAndRoleData();
 
   const [activeView, setActiveView] = useState<AppView>('calendar');
+  const [viewDirection, setViewDirection] = useState<'forward' | 'backward' | 'neutral'>('neutral');
+  const [isViewPending, startViewTransition] = useTransition();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const lastScrolledViewRef = useRef<string>('calendar');
+
+  const navigateToView = useCallback(
+    (nextView: AppView, beforeSwitch?: () => void) => {
+      prefetchViewChunk(nextView);
+      const currentOrder = VIEW_ORDER[activeView] ?? 0;
+      const nextOrder = VIEW_ORDER[nextView] ?? 0;
+      const nextDirection =
+        nextOrder > currentOrder
+          ? 'forward'
+          : nextOrder < currentOrder
+            ? 'backward'
+            : 'neutral';
+      startViewTransition(() => {
+        beforeSwitch?.();
+        setViewDirection(nextDirection);
+        setActiveView(nextView);
+      });
+    },
+    [activeView]
+  );
 
   const [selectedPerson, setSelectedPerson] = useState<string>('');
   const [selectedOutlet, setSelectedOutlet] = useState<string>('');
@@ -277,6 +337,49 @@ export default function App() {
       ? 'calendar'
       : activeView;
 
+  const viewTransitionKey =
+    safeActiveView === 'admin_accounts' ? 'admin_tasks' : safeActiveView;
+
+  // Warm lazy page chunks quietly when browser is idle after login so page transitions stay instant
+  useEffect(() => {
+    if (authStatus !== 'ready' || !currentAccount) return;
+    const viewsToWarm: AppView[] =
+      currentAccount.role === 'admin'
+        ? ['leave', 'input', 'rekap', 'kunj', 'export', 'admin_tasks', 'admin_logs']
+        : ['leave', 'input', 'kunj'];
+
+    const warmAll = () => {
+      for (const v of viewsToWarm) {
+        prefetchViewChunk(v);
+      }
+    };
+
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(warmAll, { timeout: 2500 });
+      return () => {
+        win.cancelIdleCallback?.(idleId);
+      };
+    }
+
+    const timerId = window.setTimeout(warmAll, 800);
+    return () => window.clearTimeout(timerId);
+  }, [authStatus, currentAccount]);
+
+  // Gently reset scroll position when switching between top-level views
+  useEffect(() => {
+    if (lastScrolledViewRef.current === viewTransitionKey) return;
+    lastScrolledViewRef.current = viewTransitionKey;
+    if (typeof window !== 'undefined' && window.scrollY > 0) {
+      const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      window.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
+    }
+  }, [viewTransitionKey]);
+
   // Gate entry on login & account authorization
   if (authStatus !== 'ready' || !currentAccount) {
     return (
@@ -316,12 +419,13 @@ export default function App() {
   };
 
   const handleJumpToInput = (person: string, outlet: string, day: string) => {
-    setEditingDailyRecord(null);
-    setSelectedPerson(person);
-    setSelectedOutlet(outlet);
-    setSelectedDay(days.includes(day) ? day : nearestWorkingDay(days, day));
-    setDailyModalJumpTrigger((n) => n + 1);
-    setActiveView('input');
+    navigateToView('input', () => {
+      setEditingDailyRecord(null);
+      setSelectedPerson(person);
+      setSelectedOutlet(outlet);
+      setSelectedDay(days.includes(day) ? day : nearestWorkingDay(days, day));
+      setDailyModalJumpTrigger((n) => n + 1);
+    });
   };
 
   const handleEditSavedRecordInDaily = (record: SavedRecord) => {
@@ -376,12 +480,13 @@ export default function App() {
       ? record.date
       : nearestWorkingDay(targetDays, record.date);
 
-    setSelectedPerson(matchedPic);
-    setSelectedOutlet(resolvedOutlet);
-    setSelectedDay(resolvedDay);
-    setEditingDailyRecord(record);
-    setDailyModalJumpTrigger((n) => n + 1);
-    setActiveView('input');
+    navigateToView('input', () => {
+      setSelectedPerson(matchedPic);
+      setSelectedOutlet(resolvedOutlet);
+      setSelectedDay(resolvedDay);
+      setEditingDailyRecord(record);
+      setDailyModalJumpTrigger((n) => n + 1);
+    });
   };
 
   const handleQuickExportXlsx = () => {
@@ -444,22 +549,24 @@ export default function App() {
         sessionKey={`${firebaseUser?.uid || ''}|${currentAccount.id}`}
         roleConfigs={roleConfigs}
         onOpenEvent={(evt, occurrenceDate) => {
-          setCalendarFocusAssign((prev) => ({
-            eventId: evt.id,
-            date: occurrenceDate || evt.date,
-            seq: (prev?.seq || 0) + 1,
-          }));
-          setActiveView('calendar');
+          navigateToView('calendar', () => {
+            setCalendarFocusAssign((prev) => ({
+              eventId: evt.id,
+              date: occurrenceDate || evt.date,
+              seq: (prev?.seq || 0) + 1,
+            }));
+          });
         }}
         onOpenManualVisit={(visit) => {
-          setCalendarFocusVisit((prev) => ({
-            roleId: visit.roleId,
-            person: visit.person,
-            date: visit.date,
-            entryId: visit.entryId,
-            seq: (prev?.seq || 0) + 1,
-          }));
-          setActiveView('calendar');
+          navigateToView('calendar', () => {
+            setCalendarFocusVisit((prev) => ({
+              roleId: visit.roleId,
+              person: visit.person,
+              date: visit.date,
+              entryId: visit.entryId,
+              seq: (prev?.seq || 0) + 1,
+            }));
+          });
         }}
       />
       <Sidebar
@@ -469,11 +576,12 @@ export default function App() {
         onChangeRoleId={(rId) => {
           setActiveRoleId(rId);
           if (safeActiveView === 'admin_tasks' || safeActiveView === 'admin_accounts') {
-            setActiveView('input');
+            navigateToView('input');
           }
         }}
         activeView={safeActiveView === 'admin_accounts' ? 'admin_tasks' : safeActiveView}
-        onSelectView={setActiveView}
+        onSelectView={navigateToView}
+        onPrefetchView={prefetchViewChunk}
         firebaseStorage={firebaseStorage}
         pendingLeaveCount={pendingLeaveApprovalCount}
         mobileOpen={mobileMenuOpen}
@@ -494,6 +602,7 @@ export default function App() {
           onToggleTheme={toggleTheme}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onQuickExportXlsx={handleQuickExportXlsx}
+          isViewPending={isViewPending}
         />
 
         <main
@@ -505,11 +614,21 @@ export default function App() {
         >
           <Suspense
             fallback={
-              <div className="flex min-h-[240px] items-center justify-center rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+              <div className="page-transition-fade flex min-h-[240px] items-center justify-center rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
                 Memuat tampilan...
               </div>
             }
           >
+            <div
+              key={viewTransitionKey}
+              className={`${
+                viewDirection === 'forward'
+                  ? 'page-transition-forward'
+                  : viewDirection === 'backward'
+                    ? 'page-transition-backward'
+                    : 'page-transition-fade'
+              } ${safeActiveView === 'calendar' ? 'flex min-h-0 flex-1 flex-col' : 'w-full'}`}
+            >
             {safeActiveView === 'calendar' && (
               <KalenderView
                 account={currentAccount}
@@ -583,7 +702,7 @@ export default function App() {
                 onCreateSavedRecord={createSavedRecord}
                 onUpdateSavedRecord={updateSavedRecord}
                 onDeleteSavedRecord={deleteSavedRecord}
-                onOpenAdminConfig={() => setActiveView('admin_tasks')}
+                onOpenAdminConfig={() => navigateToView('admin_tasks')}
               />
             )}
 
@@ -644,7 +763,7 @@ export default function App() {
                 onResetAllData={resetRoleWorkspace}
                 onSaveResetPassword={saveResetPassword}
                 onResetAllUserInputData={resetAllUserInputData}
-                onOpenAdminTasks={() => setActiveView('admin_tasks')}
+                onOpenAdminTasks={() => navigateToView('admin_tasks')}
               />
             )}
 
@@ -681,6 +800,7 @@ export default function App() {
                 roleConfigs={roleConfigs}
               />
             )}
+            </div>
           </Suspense>
         </main>
       </div>

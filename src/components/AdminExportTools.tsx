@@ -312,6 +312,7 @@ export function AdminExportTools({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [expanded, setExpanded] = useState(alwaysExpanded);
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+  const [hasNavigatedDirectory, setHasNavigatedDirectory] = useState(false);
   const [directorySearch, setDirectorySearch] = useState<string>('');
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; message: string } | null>(null);
@@ -486,11 +487,13 @@ export function AdminExportTools({
       if (!meta?.supportsStatusFilter) setStatusFilter('ALL');
       setPreviewPage(1);
     }
+    setHasNavigatedDirectory(true);
     setSelectedEntryId(entry.id);
   };
 
   const handleBackToDirectory = () => {
     setFeedback(null);
+    setHasNavigatedDirectory(true);
     setSelectedEntryId(null);
   };
 
@@ -827,7 +830,11 @@ export function AdminExportTools({
     <div className="space-y-5">
       {/* DIRECTORY INDEX VIEW */}
       {!selectedEntry && (
-        <section className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <section
+          className={`rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 ${
+            hasNavigatedDirectory ? 'page-transition-detail-back' : ''
+          }`}
+        >
           {/* Top Header + Search Bar */}
           <div className="flex flex-col gap-3 border-b border-slate-200 px-6 py-5 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
             <div>
@@ -947,7 +954,7 @@ export function AdminExportTools({
 
       {/* FOCUSED REPORT / TOOL DETAIL VIEW */}
       {selectedEntry && (
-        <>
+        <div key={selectedEntry.id} className="page-transition-detail-in space-y-5">
           {/* Back & Breadcrumb Header */}
           <div className="rounded-xl border border-slate-200 bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1728,7 +1735,7 @@ export function AdminExportTools({
               }}
             />
           )}
-        </>
+        </div>
       )}
     </div>
   );
