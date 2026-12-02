@@ -2239,10 +2239,10 @@ export function isValidCalendarStartTime(time: string): boolean {
 }
 
 export function normalizeCalendarVisibleTo(roles: OperationalRoleId[]): OperationalRoleId[] {
-  const unique = Array.from(new Set(roles)).filter((r): r is OperationalRoleId =>
-    isValidRoleId(r)
-  );
-  return unique;
+  const unique = Array.from(
+    new Set((roles || []).map((r) => (typeof r === 'string' ? r.trim().toLowerCase() : '')))
+  ).filter((r): r is OperationalRoleId => isValidRoleId(r));
+  return unique.slice(0, 30);
 }
 
 export function isValidCalendarReturnTime(time: string): boolean {

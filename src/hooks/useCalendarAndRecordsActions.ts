@@ -419,7 +419,8 @@ export function useCalendarAndRecordsActions({
       }
 
       const createdByName =
-        ((currentAccount.name || '').trim() || email).slice(0, 80).trim() || email.slice(0, 80);
+        ((currentAccount.name || '').trim() || email).toUpperCase().slice(0, 80).trim() ||
+        email.slice(0, 80);
       const createdByEmail = email.slice(0, 120);
       const CHUNK_SIZE = 400;
       let totalCreated = 0;
@@ -431,6 +432,10 @@ export function useCalendarAndRecordsActions({
           chunk.forEach((row, idx) => {
             const eventId = `asg_${Date.now()}_${i + idx}_${Math.random().toString(36).slice(2, 6)}`;
             const isDivision = row.assignScope === 'division';
+            const rawRole = typeof row.assignedRole === 'string' ? row.assignedRole.trim().toLowerCase() : '';
+            const normalizedRole: OperationalRoleId = isValidRoleId(rawRole)
+              ? rawRole
+              : 'stock_accounting';
             const cleanPic = isDivision
               ? ''
               : row.assignedPic.replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 60).trim();
@@ -438,17 +443,17 @@ export function useCalendarAndRecordsActions({
               title: row.title.trim().toUpperCase().slice(0, 120),
               date: row.date,
               startTime: row.startTime,
-              visibleTo: [row.assignedRole],
+              visibleTo: [normalizedRole],
               notes: (row.notes || '').trim().toUpperCase().slice(0, 500),
               eventType: 'assign',
               assignScope: isDivision ? 'division' : 'pic',
-              assignedDivision: isDivision ? row.assignedRole : '',
+              assignedDivision: isDivision ? normalizedRole : '',
               assignedPic: cleanPic,
               assignedPicUpper: isDivision ? '' : cleanPic.toUpperCase(),
               assignedEmail: isDivision
                 ? ''
                 : (row.assignedEmail || '').trim().toLowerCase().slice(0, 120),
-              assignedRole: row.assignedRole,
+              assignedRole: normalizedRole,
               assignedOutlet: (row.assignedOutlet || '').trim().toUpperCase().slice(0, 40),
               assignStatus: 'assigned',
               returnTime: '',
