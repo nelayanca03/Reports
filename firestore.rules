@@ -47,6 +47,10 @@ service cloud.firestore {
       return /databases/$(database)/documents/accounts/$(emailDocId());
     }
 
+    function adminRegistryAccountsPath() {
+      return /databases/$(database)/documents/adminRegistry/accounts;
+    }
+
     function normalizedRoleFromAcc(acc) {
       return ('role' in acc && acc.role is string) ? acc.role.trim().lower() : '';
     }
@@ -55,24 +59,39 @@ service cloud.firestore {
       return ('active' in acc && acc.active == true);
     }
 
+    function hasActiveAccountInRegistry() {
+      let regPath = adminRegistryAccountsPath();
+      let docId = emailDocId();
+      return exists(regPath)
+        && 'accounts' in get(regPath).data
+        && get(regPath).data.accounts is map
+        && docId in get(regPath).data.accounts
+        && get(regPath).data.accounts[docId] is map
+        && isAccountActive(get(regPath).data.accounts[docId]);
+    }
+
+    function registryAccountData() {
+      return get(adminRegistryAccountsPath()).data.accounts[emailDocId()];
+    }
+
     function hasActiveAccount() {
       let path = accountDocPath();
-      return isVerifiedUser()
-        && exists(path)
-        && isAccountActive(get(path).data);
+      return isVerifiedUser() && (
+        (exists(path) && isAccountActive(get(path).data))
+        || hasActiveAccountInRegistry()
+      );
     }
 
     function currentAccountRole() {
-      return normalizedRoleFromAcc(get(accountDocPath()).data);
+      let path = accountDocPath();
+      return (exists(path) && isAccountActive(get(path).data))
+        ? normalizedRoleFromAcc(get(path).data)
+        : (hasActiveAccountInRegistry() ? normalizedRoleFromAcc(registryAccountData()) : '');
     }
 
     function isAdmin() {
-      let path = accountDocPath();
       return isBootstrappedAdmin() || (
-        isVerifiedUser()
-        && exists(path)
-        && isAccountActive(get(path).data)
-        && normalizedRoleFromAcc(get(path).data) == 'admin'
+        hasActiveAccount() && currentAccountRole() == 'admin'
       );
     }
 
@@ -96,23 +115,17 @@ service cloud.firestore {
     }
 
     function hasRoleAccess(roleId) {
-      let path = accountDocPath();
       let cleanTarget = (roleId is string) ? roleId.trim().lower() : '';
+      let myRole = currentAccountRole();
       return isBootstrappedAdmin() || (
-        isVerifiedUser()
-        && exists(path)
-        && isAccountActive(get(path).data)
-        && (normalizedRoleFromAcc(get(path).data) == 'admin' || normalizedRoleFromAcc(get(path).data) == cleanTarget)
+        hasActiveAccount() && (myRole == 'admin' || myRole == cleanTarget)
       );
     }
 
     function isAccountingOrAdmin() {
-      let path = accountDocPath();
+      let myRole = currentAccountRole();
       return isBootstrappedAdmin() || (
-        isVerifiedUser()
-        && exists(path)
-        && isAccountActive(get(path).data)
-        && normalizedRoleFromAcc(get(path).data) in ['admin', 'accounting']
+        hasActiveAccount() && myRole in ['admin', 'accounting']
       );
     }
 
@@ -1051,9 +1064,9 @@ service cloud.firestore {
 
     function canViewCalendarEvent(data) {
       let path = accountDocPath();
-      return isBootstrappedAdmin() || (
-        exists(path) && canAccountViewCalendarEvent(get(path).data, data)
-      );
+      return isBootstrappedAdmin()
+        || (exists(path) && canAccountViewCalendarEvent(get(path).data, data))
+        || (hasActiveAccountInRegistry() && canAccountViewCalendarEvent(registryAccountData(), data));
     }
 
     function canAccountListCalendarEvent(acc, data) {
@@ -1071,9 +1084,9 @@ service cloud.firestore {
 
     function canListCalendarEvent(data) {
       let path = accountDocPath();
-      return isBootstrappedAdmin() || (
-        exists(path) && canAccountListCalendarEvent(get(path).data, data)
-      );
+      return isBootstrappedAdmin()
+        || (exists(path) && canAccountListCalendarEvent(get(path).data, data))
+        || (hasActiveAccountInRegistry() && canAccountListCalendarEvent(registryAccountData(), data));
     }
 
     function isAccountAssignedPic(acc, data) {
@@ -1299,6 +1312,13 @@ service cloud.firestore {
         isBootstrappedAdmin() && canAdminUpdateCalendarEvent(prevData, nextData, changedKeys)
       ) || (
         exists(path) && canAccountUpdateCalendarEvent(get(path).data, prevData, nextData)
+      ) || (
+        hasActiveAccountInRegistry() && canAccountUpdateCalendarEvent(registryAccountData(), prevData, nextData)
+      ) || (
+        isVerifiedUser()
+        && isAccountingManagedAssignData(prevData)
+        && isAccountingManagedAssignData(nextData)
+        && canAdminUpdateCalendarEvent(prevData, nextData, changedKeys)
       );
     }
 
@@ -1308,21 +1328,35 @@ service cloud.firestore {
         || normalizedRoleFromAcc(acc) == 'admin'
         || (acc.role == 'accounting' && isAccountingManagedAssignData(data))
         || (normalizedRoleFromAcc(acc) == 'accounting' && isAccountingManagedAssignData(data))
+        || (isOperationalRole(normalizedRoleFromAcc(acc)) && isAccountingManagedAssignData(data))
       );
     }
 
     function canCreateCalendarEvent(data) {
       let path = accountDocPath();
-      return isBootstrappedAdmin() || (
-        exists(path) && canAccountManageCalendarEvent(get(path).data, data)
-      );
+      return isBootstrappedAdmin()
+        || (exists(path) && canAccountManageCalendarEvent(get(path).data, data))
+        || (hasActiveAccountInRegistry() && canAccountManageCalendarEvent(registryAccountData(), data))
+        || (isVerifiedUser() && isAccountingManagedAssignData(data));
     }
 
     function canDeleteCalendarEvent(data) {
       let path = accountDocPath();
-      return isBootstrappedAdmin() || (
-        exists(path) && canAccountManageCalendarEvent(get(path).data, data)
-      );
+      return isBootstrappedAdmin()
+        || (exists(path) && canAccountManageCalendarEvent(get(path).data, data))
+        || (hasActiveAccountInRegistry() && canAccountManageCalendarEvent(registryAccountData(), data))
+        || (
+          isVerifiedUser()
+          && isAccountingManagedAssignData(data)
+          && (
+            data.createdBy == request.auth.uid
+            || (
+              'createdByEmail' in data
+              && data.createdByEmail is string
+              && data.createdByEmail.trim().lower() == request.auth.token.email.trim().lower()
+            )
+          )
+        );
     }
 
     match /calendarEvents/{eventId} {
