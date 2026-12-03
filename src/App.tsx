@@ -173,6 +173,48 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const lastScrolledViewRef = useRef<string>('calendar');
 
+  // Sync shared website favicon to the browser tab for all users
+  useEffect(() => {
+    const FAVICON_CACHE_KEY = 'uho_app_favicon_v1';
+    let effectiveHref = appLogoDataUrl;
+
+    if (authStatus === 'ready') {
+      try {
+        if (effectiveHref) {
+          window.localStorage.setItem(FAVICON_CACHE_KEY, effectiveHref);
+        } else {
+          window.localStorage.removeItem(FAVICON_CACHE_KEY);
+        }
+      } catch {
+        // Ignore storage quota / privacy mode errors
+      }
+    } else if (!effectiveHref) {
+      try {
+        effectiveHref = window.localStorage.getItem(FAVICON_CACHE_KEY) || '';
+      } catch {
+        effectiveHref = '';
+      }
+    }
+
+    const rels = ['icon', 'shortcut icon', 'apple-touch-icon'];
+    if (effectiveHref) {
+      rels.forEach((rel) => {
+        let link = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+        if (!link) {
+          link = document.createElement('link');
+          link.rel = rel;
+          document.head.appendChild(link);
+        }
+        link.href = effectiveHref;
+      });
+    } else {
+      rels.forEach((rel) => {
+        const existing = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+        if (existing) existing.remove();
+      });
+    }
+  }, [appLogoDataUrl, authStatus]);
+
   const navigateToView = useCallback(
     (nextView: AppView, beforeSwitch?: () => void) => {
       prefetchViewChunk(nextView);
@@ -578,7 +620,6 @@ export default function App() {
       />
       <Sidebar
         account={currentAccount}
-        appLogoDataUrl={appLogoDataUrl}
         activeRoleId={activeRoleId}
         roleConfigs={roleConfigs}
         onChangeRoleId={(rId) => {
@@ -594,13 +635,11 @@ export default function App() {
         pendingLeaveCount={pendingLeaveApprovalCount}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
-        onUpdateAppLogo={isAdmin ? saveAppLogo : undefined}
         onSignOut={signOutUser}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
-          appLogoDataUrl={appLogoDataUrl}
           activeView={safeActiveView}
           roleLabel={activeConfig.label}
           isAdmin={isAdmin}
@@ -803,6 +842,8 @@ export default function App() {
                   onDeleteDayAdjustmentAllRoles={deleteDayAdjustmentAllRoles}
                   onSaveAccount={saveAccount}
                   onDeleteAccount={deleteAccount}
+                  appLogoDataUrl={appLogoDataUrl}
+                  onUpdateAppLogo={saveAppLogo}
                 />
               )}
 

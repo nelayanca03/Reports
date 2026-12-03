@@ -1781,7 +1781,9 @@ export function KalenderView({
       <KalenderDetailModal
         selectedItem={liveSelectedItem}
         isAdmin={canManageSelectedAssign}
+        isStrictAdmin={isAdmin}
         viewerPicUpper={viewerPicUpper}
+        viewerEmail={(account.email || '').trim().toLowerCase()}
         viewerRole={account.role !== 'admin' ? account.role : undefined}
         roleConfigs={roleConfigs}
         canRespondToAssign={canRespondToSelectedAssign}

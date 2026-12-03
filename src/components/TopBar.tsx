@@ -1,9 +1,8 @@
-import { Building2, CalendarDays, Download, HardDrive, Lock, Menu, Moon, Sun } from 'lucide-react';
+import { CalendarDays, Download, HardDrive, Lock, Menu, Moon, Sun } from 'lucide-react';
 import { AppView, FirebaseStorageStats } from '../types/outlet';
 import { fmtMonth, formatStorageBytes } from '../utils/outletLogic';
 
 interface TopBarProps {
-  appLogoDataUrl?: string;
   activeView: AppView;
   roleLabel: string;
   isAdmin: boolean;
@@ -32,7 +31,6 @@ const VIEW_TITLES: Record<AppView, string> = {
 };
 
 export function TopBar({
-  appLogoDataUrl = '',
   activeView,
   roleLabel,
   isAdmin,
@@ -63,23 +61,6 @@ export function TopBar({
         >
           <Menu className="h-5 w-5" />
         </button>
-
-        <div className="shrink-0 lg:hidden">
-          {appLogoDataUrl ? (
-            <img
-              src={appLogoDataUrl}
-              alt="Logo Update Harian Outlet"
-              className="h-8 w-8 rounded-lg border border-slate-200 bg-white object-contain p-0.5 dark:border-slate-700 dark:bg-slate-800"
-            />
-          ) : (
-            <div
-              aria-hidden="true"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900 dark:bg-blue-950/70 dark:text-blue-300"
-            >
-              <Building2 className="h-4 w-4" />
-            </div>
-          )}
-        </div>
 
         <div className="flex min-w-0 items-center gap-2 text-sm">
           <span className="hidden text-slate-400 sm:inline dark:text-slate-500">

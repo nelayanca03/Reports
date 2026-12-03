@@ -626,8 +626,7 @@ export function useCalendarAndRecordsActions({
 
       try {
         if (isDivisionAssign) {
-          const isAdminGlobal =
-            canManageThisAssign && (input.forceGlobal || !input.targetPic);
+          const isAdminGlobal = canManageThisAssign && Boolean(input.forceGlobal);
           if (isAdminGlobal) {
             const globalPayload: Record<string, unknown> = {
               assignStatus: input.assignStatus,

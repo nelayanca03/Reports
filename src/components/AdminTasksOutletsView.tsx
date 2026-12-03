@@ -49,6 +49,7 @@ import {
 } from '../utils/outletLogic';
 import { AdminAccountsView } from './AdminAccountsView';
 import { AdminDayAdjustmentsSection } from './admin/AdminDayAdjustmentsSection';
+import { AdminFaviconSection } from './admin/AdminFaviconSection';
 import { AdminLeaveApprovalFlowSection } from './admin/AdminLeaveApprovalFlowSection';
 import { AdminMasterOutletsSection } from './admin/AdminMasterOutletsSection';
 import { AdminMasterRolesSection } from './admin/AdminMasterRolesSection';
@@ -67,7 +68,8 @@ export type MasterSectionId =
   | 'pic_outlets'
   | 'tasks'
   | 'adjustments'
-  | 'approval_flow';
+  | 'approval_flow'
+  | 'favicon';
 
 const MASTER_SECTIONS: Array<{ id: MasterSectionId; num: number; label: string }> = [
   { id: 'period', num: 1, label: 'Periode Kerja' },
@@ -78,6 +80,7 @@ const MASTER_SECTIONS: Array<{ id: MasterSectionId; num: number; label: string }
   { id: 'tasks', num: 6, label: 'Daftar Tugas' },
   { id: 'adjustments', num: 7, label: 'Adjustment Hari Kerja' },
   { id: 'approval_flow', num: 8, label: 'Approval Flow User' },
+  { id: 'favicon', num: 9, label: 'Logo Tab Browser' },
 ];
 
 interface AdminTasksOutletsViewProps {
@@ -119,6 +122,8 @@ interface AdminTasksOutletsViewProps {
     active: boolean;
   }) => Promise<void>;
   onDeleteAccount: (accountId: string) => Promise<void>;
+  appLogoDataUrl?: string;
+  onUpdateAppLogo?: (logoDataUrl: string | null) => Promise<void>;
 }
 
 const FORMULA_LABELS: Record<FormulaType, string> = {
@@ -158,6 +163,8 @@ export function AdminTasksOutletsView({
   onDeleteDayAdjustmentAllRoles,
   onSaveAccount,
   onDeleteAccount,
+  appLogoDataUrl = '',
+  onUpdateAppLogo,
 }: AdminTasksOutletsViewProps) {
   const [activeSection, setActiveSection] = useState<MasterSectionId>(initialSection);
   const [hasSwitchedSection, setHasSwitchedSection] = useState(false);
@@ -1945,7 +1952,7 @@ export function AdminTasksOutletsView({
       </div>
       )}
 
-      {/* 7. Approval Flow User */}
+      {/* 8. Approval Flow User */}
       {activeSection === 'approval_flow' && (
         <AdminLeaveApprovalFlowSection
           accounts={accounts}
@@ -1953,6 +1960,15 @@ export function AdminTasksOutletsView({
           roleConfigs={roleConfigs}
           busy={busy}
           onSaveApprovalFlow={onSaveLeaveApprovalFlow}
+          onFeedback={setFeedback}
+        />
+      )}
+
+      {/* 9. Logo Tab Browser (Favicon) */}
+      {activeSection === 'favicon' && onUpdateAppLogo && (
+        <AdminFaviconSection
+          appLogoDataUrl={appLogoDataUrl}
+          onUpdateAppLogo={onUpdateAppLogo}
           onFeedback={setFeedback}
         />
       )}

@@ -1,20 +1,16 @@
 import {
   BarChart3,
-  Building2,
   Calendar,
   CalendarCheck,
   CalendarOff,
-  Camera,
   ClipboardEdit,
   Download,
   HardDrive,
   History,
   LogOut,
   SlidersHorizontal,
-  Trash2,
   X,
 } from 'lucide-react';
-import { ChangeEvent, useRef, useState } from 'react';
 import {
   AccountProfile,
   AppView,
@@ -27,11 +23,9 @@ import {
   getOrderedOperationalRoles,
   getRoleDisplayLabel,
 } from '../utils/outletLogic';
-import { compressAppLogoFile } from '../utils/profilePhoto';
 
 interface SidebarProps {
   account: AccountProfile;
-  appLogoDataUrl?: string;
   activeRoleId: OperationalRoleId;
   roleConfigs?: Record<OperationalRoleId, RoleConfig>;
   onChangeRoleId: (roleId: OperationalRoleId) => void;
@@ -43,7 +37,6 @@ interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onSignOut: () => void;
-  onUpdateAppLogo?: (logoDataUrl: string | null) => Promise<void>;
 }
 
 const OPERATIONAL_NAV: Array<{
@@ -70,7 +63,6 @@ const ADMIN_NAV: Array<{
 
 export function Sidebar({
   account,
-  appLogoDataUrl = '',
   activeRoleId,
   roleConfigs,
   onChangeRoleId,
@@ -82,137 +74,24 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
   onSignOut,
-  onUpdateAppLogo,
 }: SidebarProps) {
   const isAdmin = account.role === 'admin';
-  const logoInputRef = useRef<HTMLInputElement | null>(null);
-  const [logoBusy, setLogoBusy] = useState(false);
-  const [logoError, setLogoError] = useState<string | null>(null);
-
-  const handleLogoFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !onUpdateAppLogo) return;
-    setLogoError(null);
-    setLogoBusy(true);
-    try {
-      const compressed = await compressAppLogoFile(file);
-      await onUpdateAppLogo(compressed);
-    } catch (err) {
-      setLogoError(err instanceof Error ? err.message : 'Gagal memperbarui logo web.');
-    } finally {
-      setLogoBusy(false);
-    }
-  };
-
-  const handleRemoveAppLogo = async () => {
-    if (!onUpdateAppLogo || !appLogoDataUrl || logoBusy) return;
-    setLogoError(null);
-    setLogoBusy(true);
-    try {
-      await onUpdateAppLogo(null);
-    } catch (err) {
-      setLogoError(err instanceof Error ? err.message : 'Gagal menghapus logo web.');
-    } finally {
-      setLogoBusy(false);
-    }
-  };
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between border-r border-slate-200 bg-white px-4 py-5 dark:border-slate-800 dark:bg-slate-900">
       <div className="space-y-5 overflow-y-auto">
-        <div className="px-1">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <div className="relative shrink-0">
-                {appLogoDataUrl ? (
-                  <img
-                    src={appLogoDataUrl}
-                    alt="Logo Update Harian Outlet"
-                    className="h-10 w-10 rounded-lg border border-slate-200 bg-white object-contain p-0.5 shadow-xs dark:border-slate-700 dark:bg-slate-800"
-                  />
-                ) : (
-                  <div
-                    aria-hidden="true"
-                    className="flex h-10 w-10 items-center justify-center rounded-lg border border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900 dark:bg-blue-950/70 dark:text-blue-300"
-                  >
-                    <Building2 className="h-5 w-5" />
-                  </div>
-                )}
-
-                {isAdmin && onUpdateAppLogo && (
-                  <>
-                    <input
-                      ref={logoInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      onChange={handleLogoFileChange}
-                      className="hidden"
-                      aria-label="Unggah logo web"
-                    />
-                    <button
-                      type="button"
-                      disabled={logoBusy}
-                      onClick={() => logoInputRef.current?.click()}
-                      title="Ubah logo web (hanya Admin — tampil untuk semua user)"
-                      aria-label="Ubah logo web"
-                      className="absolute -right-1.5 -bottom-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-white bg-blue-700 text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-50 dark:border-slate-900 dark:bg-blue-600 dark:hover:bg-blue-500"
-                    >
-                      <Camera className="h-2.5 w-2.5" />
-                    </button>
-                  </>
-                )}
-              </div>
-
-              <div className="min-w-0">
-                <div className="truncate text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100">
-                  Update Harian Outlet
-                </div>
-                {isAdmin && onUpdateAppLogo && (
-                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    <button
-                      type="button"
-                      disabled={logoBusy}
-                      onClick={() => logoInputRef.current?.click()}
-                      className="font-medium text-blue-700 hover:underline disabled:opacity-50 dark:text-blue-400"
-                    >
-                      {logoBusy ? 'Mengunggah...' : appLogoDataUrl ? 'Ganti Logo' : 'Upload Logo'}
-                    </button>
-                    {appLogoDataUrl && (
-                      <>
-                        <span aria-hidden="true" className="opacity-40">
-                          ·
-                        </span>
-                        <button
-                          type="button"
-                          disabled={logoBusy}
-                          onClick={handleRemoveAppLogo}
-                          title="Hapus logo web"
-                          aria-label="Hapus logo web"
-                          className="inline-flex items-center gap-0.5 text-slate-400 transition-colors hover:text-red-600 disabled:opacity-50 dark:hover:text-red-400"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          <span>Hapus</span>
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={onCloseMobile}
-              aria-label="Tutup menu"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 lg:hidden dark:text-slate-400 dark:hover:bg-slate-800"
-            >
-              <X className="h-5 w-5" />
-            </button>
+        <div className="flex items-center justify-between gap-2 px-2">
+          <div className="truncate text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            Update Harian Outlet
           </div>
-          {logoError && (
-            <p className="mt-1.5 text-[11px] text-red-600 dark:text-red-400">{logoError}</p>
-          )}
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Tutup menu"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 lg:hidden dark:text-slate-400 dark:hover:bg-slate-800"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
 
         {/* Admin Workspace Switcher */}

@@ -47,7 +47,9 @@ import {
 interface KalenderDetailModalProps {
   selectedItem: CalendarGridItem | null;
   isAdmin: boolean;
+  isStrictAdmin?: boolean;
   viewerPicUpper: string;
+  viewerEmail?: string;
   viewerRole?: OperationalRoleId;
   roleConfigs?: Record<OperationalRoleId, RoleConfig>;
   canRespondToAssign: boolean;
@@ -86,7 +88,9 @@ interface KalenderDetailModalProps {
 export function KalenderDetailModal({
   selectedItem,
   isAdmin,
+  isStrictAdmin = false,
   viewerPicUpper,
+  viewerEmail = '',
   viewerRole,
   roleConfigs,
   canRespondToAssign,
@@ -105,6 +109,7 @@ export function KalenderDetailModal({
   onDeleteSeries,
 }: KalenderDetailModalProps) {
   const [syncedKey, setSyncedKey] = useState('');
+  const [selectedAdminEventId, setSelectedAdminEventId] = useState('');
   const [returnTimeInput, setReturnTimeInput] = useState('');
   const [showCancelBox, setShowCancelBox] = useState(false);
   const [cancelReasonInput, setCancelReasonInput] = useState('');
@@ -122,52 +127,103 @@ export function KalenderDetailModal({
     selectedItem?.kind === 'assign' &&
     selectedItem.event.assignScope !== 'division' &&
     groupedAssignEvents.length > 1;
+
+  const cleanViewerEmail = viewerEmail.trim().toLowerCase();
+  const matchesViewerPicEvent = (ev: CalendarEvent): boolean => {
+    const evPicUpper = (ev.assignedPicUpper || (ev.assignedPic || '').trim().toUpperCase()).trim();
+    const evEmail = (ev.assignedEmail || '').trim().toLowerCase();
+    return Boolean(
+      (viewerPicUpper && evPicUpper && evPicUpper === viewerPicUpper) ||
+      (cleanViewerEmail && evEmail && evEmail === cleanViewerEmail)
+    );
+  };
+
+  const myAssignedEvent: CalendarEvent | null =
+    selectedItem?.kind === 'assign'
+      ? selectedItem.event.assignScope === 'division'
+        ? viewerRole
+          ? groupedAssignEvents.find(
+              (ev) => (ev.assignedDivision || ev.assignedRole) === viewerRole
+            ) || null
+          : null
+        : isMultiPicGroup
+          ? groupedAssignEvents.find(matchesViewerPicEvent) || null
+          : matchesViewerPicEvent(selectedItem.event)
+            ? selectedItem.event
+            : null
+      : null;
+
+  // Non-Admin accounts (including Accounting & custom roles) who are themselves assigned
+  // MUST only submit/view their own return time — never overwrite other assigned PICs.
+  const isRespondingForSelf = Boolean(!isStrictAdmin && myAssignedEvent);
+
+  const defaultAdminEventId =
+    selectedItem?.kind === 'assign' && isAdmin && !isRespondingForSelf && isMultiPicGroup
+      ? groupedAssignEvents.find((ev) => {
+          const r = getEffectiveAssignResponse(
+            ev,
+            ev.assignedPicUpper || ev.assignedPic,
+            selectedItem.occurrenceDate
+          );
+          return r.status === 'assigned';
+        })?.id || groupedAssignEvents[0]?.id || ''
+      : '';
+
+  const effectiveAdminEventId =
+    isAdmin && !isRespondingForSelf && isMultiPicGroup
+      ? selectedAdminEventId === 'ALL' ||
+        groupedAssignEvents.some((ev) => ev.id === selectedAdminEventId)
+        ? selectedAdminEventId
+        : defaultAdminEventId
+      : '';
+
   const viewerTargetAssignEvent: CalendarEvent | null =
     selectedItem?.kind === 'assign'
-      ? !isAdmin &&
-        selectedItem.event.assignScope === 'division' &&
-        groupedAssignEvents.length > 1 &&
-        viewerRole
-        ? groupedAssignEvents.find(
-            (ev) => (ev.assignedDivision || ev.assignedRole) === viewerRole
-          ) || selectedItem.event
-        : !isAdmin && isMultiPicGroup && viewerPicUpper
-          ? groupedAssignEvents.find(
-              (ev) =>
-                (ev.assignedPicUpper || (ev.assignedPic || '').trim().toUpperCase()).trim() ===
-                viewerPicUpper
-            ) || selectedItem.event
+      ? isRespondingForSelf && myAssignedEvent
+        ? myAssignedEvent
+        : isAdmin && isMultiPicGroup && effectiveAdminEventId && effectiveAdminEventId !== 'ALL'
+          ? groupedAssignEvents.find((ev) => ev.id === effectiveAdminEventId) || selectedItem.event
           : selectedItem.event
       : null;
 
   const effectiveResp =
     selectedItem?.kind === 'assign' && viewerTargetAssignEvent
-      ? isAdmin && isMultiPicGroup
-        ? (() => {
-            const resps = groupedAssignEvents.map((ev) =>
-              getEffectiveAssignResponse(
-                ev,
-                ev.assignedPicUpper || ev.assignedPic,
-                selectedItem.occurrenceDate
-              )
-            );
-            if (resps.every((r) => r.status === 'completed')) {
-              return resps[0];
-            }
-            if (resps.every((r) => r.status === 'cancelled')) {
-              return resps[0];
-            }
-            return {
-              status: 'assigned' as CalendarAssignStatus,
-              returnTime: '',
-              cancelReason: '',
-            };
-          })()
-        : getEffectiveAssignResponse(
+      ? isRespondingForSelf
+        ? getEffectiveAssignResponse(
             viewerTargetAssignEvent,
-            isAdmin ? undefined : viewerPicUpper,
+            viewerPicUpper,
             selectedItem.occurrenceDate
           )
+        : isAdmin && isMultiPicGroup && effectiveAdminEventId === 'ALL'
+          ? (() => {
+              const resps = groupedAssignEvents.map((ev) =>
+                getEffectiveAssignResponse(
+                  ev,
+                  ev.assignedPicUpper || ev.assignedPic,
+                  selectedItem.occurrenceDate
+                )
+              );
+              if (resps.every((r) => r.status === 'completed')) {
+                return resps[0];
+              }
+              if (resps.every((r) => r.status === 'cancelled')) {
+                return resps[0];
+              }
+              return {
+                status: 'assigned' as CalendarAssignStatus,
+                returnTime: '',
+                cancelReason: '',
+              };
+            })()
+          : getEffectiveAssignResponse(
+              viewerTargetAssignEvent,
+              isMultiPicGroup
+                ? viewerTargetAssignEvent.assignedPicUpper || viewerTargetAssignEvent.assignedPic
+                : isAdmin
+                  ? undefined
+                  : viewerPicUpper,
+              selectedItem.occurrenceDate
+            )
       : null;
   const initialReturnTime =
     selectedItem?.kind === 'visit'
@@ -177,6 +233,7 @@ export function KalenderDetailModal({
 
   if (syncedKey !== selectedKey) {
     setSyncedKey(selectedKey);
+    setSelectedAdminEventId(defaultAdminEventId);
     setReturnTimeInput(initialReturnTime);
     setCancelReasonInput(initialCancelReason);
     setShowCancelBox(false);
@@ -272,6 +329,35 @@ export function KalenderDetailModal({
       })
     : [];
 
+  const selectedTargetPicLabel =
+    viewerTargetAssignEvent
+      ? (
+          (viewerTargetAssignEvent.assignedPic || '').trim() ||
+          (viewerTargetAssignEvent.assignedPicUpper || '').trim()
+        ).toUpperCase()
+      : '';
+
+  const handleSelectAdminTargetEvent = (nextId: string) => {
+    setSelectedAdminEventId(nextId);
+    setResponseError(null);
+    setShowCancelBox(false);
+    if (nextId === 'ALL') {
+      setReturnTimeInput('');
+      setCancelReasonInput('');
+      return;
+    }
+    const target = groupedAssignEvents.find((ev) => ev.id === nextId);
+    if (target) {
+      const r = getEffectiveAssignResponse(
+        target,
+        target.assignedPicUpper || target.assignedPic,
+        selectedItem.occurrenceDate
+      );
+      setReturnTimeInput(r.returnTime || '');
+      setCancelReasonInput(r.cancelReason || '');
+    }
+  };
+
   const handleSaveReturnTime = async () => {
     const targetEvent = viewerTargetAssignEvent || assignEvent;
     if (!targetEvent) return;
@@ -281,7 +367,7 @@ export function KalenderDetailModal({
       assignDate: selectedItem.occurrenceDate,
       startTime: selectedItem.startTime,
       returnTime: trimmed,
-      isAdmin,
+      isAdmin: isAdmin && !isRespondingForSelf,
     });
     if (timingErr) {
       setResponseError(timingErr);
@@ -289,8 +375,11 @@ export function KalenderDetailModal({
     }
     setResponseBusy(true);
     try {
-      const targetEvents =
-        isAdmin && isMultiPicGroup ? groupedAssignEvents : [targetEvent];
+      const targetEvents = isRespondingForSelf
+        ? [targetEvent]
+        : isAdmin && isMultiPicGroup && effectiveAdminEventId === 'ALL'
+          ? groupedAssignEvents
+          : [targetEvent];
       for (const ev of targetEvents) {
         await onUpdateAssignResponse(ev.id, {
           assignStatus: 'completed',
@@ -298,7 +387,9 @@ export function KalenderDetailModal({
           cancelReason: '',
           notificationDismissed: true,
           occurrenceDate: selectedItem.occurrenceDate,
-          ...(!isAdmin && isDivisionAssign ? { targetPic: viewerPicUpper } : {}),
+          ...(isDivisionAssign && (isRespondingForSelf || !isAdmin)
+            ? { targetPic: viewerPicUpper }
+            : {}),
         });
       }
       onClose();
@@ -314,10 +405,13 @@ export function KalenderDetailModal({
     setResponseError(null);
     setResponseBusy(true);
     try {
-      const targetEvents =
-        isAdmin && (isDivisionAssign || isMultiPicGroup)
+      const targetEvents = isRespondingForSelf
+        ? [viewerTargetAssignEvent || assignEvent]
+        : isAdmin && isDivisionAssign
           ? groupedAssignEvents
-          : [viewerTargetAssignEvent || assignEvent];
+          : isAdmin && isMultiPicGroup && effectiveAdminEventId === 'ALL'
+            ? groupedAssignEvents
+            : [viewerTargetAssignEvent || assignEvent];
       for (const ev of targetEvents) {
         await onUpdateAssignResponse(ev.id, {
           assignStatus: 'cancelled',
@@ -326,7 +420,7 @@ export function KalenderDetailModal({
           notificationDismissed: true,
           occurrenceDate: selectedItem.occurrenceDate,
           ...(isDivisionAssign
-            ? isAdmin
+            ? isAdmin && !isRespondingForSelf
               ? { forceGlobal: true }
               : { targetPic: viewerPicUpper }
             : {}),
@@ -348,7 +442,7 @@ export function KalenderDetailModal({
       assignDate: selectedItem.occurrenceDate,
       startTime: visitItem.fromTime,
       returnTime: trimmed,
-      isAdmin,
+      isAdmin: isStrictAdmin,
     });
     if (timingErr) {
       setResponseError(timingErr);
@@ -382,8 +476,13 @@ export function KalenderDetailModal({
     setResponseError(null);
     setResponseBusy(true);
     try {
-      const targetEvents =
-        isDivisionAssign || isMultiPicGroup ? groupedAssignEvents : [assignEvent];
+      const targetEvents = isRespondingForSelf
+        ? [viewerTargetAssignEvent || assignEvent]
+        : isDivisionAssign
+          ? groupedAssignEvents
+          : isMultiPicGroup && effectiveAdminEventId === 'ALL'
+            ? groupedAssignEvents
+            : [viewerTargetAssignEvent || assignEvent];
       for (const ev of targetEvents) {
         await onUpdateAssignResponse(ev.id, {
           assignStatus: 'assigned',
@@ -391,7 +490,11 @@ export function KalenderDetailModal({
           cancelReason: '',
           notificationDismissed: false,
           occurrenceDate: selectedItem.occurrenceDate,
-          ...(isDivisionAssign ? { forceGlobal: true } : {}),
+          ...(isDivisionAssign
+            ? isRespondingForSelf
+              ? { targetPic: viewerPicUpper }
+              : { forceGlobal: true }
+            : {}),
         });
       }
       onClose();
@@ -1045,12 +1148,44 @@ export function KalenderDetailModal({
             {isAssign && assignEvent && canRespondToAssign && (
               <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 dark:border-blue-900/60 dark:bg-blue-950/25">
                 <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                  {isDivisionAssign && !isAdmin
-                    ? 'Laporan Kepulangan / Kehadiran Anda'
+                  {isRespondingForSelf
+                    ? `Laporan Kepulangan / Kehadiran Anda${viewerPicUpper ? ` (${viewerPicUpper})` : ''}`
                     : isDivisionAssign && isAdmin
                       ? 'Kontrol Status Assign Divisi'
                       : 'Laporan Kepulangan / Kehadiran Assign'}
                 </div>
+
+                {isAdmin && !isRespondingForSelf && isMultiPicGroup && (
+                  <div className="mt-2.5">
+                    <label
+                      htmlFor="admin-target-pic-select"
+                      className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                    >
+                      Pilih PIC yang Diinput
+                    </label>
+                    <select
+                      id="admin-target-pic-select"
+                      value={effectiveAdminEventId}
+                      onChange={(e) => handleSelectAdminTargetEvent(e.target.value)}
+                      className="min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    >
+                      {multiPicResponseEntries.map(({ rowKey, picName, divisionLabel, resp }) => (
+                        <option key={rowKey} value={rowKey}>
+                          {picName}
+                          {divisionLabel ? ` (${divisionLabel})` : ''} —{' '}
+                          {resp.status === 'completed'
+                            ? `Pulang ${resp.returnTime} WIB`
+                            : resp.status === 'cancelled'
+                              ? 'Tidak Jadi Pergi'
+                              : 'Menunggu Pulang'}
+                        </option>
+                      ))}
+                      <option value="ALL">
+                        Semua PIC ({groupedAssignEvents.length} Orang sekaligus)
+                      </option>
+                    </select>
+                  </div>
+                )}
 
                 {responseError && (
                   <div className="mt-2 overflow-hidden break-words rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium leading-relaxed text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300">
@@ -1075,12 +1210,12 @@ export function KalenderDetailModal({
                       </button>
                     )}
                   </div>
-                ) : assignStatus === 'completed' && !isAdmin ? (
+                ) : assignStatus === 'completed' && (!isAdmin || isRespondingForSelf) ? (
                   <div className="mt-2.5 flex items-center gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-200">
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                     <div>
                       <div className="font-semibold">
-                        Jam pulang sudah tercatat: <span className="font-mono">{effectiveReturnTime} WIB</span>
+                        Jam pulang Anda sudah tercatat: <span className="font-mono">{effectiveReturnTime} WIB</span>
                       </div>
                       <div className="mt-0.5 text-[11px] text-emerald-700/90 dark:text-emerald-300/80">
                         Data kepulangan sudah dikunci (Mode View). Hubungi Admin jika perlu perubahan.
@@ -1089,10 +1224,13 @@ export function KalenderDetailModal({
                   </div>
                 ) : (
                   <div className="mt-3 space-y-3">
-                    {(!isDivisionAssign || !isAdmin) && (() => {
+                    {(!isDivisionAssign || isRespondingForSelf || !isAdmin) && (() => {
                       const nowWib = currentWibDateTime();
-                      const isFutureDateForUser = !isAdmin && selectedItem.occurrenceDate > nowWib.dateIso;
-                      const isTodayForUser = !isAdmin && selectedItem.occurrenceDate === nowWib.dateIso;
+                      const enforceUserTimeRules = !isAdmin || isRespondingForSelf;
+                      const isFutureDateForUser =
+                        enforceUserTimeRules && selectedItem.occurrenceDate > nowWib.dateIso;
+                      const isTodayForUser =
+                        enforceUserTimeRules && selectedItem.occurrenceDate === nowWib.dateIso;
                       const isBeforeDepartureToday =
                         isTodayForUser && nowWib.timeHm < selectedItem.startTime;
 
@@ -1168,7 +1306,7 @@ export function KalenderDetailModal({
                     {!showCancelBox ? (
                       <div
                         className={
-                          !isDivisionAssign || !isAdmin
+                          !isDivisionAssign || isRespondingForSelf || !isAdmin
                             ? 'border-t border-blue-200/70 pt-2.5 dark:border-blue-900/50'
                             : ''
                         }
@@ -1181,11 +1319,18 @@ export function KalenderDetailModal({
                         >
                           <XCircle className="h-3.5 w-3.5" />
                           <span>
-                            {isDivisionAssign && isAdmin
-                              ? isAllDivisionsGroup
-                                ? 'Batalkan Assign Semua Divisi Ini (0 Kunjungan)'
-                                : 'Batalkan Assign Divisi Ini (0 Kunjungan)'
-                              : 'Tidak Jadi Pergi (Batalkan Kunjungan = 0)'}
+                            {isRespondingForSelf
+                              ? 'Tidak Jadi Pergi (Batalkan Kunjungan Anda = 0)'
+                              : isDivisionAssign && isAdmin
+                                ? isAllDivisionsGroup
+                                  ? 'Batalkan Assign Semua Divisi Ini (0 Kunjungan)'
+                                  : 'Batalkan Assign Divisi Ini (0 Kunjungan)'
+                                : isMultiPicGroup &&
+                                    isAdmin &&
+                                    effectiveAdminEventId !== 'ALL' &&
+                                    selectedTargetPicLabel
+                                  ? `Tidak Jadi Pergi untuk ${selectedTargetPicLabel} (0 Kunjungan)`
+                                  : 'Tidak Jadi Pergi (Batalkan Kunjungan = 0)'}
                           </span>
                         </button>
                       </div>
