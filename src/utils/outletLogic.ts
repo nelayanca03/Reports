@@ -3518,7 +3518,6 @@ export function getPendingManualVisitReturnNotifications(
           assignStatus: 'assigned',
           returnTime: '',
           cancelReason: '',
-          notificationDismissed: false,
           createdBy: '',
           updatedBy: '',
           createdByEmail: '',

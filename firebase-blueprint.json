@@ -216,40 +216,6 @@
       },
       "required": ["roleId", "label", "start", "ndays", "tasks", "outlets", "updatedAt", "updatedBy"]
     },
-    "RoleWorkspace": {
-      "title": "RoleWorkspace",
-      "description": "Legacy daily update entries and outlet visit logs for an operational role",
-      "type": "object",
-      "properties": {
-        "roleId": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_]{1,29}$",
-          "minLength": 2,
-          "maxLength": 30,
-          "description": "Operational role identifier"
-        },
-        "ent": {
-          "type": "object",
-          "description": "Nested map of outlet -> (day|task) -> { d, n, ts, byAdmin? }"
-        },
-        "visit": {
-          "type": "object",
-          "description": "Map of (person|day) -> { ok, outlet?, f, t, n, entries?: [{ id, outlet, f, t, n }] }"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of last workspace update"
-        },
-        "updatedBy": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "description": "UID of user who performed the last write"
-        }
-      },
-      "required": ["roleId", "ent", "visit", "updatedAt", "updatedBy"]
-    },
     "RoleMonthlyWorkspace": {
       "title": "RoleMonthlyWorkspace",
       "description": "Monthly partitioned daily update entries and outlet visit logs for an operational role",
@@ -512,17 +478,9 @@
           "maxLength": 200,
           "description": "Optional reason when the user cancels / does not attend the assignment"
         },
-        "notificationDismissed": {
-          "type": "boolean",
-          "description": "Whether the assigned PIC has explicitly closed the persistent top notification popup"
-        },
         "dismissedBy": {
           "type": "array",
           "description": "List of UIDs who have explicitly dismissed the persistent notification popup for this assignment"
-        },
-        "picResponses": {
-          "type": "object",
-          "description": "Map of uppercase PIC name to { status, returnTime, cancelReason } for division-wide assignments"
         },
         "repeatFreq": {
           "type": "string",
@@ -1086,10 +1044,6 @@
     "/roleConfigs/{roleId}": {
       "schema": { "$ref": "#/entities/RoleConfig" },
       "description": "Task, outlet, and reference prefix definitions per operational role (built-in and Admin-added custom roles)"
-    },
-    "/roleWorkspaces/{roleId}": {
-      "schema": { "$ref": "#/entities/RoleWorkspace" },
-      "description": "Legacy daily task entries and outlet visit logs per operational role"
     },
     "/roleMonthlyWorkspaces/{workspaceMonthId}": {
       "schema": { "$ref": "#/entities/RoleMonthlyWorkspace" },

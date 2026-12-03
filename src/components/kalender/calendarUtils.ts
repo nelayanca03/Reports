@@ -42,7 +42,6 @@ export interface CalendarEventFormPayload {
   assignStatus?: CalendarAssignStatus;
   returnTime?: string;
   cancelReason?: string;
-  notificationDismissed?: boolean;
   resetDismissedBy?: boolean;
   visibleTo?: OperationalRoleId[];
   repeatFreq?: CalendarRecurrenceFreq;

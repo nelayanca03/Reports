@@ -66,7 +66,6 @@ interface KalenderDetailModalProps {
       assignStatus: CalendarAssignStatus;
       returnTime?: string;
       cancelReason?: string;
-      notificationDismissed?: boolean;
       targetPic?: string;
       forceGlobal?: boolean;
       occurrenceDate?: string;
@@ -385,7 +384,6 @@ export function KalenderDetailModal({
           assignStatus: 'completed',
           returnTime: trimmed,
           cancelReason: '',
-          notificationDismissed: true,
           occurrenceDate: selectedItem.occurrenceDate,
           ...(isDivisionAssign && (isRespondingForSelf || !isAdmin)
             ? { targetPic: viewerPicUpper }
@@ -417,7 +415,6 @@ export function KalenderDetailModal({
           assignStatus: 'cancelled',
           returnTime: '',
           cancelReason: cancelReasonInput.trim(),
-          notificationDismissed: true,
           occurrenceDate: selectedItem.occurrenceDate,
           ...(isDivisionAssign
             ? isAdmin && !isRespondingForSelf
@@ -488,7 +485,6 @@ export function KalenderDetailModal({
           assignStatus: 'assigned',
           returnTime: '',
           cancelReason: '',
-          notificationDismissed: false,
           occurrenceDate: selectedItem.occurrenceDate,
           ...(isDivisionAssign
             ? isRespondingForSelf

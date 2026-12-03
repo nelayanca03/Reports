@@ -197,24 +197,17 @@ async function seedBaselineData(): Promise<{
       updatedBy: OWNER_UID,
     });
 
-    await setDoc(doc(db, 'roleWorkspaces', 'stock_accounting'), {
-      roleId: 'stock_accounting',
-      ent: {},
-      visit: {},
-      updatedAt: Timestamp.now(),
-      updatedBy: OWNER_UID,
-    });
-
-    await setDoc(doc(db, 'roleWorkspaces', 'gl'), {
-      roleId: 'gl',
-      ent: {},
-      visit: {},
-      updatedAt: Timestamp.now(),
-      updatedBy: OWNER_UID,
-    });
-
     await setDoc(doc(db, 'roleMonthlyWorkspaces', `stock_accounting_${currentMonth}`), {
       roleId: 'stock_accounting',
+      monthKey: currentMonth,
+      ent: {},
+      visit: {},
+      updatedAt: Timestamp.now(),
+      updatedBy: OWNER_UID,
+    });
+
+    await setDoc(doc(db, 'roleMonthlyWorkspaces', `gl_${currentMonth}`), {
+      roleId: 'gl',
       monthKey: currentMonth,
       ent: {},
       visit: {},
@@ -348,17 +341,20 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
     });
 
     it('4. Shadow Field Injection -> PERMISSION_DENIED writing unknown field', async () => {
-      await seedBaselineData();
+      const { currentMonth } = await seedBaselineData();
       const adminCtx = testEnv.authenticatedContext(ADMIN_UID, {
         email: ADMIN_EMAIL,
         email_verified: true,
       });
       await assertFails(
-        updateDoc(doc(asFirestore(adminCtx), 'roleWorkspaces', 'stock_accounting'), {
-          isVerified: true,
-          updatedAt: serverTimestamp(),
-          updatedBy: ADMIN_UID,
-        })
+        updateDoc(
+          doc(asFirestore(adminCtx), 'roleMonthlyWorkspaces', `stock_accounting_${currentMonth}`),
+          {
+            isVerified: true,
+            updatedAt: serverTimestamp(),
+            updatedBy: ADMIN_UID,
+          }
+        )
       );
     });
 
@@ -378,13 +374,13 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
     });
 
     it('6. Cross-Role Write -> PERMISSION_DENIED accounting writing gl workspace', async () => {
-      await seedBaselineData();
+      const { currentMonth } = await seedBaselineData();
       const accCtx = testEnv.authenticatedContext(ACC_UID, {
         email: ACC_EMAIL,
         email_verified: true,
       });
       await assertFails(
-        updateDoc(doc(asFirestore(accCtx), 'roleWorkspaces', 'gl'), {
+        updateDoc(doc(asFirestore(accCtx), 'roleMonthlyWorkspaces', `gl_${currentMonth}`), {
           ent: {},
           updatedAt: serverTimestamp(),
           updatedBy: ACC_UID,
@@ -428,36 +424,52 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
     });
 
     it('10. Deactivated Account Access -> PERMISSION_DENIED when active is false', async () => {
-      await seedBaselineData();
+      const { currentMonth } = await seedBaselineData();
       const inactiveCtx = testEnv.authenticatedContext(INACTIVE_UID, {
         email: INACTIVE_EMAIL,
         email_verified: true,
       });
       await assertFails(
-        getDoc(doc(asFirestore(inactiveCtx), 'roleWorkspaces', 'stock_accounting'))
+        getDoc(
+          doc(
+            asFirestore(inactiveCtx),
+            'roleMonthlyWorkspaces',
+            `stock_accounting_${currentMonth}`
+          )
+        )
       );
       await assertFails(
-        updateDoc(doc(asFirestore(inactiveCtx), 'roleWorkspaces', 'stock_accounting'), {
-          visit: {
-            [`PETER|${getWibDateKeys().today}`]: { ok: true, outlet: 'NKPM', f: '08:00', t: '09:00', n: '' },
-          },
-          updatedAt: serverTimestamp(),
-          updatedBy: INACTIVE_UID,
-        })
+        updateDoc(
+          doc(
+            asFirestore(inactiveCtx),
+            'roleMonthlyWorkspaces',
+            `stock_accounting_${currentMonth}`
+          ),
+          {
+            visit: {
+              [`PETER|${getWibDateKeys().today}`]: { ok: true, outlet: 'NKPM', f: '08:00', t: '09:00', n: '' },
+            },
+            updatedAt: serverTimestamp(),
+            updatedBy: INACTIVE_UID,
+          }
+        )
       );
     });
 
     it('11. Client Timestamp Tampering -> PERMISSION_DENIED with backdated updatedAt', async () => {
-      await seedBaselineData();
+      const { currentMonth } = await seedBaselineData();
       const adminCtx = testEnv.authenticatedContext(ADMIN_UID, {
         email: ADMIN_EMAIL,
         email_verified: true,
       });
       await assertFails(
-        updateDoc(doc(asFirestore(adminCtx), 'roleWorkspaces', 'stock_accounting'), {
-          updatedAt: Timestamp.fromMillis(Date.now() - 86400_000),
-          updatedBy: ADMIN_UID,
-        })
+        updateDoc(
+          doc(asFirestore(adminCtx), 'roleMonthlyWorkspaces', `stock_accounting_${currentMonth}`),
+          {
+            updatedAt: Timestamp.fromMillis(Date.now() - 86400_000),
+            updatedBy: ADMIN_UID,
+          }
+        )
       );
     });
 
@@ -532,11 +544,13 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
       const db = asFirestore(stockCtx);
       const wsDoc = doc(db, 'roleMonthlyWorkspaces', `stock_accounting_${currentMonth}`);
 
+      const yesterdayTs = new Date().toISOString();
+
       // 1. Non-admin backdating yesterday when unfilled during open period -> allowed
       await assertSucceeds(
         updateDoc(wsDoc, {
           [`ent.NKPM`]: {
-            [`${yesterday}|ham`]: { d: yesterday, n: 'Backdate unfilled', ts: new Date().toISOString() },
+            [`${yesterday}|ham`]: { d: yesterday, n: 'Backdate unfilled', ts: yesterdayTs },
           },
           updatedAt: serverTimestamp(),
           updatedBy: STOCK_UID,
@@ -547,7 +561,7 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
       await assertSucceeds(
         updateDoc(wsDoc, {
           [`ent.NKPM`]: {
-            [`${yesterday}|ham`]: { d: yesterday, n: 'Backdate unfilled', ts: new Date().toISOString() },
+            [`${yesterday}|ham`]: { d: yesterday, n: 'Backdate unfilled', ts: yesterdayTs },
             [`${today}|ham`]: { d: today, n: 'Today v1', ts: new Date().toISOString() },
           },
           updatedAt: serverTimestamp(),
@@ -557,7 +571,7 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
       await assertSucceeds(
         updateDoc(wsDoc, {
           [`ent.NKPM`]: {
-            [`${yesterday}|ham`]: { d: yesterday, n: 'Backdate unfilled', ts: new Date().toISOString() },
+            [`${yesterday}|ham`]: { d: yesterday, n: 'Backdate unfilled', ts: yesterdayTs },
             [`${today}|ham`]: { d: today, n: 'Today v2 edited', ts: new Date().toISOString() },
           },
           updatedAt: serverTimestamp(),
@@ -928,9 +942,7 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
           assignStatus: 'assigned',
           returnTime: '',
           cancelReason: '',
-          notificationDismissed: false,
           dismissedBy: [],
-          picResponses: {},
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
           createdBy: ACC_UID,
@@ -961,9 +973,7 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
           assignStatus: 'assigned',
           returnTime: '',
           cancelReason: '',
-          notificationDismissed: false,
           dismissedBy: [],
-          picResponses: {},
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
           createdBy: ACC_UID,

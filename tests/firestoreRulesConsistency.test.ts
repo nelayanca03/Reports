@@ -46,7 +46,6 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
     for (const col of [
       'accounts',
       'adminRegistry',
-      'roleWorkspaces',
       'roleMonthlyWorkspaces',
     ]) {
       const blockRegex = new RegExp(`match \\/${col}\\/\\{[^}]+\\} \\{[\\s\\S]*?\\n    \\}`);
@@ -54,6 +53,10 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
       assert.ok(match, `Expected match block for /${col}`);
       assert.match(match[0], /allow list: if false;/, `Expected allow list: if false in /${col}`);
     }
+    assert.ok(
+      !rulesText.includes('match /roleWorkspaces/'),
+      'Legacy /roleWorkspaces collection rule must be removed (use /roleMonthlyWorkspaces)'
+    );
     const roleConfigsBlock = rulesText.match(/match \/roleConfigs\/\{roleId\} \{[\s\S]*?\n {4}\}/);
     assert.ok(roleConfigsBlock, 'Expected match block for /roleConfigs/{roleId}');
     assert.match(
@@ -158,7 +161,6 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
       ['isValidAdminDirectory', 'AdminAccountDirectory'],
       ['isValidAdminResetSecurity', 'AdminResetSecurity'],
       ['isValidRoleConfig', 'RoleConfig'],
-      ['isValidRoleWorkspace', 'RoleWorkspace'],
       ['isValidRoleMonthlyWorkspace', 'RoleMonthlyWorkspace'],
       ['isValidInputLog', 'InputLog'],
       ['isValidCalendarEvent', 'CalendarEvent'],
@@ -236,9 +238,7 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
       'assignStatus',
       'returnTime',
       'cancelReason',
-      'notificationDismissed',
       'dismissedBy',
-      'picResponses',
       'repeatFreq',
       'repeatInterval',
       'repeatUntil',
@@ -255,6 +255,10 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
       createPayloadKeys.filter((k) => !allowedKeys.includes(k)),
       [],
       'All createCalendarEvent keys must be whitelisted in isValidCalendarEvent'
+    );
+    assert.ok(
+      !allowedKeys.includes('notificationDismissed') && !allowedKeys.includes('picResponses'),
+      'Legacy notificationDismissed and picResponses keys must not be whitelisted in isValidCalendarEvent'
     );
   });
 

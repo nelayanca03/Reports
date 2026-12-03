@@ -2,6 +2,7 @@ import {
   arrayUnion,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDocs,
   query,
@@ -216,9 +217,7 @@ export function useCalendarAndRecordsActions({
           assignStatus: 'assigned',
           returnTime: '',
           cancelReason: '',
-          notificationDismissed: false,
           dismissedBy: [],
-          picResponses: {},
           ...(repeatFreq !== 'none'
             ? {
                 repeatFreq,
@@ -260,7 +259,6 @@ export function useCalendarAndRecordsActions({
         assignStatus?: CalendarAssignStatus;
         returnTime?: string;
         cancelReason?: string;
-        notificationDismissed?: boolean;
         resetDismissedBy?: boolean;
         visibleTo?: OperationalRoleId[];
         repeatFreq?: CalendarRecurrenceFreq;
@@ -389,12 +387,9 @@ export function useCalendarAndRecordsActions({
           : {}),
         updatedAt: serverTimestamp(),
         updatedBy: uid,
+        notificationDismissed: deleteField(),
+        picResponses: deleteField(),
       };
-      if (typeof input.notificationDismissed === 'boolean') {
-        payload.notificationDismissed = input.notificationDismissed;
-      } else {
-        payload.notificationDismissed = Boolean(existingEvt?.notificationDismissed);
-      }
       if (input.resetDismissedBy) {
         payload.dismissedBy = [];
       }
@@ -497,9 +492,7 @@ export function useCalendarAndRecordsActions({
               assignStatus: 'assigned',
               returnTime: '',
               cancelReason: '',
-              notificationDismissed: false,
               dismissedBy: [],
-              picResponses: {},
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
               createdBy: uid,
@@ -526,7 +519,6 @@ export function useCalendarAndRecordsActions({
         assignStatus: CalendarAssignStatus;
         returnTime?: string;
         cancelReason?: string;
-        notificationDismissed?: boolean;
         targetPic?: string;
         forceGlobal?: boolean;
         occurrenceDate?: string;
@@ -632,13 +624,11 @@ export function useCalendarAndRecordsActions({
               assignStatus: input.assignStatus,
               returnTime: effectiveReturnTime,
               cancelReason: cleanCancelReason,
-              notificationDismissed: input.notificationDismissed ?? false,
               updatedAt: serverTimestamp(),
               updatedBy: uid,
             };
             if (input.assignStatus === 'assigned' && input.forceGlobal) {
               globalPayload.dismissedBy = [];
-              globalPayload.picResponses = {};
             }
             await updateDoc(doc(db, 'calendarEvents', cleanId), globalPayload);
             if (input.assignStatus === 'assigned' && input.forceGlobal) {
@@ -681,18 +671,14 @@ export function useCalendarAndRecordsActions({
           assignStatus: input.assignStatus,
           returnTime: effectiveReturnTime,
           cancelReason: cleanCancelReason,
-          notificationDismissed: input.notificationDismissed ?? true,
           updatedAt: serverTimestamp(),
           updatedBy: uid,
         };
-        if (input.notificationDismissed === false) {
+        if (input.assignStatus === 'assigned') {
           payload.dismissedBy = [];
-          if (input.forceGlobal) {
-            payload.picResponses = {};
-          }
         }
         await updateDoc(doc(db, 'calendarEvents', cleanId), payload);
-        if (input.notificationDismissed === false && input.forceGlobal) {
+        if (input.assignStatus === 'assigned' && input.forceGlobal) {
           await deleteAssignResponsesForEvent(cleanId);
         }
       } catch (error) {
@@ -711,7 +697,6 @@ export function useCalendarAndRecordsActions({
       const cleanId = eventId.trim();
       if (!cleanId) return;
       const evt = calendarEvents.find((e) => e.id === cleanId);
-      const isDivisionAssign = evt?.assignScope === 'division';
       const isRecurring = evt ? normalizeCalendarRecurrenceFreq(evt.repeatFreq) !== 'none' : false;
       const today = todayIso();
       const targetOccDate =
@@ -746,15 +731,9 @@ export function useCalendarAndRecordsActions({
             updatedAt: serverTimestamp(),
             updatedBy: uid,
           });
-        } else if (isDivisionAssign) {
-          await updateDoc(doc(db, 'calendarEvents', cleanId), {
-            dismissedBy: arrayUnion(uid),
-            updatedAt: serverTimestamp(),
-            updatedBy: uid,
-          });
         } else {
           await updateDoc(doc(db, 'calendarEvents', cleanId), {
-            notificationDismissed: true,
+            dismissedBy: arrayUnion(uid),
             updatedAt: serverTimestamp(),
             updatedBy: uid,
           });

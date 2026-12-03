@@ -62,7 +62,6 @@ function makeAssign(overrides: Partial<CalendarEvent> = {}): CalendarEvent {
     assignStatus: 'assigned',
     returnTime: '',
     cancelReason: '',
-    notificationDismissed: false,
     createdBy: 'admin_uid',
     updatedBy: 'admin_uid',
     createdByEmail: 'admin@company.com',
@@ -198,11 +197,11 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
 
   it('re-shows all active assign notifications on fresh login sorted newest to oldest while filtering cancelled/completed', () => {
     const events: CalendarEvent[] = [
-      makeAssign({ id: 'old', createdAtIso: '2026-11-25T08:00:00.000Z', notificationDismissed: false }),
-      makeAssign({ id: 'newest', createdAtIso: '2026-11-26T10:30:00.000Z', notificationDismissed: false }),
-      makeAssign({ id: 'mid', createdAtIso: '2026-11-26T07:00:00.000Z', notificationDismissed: false }),
-      makeAssign({ id: 'prev_closed', createdAtIso: '2026-11-26T11:00:00.000Z', notificationDismissed: true }),
-      makeAssign({ id: 'completed', createdAtIso: '2026-11-26T11:30:00.000Z', assignStatus: 'completed', returnTime: '17:00', notificationDismissed: false }),
+      makeAssign({ id: 'old', createdAtIso: '2026-11-25T08:00:00.000Z' }),
+      makeAssign({ id: 'newest', createdAtIso: '2026-11-26T10:30:00.000Z' }),
+      makeAssign({ id: 'mid', createdAtIso: '2026-11-26T07:00:00.000Z' }),
+      makeAssign({ id: 'prev_closed', createdAtIso: '2026-11-26T11:00:00.000Z', dismissedBy: ['uid_peter'] }),
+      makeAssign({ id: 'completed', createdAtIso: '2026-11-26T11:30:00.000Z', assignStatus: 'completed', returnTime: '17:00' }),
       makeAssign({ id: 'cancelled', createdAtIso: '2026-11-26T12:00:00.000Z', assignStatus: 'cancelled' }),
       makeAssign({ id: 'other_pic', assignedPic: 'Habel', assignedPicUpper: 'HABEL', assignedEmail: 'habel@company.com' }),
     ];
@@ -768,7 +767,6 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
       assignedPicUpper: 'PETER',
       assignedOutlet: 'NCBC',
       assignStatus: 'assigned',
-      notificationDismissed: false,
     });
 
     // Day 25 (future assign): canDismiss = true, category = new_assign
@@ -784,7 +782,7 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.equal(day30[0].canDismiss, true);
 
     // Even if previously dismissed in an earlier session, active future/same-day assign reappears on fresh login (dismissible for current session)
-    const dismissedAssign = { ...nov30Assign, notificationDismissed: true };
+    const dismissedAssign = { ...nov30Assign, dismissedBy: ['uid_peter'] };
     const day25Reenter = getPendingAssignNotificationItems([dismissedAssign], peterAcc, 'uid_peter', '2026-11-25');
     assert.equal(day25Reenter.length, 1);
     assert.equal(day25Reenter[0].category, 'new_assign');

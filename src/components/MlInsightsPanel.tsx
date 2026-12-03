@@ -51,10 +51,10 @@ interface MlInsightsPanelProps {
 }
 
 const GROUP_ORDER: Array<{ id: MlModuleGroup; label: string }> = [
-  { id: 'action', label: 'D. Tren & Action Plan' },
-  { id: 'risk', label: 'A. Prediksi Risiko' },
-  { id: 'performance', label: 'B. Performa PIC & Outlet' },
-  { id: 'visit', label: 'C. Optimasi Kunjungan' },
+  { id: 'action', label: 'A. Action Plan Prioritas' },
+  { id: 'risk', label: 'B. Prediksi Risiko & Closing' },
+  { id: 'performance', label: 'C. Proyeksi Target KPI PIC' },
+  { id: 'visit', label: 'D. Prioritas Kunjungan Lapangan' },
 ];
 
 const PAGE_SIZE = 15;
@@ -306,7 +306,7 @@ export function MlInsightsPanel({
               </h2>
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              Menghitung skor statistik & pola historis (EWMA, regresi tren, korelasi, dan klaster K-Means) langsung dari konfigurasi tugas serta outlet di semua departemen sebagai alat bantu keputusan operasional (bukan penilaian kinerja final). Tugas baru di Stock Accounting, GL, atau Accounting otomatis ikut dianalisis.
+              Menghitung proyeksi operasional praktis (EWMA tren, probabilitas pending, kecepatan closing EOM, simulasi target KPI, dan urgensi kunjungan) langsung dari konfigurasi tugas serta outlet di semua departemen.
             </p>
           </div>
 

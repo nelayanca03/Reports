@@ -5,7 +5,6 @@ import {
   Check,
   Copy,
   Download,
-  FileJson,
   FileSpreadsheet,
   Filter,
   Layers,
@@ -104,6 +103,8 @@ const STUDIO_TABLE_SOURCES: TableSourceConfig[] = [
       'tipe_input',
       'formula_type',
       'sumber',
+      'aging_bucket',
+      'input_window_wib',
     ],
     numericCols: [
       'selisih',
@@ -111,6 +112,7 @@ const STUDIO_TABLE_SOURCES: TableSourceConfig[] = [
       'belum_input',
       'streak_pending',
       'backfill_hari',
+      'is_same_day_input',
       'hari_kerja_ke',
       'by_admin',
     ],
@@ -130,6 +132,11 @@ const STUDIO_TABLE_SOURCES: TableSourceConfig[] = [
       'slot_belum_input',
       'avg_selisih',
       'backfill_slot',
+      'same_day_slot',
+      'on_time_input_pct',
+      'revisi_count',
+      'mundur_tanggal_count',
+      'workload_index',
       'jumlah_kunjungan',
     ],
   },
@@ -202,8 +209,9 @@ const STUDIO_TABLE_SOURCES: TableSourceConfig[] = [
       'task_key',
       'tanggal_kerja',
       'tanggal_input_wib',
+      'input_window_wib',
     ],
-    numericCols: ['revisi_ke', 'item_count'],
+    numericCols: ['revisi_ke', 'item_count', 'is_mundur_tanggal', 'is_input_saat_cuti'],
   },
   {
     id: 'fact_saved_record',
@@ -212,6 +220,70 @@ const STUDIO_TABLE_SOURCES: TableSourceConfig[] = [
     defaultColDim: 'outlet',
     defaultNumericCol: 'yymm',
     dimensionCols: ['pic', 'outlet', 'prefix', 'department', 'tanggal', 'bulan', 'created_by_name'],
+    numericCols: [],
+  },
+  {
+    id: 'fact_kpi_periode_pic',
+    label: 'KPI Periode PIC, Beban & Tren (fact_kpi_periode_pic)',
+    defaultRowDim: 'pic',
+    defaultColDim: 'tren_performa',
+    defaultNumericCol: 'workload_adjusted_kpi',
+    dimensionCols: ['pic', 'role_label', 'tren_performa', 'jam_input_dominan'],
+    numericCols: [
+      'compliance_pct',
+      'workload_adjusted_kpi',
+      'workload_share_pct',
+      'workload_index',
+      'delta_compliance_pct',
+      'avg_selisih',
+      'mttr_hari_kerja',
+      'pending_kritis_7plus',
+      'same_day_input_pct',
+      'backfill_pct',
+      'total_revisi',
+      'mundur_tanggal_count',
+      'total_kunjungan',
+      'durasi_kunjungan_menit',
+      'hari_kerja_efektif',
+      'hari_cuti_off',
+    ],
+  },
+  {
+    id: 'fact_cakupan_kunjungan_outlet',
+    label: 'Cakupan Kunjungan & Blind-Spot Outlet (fact_cakupan_kunjungan_outlet)',
+    defaultRowDim: 'outlet',
+    defaultColDim: 'aging_terparah',
+    defaultNumericCol: 'hari_sejak_kunjungan',
+    dimensionCols: ['outlet', 'pic', 'role_label', 'aging_terparah'],
+    numericCols: [
+      'blind_spot_flag',
+      'hari_sejak_kunjungan',
+      'jumlah_kunjungan',
+      'total_durasi_menit',
+      'rasio_menit_per_pending',
+      'dampak_h1_pending_delta',
+      'slot_pending',
+      'compliance_pct',
+      'delta_compliance_pct',
+      'max_streak_pending',
+      'mttr_hari_kerja',
+    ],
+  },
+  {
+    id: 'fact_rekonsiliasi_anomali',
+    label: 'Audit Rekonsiliasi & Anomali Silang (fact_rekonsiliasi_anomali)',
+    defaultRowDim: 'pic',
+    defaultColDim: 'jenis_anomali',
+    defaultNumericCol: '',
+    dimensionCols: [
+      'pic',
+      'outlet',
+      'role_label',
+      'jenis_anomali',
+      'tingkat_keparahan',
+      'tanggal',
+      'bulan',
+    ],
     numericCols: [],
   },
 ];
@@ -822,35 +894,6 @@ export function AdminPivotBuilderPanel({
     );
   };
 
-  const handleExportJson = () => {
-    const objects = sortedRows.map((r) => {
-      const obj: Record<string, string | number> = {};
-      processedResult.columns.forEach((c, idx) => {
-        obj[c] = r[idx] ?? '';
-      });
-      return obj;
-    });
-    downloadTextFile(
-      `olah-data-${fileSlug}.json`,
-      JSON.stringify(
-        {
-          title: processedResult.title,
-          sourceTable: sourceConfig.id,
-          mode: studioMode,
-          periodStart: dataset.periodStart,
-          periodEnd: dataset.periodEnd,
-          rowCount: sortedRows.length,
-          columns: processedResult.columns,
-          rows: objects,
-        },
-        null,
-        2
-      ),
-      'application/json;charset=utf-8'
-    );
-    setNotice(`Hasil olah data (${sortedRows.length} baris) berhasil diunduh ke JSON.`);
-  };
-
   const handleCopyTsv = async () => {
     const clean = (v: string | number) => String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim();
     const allRows = processedResult.footerRow
@@ -896,7 +939,7 @@ export function AdminPivotBuilderPanel({
               Studio Olah Data, Pivot Silang & Agregasi Kustom
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              Olah seluruh data operasional langsung di browser tanpa rumus manual: buat matriks Pivot 2 dimensi (Baris × Kolom), rekap Group-By multi-metrik, atau filter kondisi kustom, lalu salin langsung ke Clipboard (Excel/Sheets) atau unduh ke XLSX, CSV, dan JSON.
+              Olah seluruh data operasional langsung di browser tanpa rumus manual: buat matriks Pivot 2 dimensi (Baris × Kolom), rekap Group-By multi-metrik, atau filter kondisi kustom, lalu salin langsung ke Clipboard (Excel/Sheets) atau unduh ke XLSX dan CSV.
             </p>
           </div>
 
@@ -1569,18 +1612,9 @@ export function AdminPivotBuilderPanel({
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>CSV (;)</span>
+              <span>Unduh CSV</span>
             </button>
 
-            <button
-              type="button"
-              disabled={sortedRows.length === 0}
-              onClick={handleExportJson}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              <FileJson className="h-3.5 w-3.5" />
-              <span>JSON</span>
-            </button>
           </div>
         </div>
 

@@ -58,7 +58,6 @@ interface KunjunganViewProps {
       assignStatus: CalendarAssignStatus;
       returnTime?: string;
       cancelReason?: string;
-      notificationDismissed?: boolean;
       targetPic?: string;
       forceGlobal?: boolean;
       occurrenceDate?: string;
@@ -343,7 +342,6 @@ export function KunjunganView({
         assignStatus: 'completed',
         returnTime: rawTime,
         cancelReason: '',
-        notificationDismissed: true,
         targetPic: activePerson,
         occurrenceDate: activeDay,
       });
@@ -365,7 +363,6 @@ export function KunjunganView({
         assignStatus: 'cancelled',
         returnTime: '',
         cancelReason: 'TIDAK JADI PERGI',
-        notificationDismissed: true,
         targetPic: activePerson,
         occurrenceDate: activeDay,
       });

@@ -104,22 +104,13 @@ describe('mlInsights: 10-module analytics & dynamic multi-role support', () => {
       }
     }
 
-    // Explicit dependency HAM SPC -> Barang Masuk detected
-    assert.ok(
-      suite.modules.dependency_bottleneck.rows.some(
-        (r) => String(r.cells[3]) === 'HAM SPC' && String(r.cells[4]) === 'Barang Masuk'
-      )
-    );
-    // K-Means clusters classify all 16 outlets into valid cluster names
-    assert.equal(suite.modules.outlet_clustering.rows.length, 16);
-    const validClusters = new Set([
-      'Sehat & Konsisten',
-      'Fluktuatif / Rawan Telat',
-      'Kritis / Kronis Pending',
-    ]);
-    assert.ok(
-      suite.modules.outlet_clustering.rows.every((r) => validClusters.has(String(r.cells[0])))
-    );
+    // Active 5 operational ML modules: action_plan, risk_forecast, eom_readiness, pic_kpi_forecast, visit_planner
+    assert.equal(ML_MODULE_DEFINITIONS.length, 5);
+    assert.ok(suite.modules.action_plan.rows.length > 0);
+    assert.ok(suite.modules.risk_forecast.rows.length > 0);
+    assert.ok(suite.modules.eom_readiness.rows.length > 0);
+    assert.ok(suite.modules.pic_kpi_forecast.rows.length > 0);
+    assert.ok(suite.modules.visit_planner.rows.length > 0);
   });
 
   it('automatically detects and analyzes newly added dynamic tasks in GL and Accounting', () => {

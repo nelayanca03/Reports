@@ -214,8 +214,8 @@ export interface CalendarEvent {
   assignStatus?: CalendarAssignStatus;
   returnTime?: string;
   cancelReason?: string;
-  notificationDismissed?: boolean;
   dismissedBy?: string[];
+  /** Hydrated in-memory from /calendarAssignResponses (never written to /calendarEvents) */
   picResponses?: Record<string, CalendarPicResponse>;
   repeatFreq?: CalendarRecurrenceFreq;
   repeatInterval?: number;

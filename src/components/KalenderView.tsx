@@ -119,7 +119,6 @@ interface KalenderViewProps {
       assignStatus: CalendarAssignStatus;
       returnTime?: string;
       cancelReason?: string;
-      notificationDismissed?: boolean;
       targetPic?: string;
       forceGlobal?: boolean;
       occurrenceDate?: string;
@@ -1015,9 +1014,6 @@ export function KalenderView({
                     assignStatus: refEvt.assignStatus,
                     returnTime: refEvt.returnTime,
                     cancelReason: refEvt.cancelReason,
-                    notificationDismissed: targetChanged
-                      ? false
-                      : refEvt.notificationDismissed,
                     resetDismissedBy: Boolean(targetChanged),
                   }
                 : {}),
@@ -1127,9 +1123,6 @@ export function KalenderView({
                     assignStatus: baseOldEvt.assignStatus,
                     returnTime: baseOldEvt.returnTime,
                     cancelReason: baseOldEvt.cancelReason,
-                    notificationDismissed: targetChanged
-                      ? false
-                      : baseOldEvt.notificationDismissed,
                     resetDismissedBy: Boolean(targetChanged),
                   }
                 : {}),
@@ -1268,7 +1261,6 @@ export function KalenderView({
             assignStatus: ev.assignStatus,
             returnTime: ev.returnTime,
             cancelReason: ev.cancelReason,
-            notificationDismissed: ev.notificationDismissed,
             visibleTo: ev.visibleTo,
             repeatFreq: ev.repeatFreq,
             repeatInterval: ev.repeatInterval,

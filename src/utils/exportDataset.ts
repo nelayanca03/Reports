@@ -31,6 +31,7 @@ import {
   getCountableVisitEntries,
   getTaskInputType,
   getTaskTolerance,
+  getVisitEntries,
   isSunday,
   isTaskActiveOnDay,
   parseUtcDate,
@@ -42,6 +43,9 @@ import {
 export type DatasetTableId =
   | 'fact_task_harian'
   | 'fact_pic_harian'
+  | 'fact_kpi_periode_pic'
+  | 'fact_cakupan_kunjungan_outlet'
+  | 'fact_rekonsiliasi_anomali'
   | 'fact_kunjungan'
   | 'fact_input_log'
   | 'fact_cuti_off'
@@ -77,14 +81,35 @@ export const DATASET_TABLE_DEFINITIONS: DatasetTableMeta[] = [
     label: 'fact_task_harian',
     group: 'fact',
     description:
-      'Observasi harian per hari kerja × outlet × tugas (selisih, pending, streak, jeda input WIB, backfill).',
+      'Observasi harian per hari kerja × outlet × tugas (selisih, pending, streak, aging bucket, zona jam WIB, backfill).',
   },
   {
     id: 'fact_pic_harian',
     label: 'fact_pic_harian',
     group: 'fact',
     description:
-      'Ringkasan harian per PIC: total slot, slot pending/update, % kepatuhan, rata-rata selisih, kunjungan.',
+      'Ringkasan harian per PIC: kepatuhan, jam input pertama/terakhir WIB, % input hari-H, revisi, beban kerja & kunjungan.',
+  },
+  {
+    id: 'fact_kpi_periode_pic',
+    label: 'fact_kpi_periode_pic',
+    group: 'fact',
+    description:
+      'Evaluasi KPI PIC lengkap: MTTR penyelesaian pending, indeks disiplin input, rasio beban kerja (Workload KPI) & tren Δ periode lalu.',
+  },
+  {
+    id: 'fact_cakupan_kunjungan_outlet',
+    label: 'fact_cakupan_kunjungan_outlet',
+    group: 'fact',
+    description:
+      'Cakupan & dampak kunjungan per outlet: Blind-Spot (0 kunjungan), hari sejak kunjungan terakhir, rasio menit/pending & dampak H-1 vs H+1.',
+  },
+  {
+    id: 'fact_rekonsiliasi_anomali',
+    label: 'fact_rekonsiliasi_anomali',
+    group: 'fact',
+    description:
+      'Rekonsiliasi silang & deteksi anomali kepatuhan: Assign tanpa Kunjungan, jam kunjungan bentrok, input saat Cuti/Off & mundur tanggal.',
   },
   {
     id: 'fact_kunjungan',
@@ -98,7 +123,7 @@ export const DATASET_TABLE_DEFINITIONS: DatasetTableMeta[] = [
     label: 'fact_input_log',
     group: 'fact',
     description:
-      'Audit log riwayat penginputan & revisi terstruktur per item (nilai_lama, nilai_baru, aksi, revisi_ke).',
+      'Audit log riwayat penginputan & revisi terstruktur per item (nilai_lama, nilai_baru, aksi, revisi_ke, mundur_tanggal, zona_jam_wib).',
   },
   {
     id: 'fact_cuti_off',
@@ -200,13 +225,41 @@ function getWeekdayShort(isoDate: string): string {
   return WEEKDAY_SHORT_ID[d.getUTCDay()] || '';
 }
 
-function calcDurationMinutes(fromTime: string, toTime: string): number {
+export function calcDurationMinutes(fromTime: string, toTime: string): number {
   if (!fromTime || !toTime) return 0;
   const [fh, fm] = fromTime.split(':').map(Number);
   const [th, tm] = toTime.split(':').map(Number);
   if ([fh, fm, th, tm].some((n) => Number.isNaN(n))) return 0;
   const diff = th * 60 + tm - (fh * 60 + fm);
   return diff > 0 ? diff : 0;
+}
+
+export function classifyAgingBucket(pending: boolean, streak: number): string {
+  if (!pending || streak <= 0) return '0_UPDATE';
+  if (streak === 1) return '1_HARI';
+  if (streak <= 3) return '2_3_HARI';
+  if (streak <= 6) return '4_6_HARI';
+  return '7_PLUS_KRITIS';
+}
+
+export function classifyWibInputWindow(timeStr: string): string {
+  const clean = (timeStr || '').trim();
+  if (!clean) return 'BELUM_INPUT';
+  const match = /^(\d{2}):(\d{2})/.exec(clean);
+  if (!match) return 'BELUM_INPUT';
+  const mins = Number(match[1]) * 60 + Number(match[2]);
+  if (mins >= 8 * 60 && mins < 11 * 60) return 'PAGI_08_11';
+  if (mins >= 11 * 60 && mins < 15 * 60) return 'SIANG_11_15';
+  if (mins >= 15 * 60 && mins <= 18 * 60) return 'SORE_15_18';
+  return 'LUAR_JAM_KERJA';
+}
+
+export function isBackwardDateEdit(prevDate?: string, newDate?: string): boolean {
+  const prev = (prevDate || '').trim();
+  const next = (newDate || '').trim();
+  if (!prev || !next) return false;
+  if (prev.length !== next.length) return false;
+  return next < prev;
 }
 
 function buildMonthWorkingDayIndexMap(days: string[]): Map<string, number> {
@@ -305,9 +358,113 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
     });
   }
 
+  // Helper to check if a PIC is on personal Cuti/Off on a specific date (K6)
+  const isPicPersonalLeaveOnDate = (rId: OperationalRoleId, picName: string, isoDate: string): boolean => {
+    if (!isoDate || !picName) return false;
+    const picUpper = picName.trim().toUpperCase();
+    const cfg = roleConfigs[rId];
+    const adj = cfg ? getAdjustmentForPersonDay(cfg.dayAdjustments, picUpper, isoDate) : undefined;
+    if (adj && adj.scope === 'person') return true;
+    return leaveRequests.some((lr) => {
+      if (lr.status !== 'approved') return false;
+      if (lr.requesterRole !== rId) return false;
+      const lrPic = (lr.requesterPic || lr.requesterName || '').trim().toUpperCase();
+      return lrPic === picUpper && lr.dateFrom <= isoDate && isoDate <= lr.dateTo;
+    });
+  };
+
+  // Pre-index logs for K2 & K6 per-PIC daily stats and full revision counts
+  const sortedAllScopedLogs = inputLogs
+    .filter((log) => {
+      if (roleFilter !== 'ALL' && log.roleId !== roleFilter) return false;
+      if (picFilter !== 'ALL' && log.pic !== picFilter) return false;
+      if (outletFilter !== 'ALL') {
+        const outlets = log.outlet
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (!outlets.includes(outletFilter)) return false;
+      }
+      if (effFrom && log.day < effFrom) return false;
+      if (effTo && log.day > effTo) return false;
+      return true;
+    })
+    .sort((a, b) => a.clientTs.localeCompare(b.clientTs) || a.id.localeCompare(b.id));
+
+  const revisionCountMap = new Map<string, number>();
+  const picDayLogStats = new Map<
+    string,
+    { revisiCount: number; mundurCount: number; timesWib: string[]; cutiInputCount: number }
+  >();
+
+  const factInputLogRows: Array<Record<string, DatasetCellValue>> = sortedAllScopedLogs.map((log) => {
+    const revKey = `${log.roleId}|${log.outlet}|${log.day}|${log.taskKey || log.actionType}`;
+    const revisiKe = (revisionCountMap.get(revKey) || 0) + 1;
+    revisionCountMap.set(revKey, revisiKe);
+
+    const tglInputWib = toWibIsoDate(log.clientTs);
+    const jamInputWib = toWibTimeString(log.clientTs);
+    const inputWindow = classifyWibInputWindow(jamInputWib);
+    const mundurFlag = log.action === 'edit' && isBackwardDateEdit(log.prevDate, log.newDate) ? 1 : 0;
+    const isByNonAdmin = log.userRole !== 'admin';
+    const cutiFlag =
+      isByNonAdmin &&
+      (isPicPersonalLeaveOnDate(log.roleId, log.pic, log.day) ||
+        isPicPersonalLeaveOnDate(log.roleId, log.pic, tglInputWib))
+        ? 1
+        : 0;
+
+    const picDayKey = `${log.roleId}|${log.pic.trim().toUpperCase()}|${log.day}`;
+    const stat = picDayLogStats.get(picDayKey) || {
+      revisiCount: 0,
+      mundurCount: 0,
+      timesWib: [],
+      cutiInputCount: 0,
+    };
+    if (revisiKe > 1 || log.action === 'edit') stat.revisiCount += 1;
+    if (mundurFlag === 1) stat.mundurCount += 1;
+    if (jamInputWib) stat.timesWib.push(jamInputWib);
+    if (cutiFlag === 1) stat.cutiInputCount += 1;
+    picDayLogStats.set(picDayKey, stat);
+
+    return {
+      log_id: log.id,
+      client_ts: log.clientTs,
+      tanggal_input_wib: tglInputWib,
+      jam_input_wib: jamInputWib,
+      role_id: log.roleId,
+      role_label: log.roleLabel,
+      action_type: log.actionType,
+      user_email: log.userEmail,
+      user_name: log.userName,
+      user_role: log.userRole,
+      pic: log.pic,
+      outlet: log.outlet,
+      tanggal_kerja: log.day,
+      bulan_kerja: log.day ? log.day.slice(0, 7) : '',
+      task_key: log.taskKey || '',
+      nilai_lama: log.prevDate || '',
+      nilai_baru: log.newDate || '',
+      catatan_lama: log.prevNote || '',
+      catatan_baru: log.newNote || '',
+      aksi: log.action || '',
+      revisi_ke: revisiKe,
+      item_count: Number(log.itemCount || 1),
+      details: log.details,
+      input_window_wib: inputWindow,
+      is_mundur_tanggal: mundurFlag,
+      is_input_saat_cuti: cutiFlag,
+    };
+  });
+
   // ==================== 3. fact_task_harian & 4. fact_pic_harian ====================
   const factTaskRows: Array<Record<string, DatasetCellValue>> = [];
   const factPicRows: Array<Record<string, DatasetCellValue>> = [];
+
+  // Track MTTR resolution episodes (K1) per role|outlet and per role|pic
+  const outletResolvedEpisodes = new Map<string, number[]>();
+  const picResolvedEpisodes = new Map<string, number[]>();
+  const outletMaxStreakEval = new Map<string, number>();
 
   for (const rId of targetRoles) {
     const cfg = roleConfigs[rId];
@@ -320,9 +477,14 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
         (outletFilter === 'ALL' || o.code === outletFilter)
     );
 
-    // Precompute streak_pending across chronological working days up to maxEvalDay
-    // using the exact existing calcTask helper.
+    const allRolePersons = getPersonList(cfg.outlets);
+    const avgOutletsPerPicInRole =
+      allRolePersons.length > 0 ? cfg.outlets.length / allRolePersons.length : 1;
+
+    // Precompute streak_pending & MTTR resolution episodes across chronological working days up to maxEvalDay
     for (const { code: outlet, person } of scopedOutlets) {
+      const outletKey = `${rId}|${outlet}`;
+      const picKey = `${rId}|${person}`;
       for (const task of cfg.tasks) {
         let streak = 0;
         const inputType = getTaskInputType(task);
@@ -330,14 +492,34 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
           if (getAdjustmentForPersonDay(cfg.dayAdjustments, person, d)) continue;
           if (!isTaskActiveOnDay(task, d)) continue;
           const c = calcTask(ws, baseWorkingDays, cfg.tasks, outlet, d, task.key, today);
-          streak = c.pend ? streak + 1 : 0;
+          if (c.pend) {
+            streak += 1;
+          } else {
+            if (streak > 0 && evalDaysSet.has(d)) {
+              const oArr = outletResolvedEpisodes.get(outletKey) || [];
+              oArr.push(streak);
+              outletResolvedEpisodes.set(outletKey, oArr);
+
+              const pArr = picResolvedEpisodes.get(picKey) || [];
+              pArr.push(streak);
+              picResolvedEpisodes.set(picKey, pArr);
+            }
+            streak = 0;
+          }
           if (!evalDaysSet.has(d)) continue;
 
+          if (streak > (outletMaxStreakEval.get(outletKey) || 0)) {
+            outletMaxStreakEval.set(outletKey, streak);
+          }
+
           const tsDateWib = c.ts ? toWibIsoDate(c.ts) : '';
-          const jedaInputHariKerja: DatasetCellValue =
+          const jamWib = c.ts ? toWibTimeString(c.ts) : '';
+          const jedaNum =
             c.d && c.ts && c.source === 'own' && c.sourceDay && tsDateWib
               ? diffWorkingDays(tsDateWib, c.sourceDay)
-              : '';
+              : null;
+          const jedaInputHariKerja: DatasetCellValue = jedaNum !== null ? jedaNum : '';
+          const isSameDay = c.source === 'own' && jedaNum === 0 ? 1 : 0;
 
           factTaskRows.push({
             role_id: rId,
@@ -359,13 +541,16 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
             pending: c.pend ? 1 : 0,
             belum_input: c.d ? 0 : 1,
             streak_pending: streak,
-            input_jam_wib: c.ts ? toWibTimeString(c.ts) : '',
+            input_jam_wib: jamWib,
             jeda_input_hari_kerja: jedaInputHariKerja,
             backfill_hari: c.backfillDays || 0,
             sumber: c.source,
             sumber_hari: c.sourceDay || '',
             by_admin: c.byAdmin ? 1 : 0,
             keterangan: c.n || '',
+            aging_bucket: classifyAgingBucket(c.pend, streak),
+            input_window_wib: c.source === 'own' ? classifyWibInputWindow(jamWib) : 'BELUM_INPUT',
+            is_same_day_input: isSameDay,
           });
         }
       }
@@ -387,7 +572,10 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
         let slotPending = 0;
         let slotBelumInput = 0;
         let backfillSlot = 0;
+        let sameDaySlot = 0;
+        let ownSlot = 0;
         let sumSelisih = 0;
+        const dayInputTimes: string[] = [];
 
         for (const outlet of picOutlets) {
           for (const task of activeTasksForDay) {
@@ -416,6 +604,15 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
             if (recap.backfillCount > 0) {
               backfillSlot += 1;
             }
+            if (c.source === 'own' && c.ts) {
+              ownSlot += 1;
+              const tsDate = toWibIsoDate(c.ts);
+              const tsTime = toWibTimeString(c.ts);
+              if (tsTime) dayInputTimes.push(tsTime);
+              if (c.sourceDay && tsDate && diffWorkingDays(tsDate, c.sourceDay) === 0) {
+                sameDaySlot += 1;
+              }
+            }
           }
         }
 
@@ -424,6 +621,17 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
           totalSlot > 0 ? Number(((slotUpdate / totalSlot) * 100).toFixed(2)) : 0;
         const avgSelisih =
           totalSlot > 0 ? Number((sumSelisih / totalSlot).toFixed(4)) : 0;
+
+        const logStat = picDayLogStats.get(`${rId}|${person.trim().toUpperCase()}|${d}`);
+        const mergedTimes = [...dayInputTimes, ...(logStat?.timesWib || [])].sort();
+        const firstInputWib = mergedTimes[0] || '';
+        const lastInputWib = mergedTimes[mergedTimes.length - 1] || '';
+        const onTimeInputPct =
+          ownSlot > 0 ? Number(((sameDaySlot / ownSlot) * 100).toFixed(2)) : 0;
+        const workloadIndex =
+          avgOutletsPerPicInRole > 0
+            ? Number((picOutlets.length / avgOutletsPerPicInRole).toFixed(2))
+            : 1;
 
         const v = ws.visit[`${person}|${d}`];
         const allCountableEntries = getCountableVisitEntries(v);
@@ -458,6 +666,13 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
           backfill_slot: backfillSlot,
           visit_ok: visitOk,
           jumlah_kunjungan: jumlahKunjungan,
+          first_input_wib: firstInputWib,
+          last_input_wib: lastInputWib,
+          same_day_slot: sameDaySlot,
+          on_time_input_pct: onTimeInputPct,
+          revisi_count: logStat?.revisiCount || 0,
+          mundur_tanggal_count: logStat?.mundurCount || 0,
+          workload_index: workloadIndex,
         });
       }
     }
@@ -511,59 +726,6 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
       }
     }
   }
-
-  // ==================== 6. fact_input_log ====================
-  const filteredLogs = inputLogs
-    .filter((log) => {
-      if (roleFilter !== 'ALL' && log.roleId !== roleFilter) return false;
-      if (picFilter !== 'ALL' && log.pic !== picFilter) return false;
-      if (outletFilter !== 'ALL') {
-        const outlets = log.outlet
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean);
-        if (!outlets.includes(outletFilter)) return false;
-      }
-      if (effFrom && log.day < effFrom) return false;
-      if (effTo && log.day > effTo) return false;
-      return true;
-    })
-    .sort(
-      (a, b) =>
-        a.clientTs.localeCompare(b.clientTs) || a.id.localeCompare(b.id)
-    );
-
-  const revisionCountMap = new Map<string, number>();
-  const factInputLogRows: Array<Record<string, DatasetCellValue>> = filteredLogs.map((log) => {
-    const revKey = `${log.roleId}|${log.outlet}|${log.day}|${log.taskKey || log.actionType}`;
-    const revisiKe = (revisionCountMap.get(revKey) || 0) + 1;
-    revisionCountMap.set(revKey, revisiKe);
-    return {
-      log_id: log.id,
-      client_ts: log.clientTs,
-      tanggal_input_wib: toWibIsoDate(log.clientTs),
-      jam_input_wib: toWibTimeString(log.clientTs),
-      role_id: log.roleId,
-      role_label: log.roleLabel,
-      action_type: log.actionType,
-      user_email: log.userEmail,
-      user_name: log.userName,
-      user_role: log.userRole,
-      pic: log.pic,
-      outlet: log.outlet,
-      tanggal_kerja: log.day,
-      bulan_kerja: log.day ? log.day.slice(0, 7) : '',
-      task_key: log.taskKey || '',
-      nilai_lama: log.prevDate || '',
-      nilai_baru: log.newDate || '',
-      catatan_lama: log.prevNote || '',
-      catatan_baru: log.newNote || '',
-      aksi: log.action || '',
-      revisi_ke: revisiKe,
-      item_count: Number(log.itemCount || 1),
-      details: log.details,
-    };
-  });
 
   // ==================== 7. fact_saved_record ====================
   const factSavedRecordRows: Array<Record<string, DatasetCellValue>> = savedRecords
@@ -644,9 +806,9 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
         sumber: isFromLeave ? 'CUTI_APPROVED' : 'MASTER_ADJUSTMENT',
         role_id: rId,
         role_label: cfg.label,
+        scope: adj.scope,
         type: adj.type,
         type_label: DAY_ADJUSTMENT_TYPE_LABELS[adj.type] || adj.type,
-        scope: adj.scope,
         pic: adj.scope === 'person' ? adj.pic || '' : 'SEMUA_PIC',
         date_from: adj.dateFrom,
         date_to: adj.dateTo,
@@ -706,7 +868,7 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
 
       for (const pic of targetPics) {
         if (picFilter !== 'ALL' && pic !== picFilter) continue;
-        const effResp = getEffectiveAssignResponse(evt, pic);
+        const effResp = getEffectiveAssignResponse(evt, pic, d);
         const returnTime = effResp.returnTime || '';
         const durasi = calcDurationMinutes(evt.startTime, returnTime);
         const visitRecord = divWs?.visit?.[`${pic}|${d}`];
@@ -747,7 +909,7 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
       if (picFilter !== 'ALL' && pic !== picFilter) continue;
       const roleCfg = roleConfigs[assignRole];
       const roleWs = allWorkspaces[assignRole];
-      const effResp = getEffectiveAssignResponse(evt, pic);
+      const effResp = getEffectiveAssignResponse(evt, pic, d);
       const returnTime = effResp.returnTime || '';
       const durasi = calcDurationMinutes(evt.startTime, returnTime);
       const visitRecord = pic ? roleWs?.visit?.[`${pic}|${d}`] : undefined;
@@ -798,6 +960,562 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
       active: acc.active ? 1 : 0,
     }));
 
+  // ==================== 13. fact_kpi_periode_pic (K1 + K2 + K4 + K5) ====================
+  const firstEvalDay = evalDays[0] || '';
+  const prevEvalDays =
+    firstEvalDay && evalDays.length > 0
+      ? baseWorkingDays.filter((d) => d < firstEvalDay).slice(-evalDays.length)
+      : [];
+
+  const factKpiPeriodePicRows: Array<Record<string, DatasetCellValue>> = [];
+  const factCakupanOutletRows: Array<Record<string, DatasetCellValue>> = [];
+
+  for (const rId of targetRoles) {
+    const cfg = roleConfigs[rId];
+    const ws = allWorkspaces[rId];
+    if (!cfg || !ws) continue;
+
+    // Role-wide total slots for workload share (K4)
+    const allRolePersons = getPersonList(cfg.outlets);
+    const rawSlotsByPerson = new Map<string, number>();
+    let roleTotalActiveSlots = 0;
+    for (const p of allRolePersons) {
+      const pOutlets = cfg.outlets.filter((o) => o.person === p);
+      let pSlots = 0;
+      for (const d of evalDays) {
+        if (getAdjustmentForPersonDay(cfg.dayAdjustments, p, d)) continue;
+        pSlots += pOutlets.length * getActiveTasksForDay(cfg.tasks, d).length;
+      }
+      rawSlotsByPerson.set(p, pSlots);
+      roleTotalActiveSlots += pSlots;
+    }
+    const avgRolePersonSlots =
+      allRolePersons.length > 0 ? roleTotalActiveSlots / allRolePersons.length : 0;
+
+    const scopedPersons = allRolePersons.filter((p) => picFilter === 'ALL' || p === picFilter);
+    for (const person of scopedPersons) {
+      const picOutlets = cfg.outlets
+        .filter(
+          (o) => o.person === person && (outletFilter === 'ALL' || o.code === outletFilter)
+        )
+        .map((o) => o.code);
+      if (picOutlets.length === 0) continue;
+
+      let effDays = 0;
+      let adjDays = 0;
+      let totalSlot = 0;
+      let slotUpdate = 0;
+      let slotPending = 0;
+      let slotBlank = 0;
+      let sumSelisih = 0;
+      let pendingKritis7Plus = 0;
+      let ownCount = 0;
+      let sameDayCount = 0;
+      let backfillCount = 0;
+      const windowCounts: Record<string, number> = {};
+
+      for (const d of evalDays) {
+        if (getAdjustmentForPersonDay(cfg.dayAdjustments, person, d)) {
+          adjDays += 1;
+          continue;
+        }
+        effDays += 1;
+        const activeTasks = getActiveTasksForDay(cfg.tasks, d);
+        for (const outlet of picOutlets) {
+          for (const t of activeTasks) {
+            const c = calcTask(ws, baseWorkingDays, cfg.tasks, outlet, d, t.key, today);
+            totalSlot += 1;
+            sumSelisih += c.pm;
+            if (c.pend) slotPending += 1;
+            else slotUpdate += 1;
+            if (!c.d) slotBlank += 1;
+            if (c.source === 'own' && c.ts) {
+              ownCount += 1;
+              const tsDate = toWibIsoDate(c.ts);
+              const tsTime = toWibTimeString(c.ts);
+              const win = classifyWibInputWindow(tsTime);
+              if (win !== 'BELUM_INPUT') {
+                windowCounts[win] = (windowCounts[win] || 0) + 1;
+              }
+              const jeda = c.sourceDay && tsDate ? diffWorkingDays(tsDate, c.sourceDay) : 0;
+              if (jeda === 0) sameDayCount += 1;
+              if ((c.backfillDays || 0) > 0 || jeda > 0) backfillCount += 1;
+            }
+          }
+        }
+      }
+
+      // Count critical pending (>=7 streak) from factTaskRows for this PIC on maxEvalDay (or across evalDays)
+      for (const tr of factTaskRows) {
+        if (tr.role_id === rId && tr.pic === person && tr.tanggal === maxEvalDay) {
+          if (Number(tr.streak_pending || 0) >= 7) pendingKritis7Plus += 1;
+        }
+      }
+
+      // Previous period comparison (K5)
+      let prevTotalSlot = 0;
+      let prevSlotUpdate = 0;
+      let prevSumSelisih = 0;
+      let prevKunjungan = 0;
+      for (const pd of prevEvalDays) {
+        const pv = ws.visit[`${person}|${pd}`];
+        const pvEntries = getCountableVisitEntries(pv).filter(
+          (e) => outletFilter === 'ALL' || (e.outlet || '') === outletFilter
+        );
+        prevKunjungan += pvEntries.length;
+        if (getAdjustmentForPersonDay(cfg.dayAdjustments, person, pd)) continue;
+        const activeTasks = getActiveTasksForDay(cfg.tasks, pd);
+        for (const outlet of picOutlets) {
+          for (const t of activeTasks) {
+            const c = calcTask(ws, baseWorkingDays, cfg.tasks, outlet, pd, t.key, today);
+            prevTotalSlot += 1;
+            prevSumSelisih += c.pm;
+            if (!c.pend) prevSlotUpdate += 1;
+          }
+        }
+      }
+
+      let curKunjungan = 0;
+      let curVisitMins = 0;
+      for (const d of evalDays) {
+        const v = ws.visit[`${person}|${d}`];
+        const entries = getCountableVisitEntries(v).filter(
+          (e) => outletFilter === 'ALL' || (e.outlet || '') === outletFilter
+        );
+        curKunjungan += entries.length;
+        for (const e of entries) {
+          curVisitMins += calcDurationMinutes(e.f, e.t);
+        }
+      }
+
+      const compliancePct =
+        totalSlot > 0 ? Number(((slotUpdate / totalSlot) * 100).toFixed(2)) : 0;
+      const prevCompliancePct =
+        prevTotalSlot > 0 ? Number(((prevSlotUpdate / prevTotalSlot) * 100).toFixed(2)) : 0;
+      const deltaCompliancePct =
+        prevTotalSlot > 0 ? Number((compliancePct - prevCompliancePct).toFixed(2)) : 0;
+
+      const avgSelisih = totalSlot > 0 ? Number((sumSelisih / totalSlot).toFixed(4)) : 0;
+      const prevAvgSelisih =
+        prevTotalSlot > 0 ? Number((prevSumSelisih / prevTotalSlot).toFixed(4)) : 0;
+      const deltaAvgSelisih =
+        prevTotalSlot > 0 ? Number((avgSelisih - prevAvgSelisih).toFixed(4)) : 0;
+
+      const resolvedList = picResolvedEpisodes.get(`${rId}|${person}`) || [];
+      const mttrHari =
+        resolvedList.length > 0
+          ? Number(
+              (resolvedList.reduce((s, x) => s + x, 0) / resolvedList.length).toFixed(2)
+            )
+          : 0;
+
+      const sameDayPct = ownCount > 0 ? Number(((sameDayCount / ownCount) * 100).toFixed(2)) : 0;
+      const backfillPct = ownCount > 0 ? Number(((backfillCount / ownCount) * 100).toFixed(2)) : 0;
+
+      let totalRevisi = 0;
+      let totalMundur = 0;
+      for (const lr of factInputLogRows) {
+        if (
+          lr.role_id === rId &&
+          String(lr.pic).trim().toUpperCase() === person.trim().toUpperCase()
+        ) {
+          if (Number(lr.revisi_ke || 1) > 1 || lr.aksi === 'edit') totalRevisi += 1;
+          if (Number(lr.is_mundur_tanggal || 0) === 1) totalMundur += 1;
+        }
+      }
+
+      const dominantWindow =
+        Object.entries(windowCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || 'BELUM_INPUT';
+
+      const fullPicSlots = rawSlotsByPerson.get(person) || totalSlot;
+      const workloadSharePct =
+        roleTotalActiveSlots > 0
+          ? Number(((fullPicSlots / roleTotalActiveSlots) * 100).toFixed(2))
+          : 0;
+      const workloadIdx =
+        avgRolePersonSlots > 0 ? Number((fullPicSlots / avgRolePersonSlots).toFixed(2)) : 1;
+      const workloadBonus = Math.max(-8, Math.min(8, (workloadIdx - 1) * 8));
+      const workloadAdjustedKpi = Number(
+        Math.max(0, Math.min(100, compliancePct + (totalSlot > 0 ? workloadBonus : 0))).toFixed(2)
+      );
+
+      const trenPerforma =
+        prevTotalSlot === 0
+          ? 'AWAL_PERIODE'
+          : deltaCompliancePct >= 2
+            ? 'NAIK'
+            : deltaCompliancePct <= -2
+              ? 'TURUN'
+              : 'STABIL';
+
+      factKpiPeriodePicRows.push({
+        role_id: rId,
+        role_label: cfg.label,
+        pic: person,
+        periode_mulai: evalDays[0] || effFrom || '',
+        periode_selesai: maxEvalDay || effTo || '',
+        jumlah_outlet: picOutlets.length,
+        hari_kerja_efektif: effDays,
+        hari_cuti_off: adjDays,
+        total_slot: totalSlot,
+        workload_share_pct: workloadSharePct,
+        workload_index: workloadIdx,
+        slot_update: slotUpdate,
+        slot_pending: slotPending,
+        slot_blank: slotBlank,
+        compliance_pct: compliancePct,
+        prev_compliance_pct: prevCompliancePct,
+        delta_compliance_pct: deltaCompliancePct,
+        avg_selisih: avgSelisih,
+        prev_avg_selisih: prevAvgSelisih,
+        delta_avg_selisih: deltaAvgSelisih,
+        mttr_hari_kerja: mttrHari,
+        pending_kritis_7plus: pendingKritis7Plus,
+        same_day_input_pct: sameDayPct,
+        backfill_pct: backfillPct,
+        total_revisi: totalRevisi,
+        mundur_tanggal_count: totalMundur,
+        jam_input_dominan: dominantWindow,
+        total_kunjungan: curKunjungan,
+        prev_kunjungan: prevKunjungan,
+        delta_kunjungan: curKunjungan - prevKunjungan,
+        durasi_kunjungan_menit: curVisitMins,
+        workload_adjusted_kpi: workloadAdjustedKpi,
+        tren_performa: trenPerforma,
+      });
+    }
+
+    // ==================== 14. fact_cakupan_kunjungan_outlet (K1 + K3 + K5) ====================
+    const scopedOutlets = cfg.outlets.filter(
+      (o) =>
+        (picFilter === 'ALL' || o.person === picFilter) &&
+        (outletFilter === 'ALL' || o.code === outletFilter)
+    );
+
+    for (const { code: outlet, person } of scopedOutlets) {
+      let totalSlot = 0;
+      let slotPending = 0;
+      let slotUpdate = 0;
+      const dailyPendingCount = new Map<string, number>();
+
+      for (const d of evalDays) {
+        if (getAdjustmentForPersonDay(cfg.dayAdjustments, person, d)) continue;
+        let pendToday = 0;
+        for (const t of getActiveTasksForDay(cfg.tasks, d)) {
+          const c = calcTask(ws, baseWorkingDays, cfg.tasks, outlet, d, t.key, today);
+          totalSlot += 1;
+          if (c.pend) {
+            slotPending += 1;
+            pendToday += 1;
+          } else {
+            slotUpdate += 1;
+          }
+        }
+        dailyPendingCount.set(d, pendToday);
+      }
+
+      let prevSlot = 0;
+      let prevUpd = 0;
+      for (const pd of prevEvalDays) {
+        if (getAdjustmentForPersonDay(cfg.dayAdjustments, person, pd)) continue;
+        for (const t of getActiveTasksForDay(cfg.tasks, pd)) {
+          const c = calcTask(ws, baseWorkingDays, cfg.tasks, outlet, pd, t.key, today);
+          prevSlot += 1;
+          if (!c.pend) prevUpd += 1;
+        }
+      }
+
+      // Scan visits in period & historical last visit up to maxEvalDay
+      let visitCount = 0;
+      let visitMins = 0;
+      const visitDaysInEval: string[] = [];
+      for (const d of evalDays) {
+        const v = ws.visit[`${person}|${d}`];
+        const matching = getCountableVisitEntries(v).filter(
+          (e) => (e.outlet || '').toUpperCase() === outlet.toUpperCase()
+        );
+        if (matching.length > 0) {
+          visitCount += matching.length;
+          visitDaysInEval.push(d);
+          for (const e of matching) {
+            visitMins += calcDurationMinutes(e.f, e.t);
+          }
+        }
+      }
+
+      let lastVisitDate = '';
+      for (const d of allDaysUpToMax) {
+        const v = ws.visit[`${person}|${d}`];
+        const hasMatch = getCountableVisitEntries(v).some(
+          (e) => (e.outlet || '').toUpperCase() === outlet.toUpperCase()
+        );
+        if (hasMatch) lastVisitDate = d;
+      }
+
+      const daysSinceLastVisit =
+        lastVisitDate && maxEvalDay
+          ? diffWorkingDays(maxEvalDay, lastVisitDate)
+          : evalDays.length;
+
+      // H-1 vs H+1 pending impact around visit days (K3)
+      const activeEvalDaysForPerson = evalDays.filter((d) => dailyPendingCount.has(d));
+      const h1Deltas: number[] = [];
+      for (const vDay of visitDaysInEval) {
+        const idx = activeEvalDaysForPerson.indexOf(vDay);
+        if (idx < 0) continue;
+        const prevDay = idx > 0 ? activeEvalDaysForPerson[idx - 1] : vDay;
+        const nextDay =
+          idx < activeEvalDaysForPerson.length - 1 ? activeEvalDaysForPerson[idx + 1] : vDay;
+        const beforePend = dailyPendingCount.get(prevDay) ?? 0;
+        const afterPend = dailyPendingCount.get(nextDay) ?? 0;
+        h1Deltas.push(afterPend - beforePend);
+      }
+      const avgH1Delta =
+        h1Deltas.length > 0
+          ? Number((h1Deltas.reduce((s, x) => s + x, 0) / h1Deltas.length).toFixed(2))
+          : 0;
+
+      const compliancePct =
+        totalSlot > 0 ? Number(((slotUpdate / totalSlot) * 100).toFixed(2)) : 0;
+      const prevCompliancePct =
+        prevSlot > 0 ? Number(((prevUpd / prevSlot) * 100).toFixed(2)) : 0;
+      const deltaCompliancePct =
+        prevSlot > 0 ? Number((compliancePct - prevCompliancePct).toFixed(2)) : 0;
+
+      const outletKey = `${rId}|${outlet}`;
+      const maxStreak = outletMaxStreakEval.get(outletKey) || 0;
+      const resolvedOutlet = outletResolvedEpisodes.get(outletKey) || [];
+      const outletMttr =
+        resolvedOutlet.length > 0
+          ? Number(
+              (resolvedOutlet.reduce((s, x) => s + x, 0) / resolvedOutlet.length).toFixed(2)
+            )
+          : 0;
+      const rasioMenitPending =
+        slotPending > 0 ? Number((visitMins / slotPending).toFixed(2)) : visitMins;
+
+      factCakupanOutletRows.push({
+        role_id: rId,
+        role_label: cfg.label,
+        outlet,
+        pic: person,
+        total_slot: totalSlot,
+        slot_pending: slotPending,
+        compliance_pct: compliancePct,
+        prev_compliance_pct: prevCompliancePct,
+        delta_compliance_pct: deltaCompliancePct,
+        max_streak_pending: maxStreak,
+        aging_terparah: classifyAgingBucket(maxStreak > 0, maxStreak),
+        mttr_hari_kerja: outletMttr,
+        jumlah_kunjungan: visitCount,
+        total_durasi_menit: visitMins,
+        tgl_kunjungan_terakhir: lastVisitDate,
+        hari_sejak_kunjungan: daysSinceLastVisit,
+        blind_spot_flag: visitCount === 0 ? 1 : 0,
+        rasio_menit_per_pending: rasioMenitPending,
+        dampak_h1_pending_delta: avgH1Delta,
+      });
+    }
+  }
+
+  // ==================== 15. fact_rekonsiliasi_anomali (K6 + K2) ====================
+  const factAnomaliRows: Array<Record<string, DatasetCellValue>> = [];
+  const seenAnomaliKeys = new Set<string>();
+  const pushAnomali = (row: {
+    key: string;
+    tanggal: string;
+    role_id: string;
+    role_label: string;
+    pic: string;
+    outlet: string;
+    jenis_anomali: string;
+    tingkat_keparahan: 'TINGGI' | 'SEDANG';
+    referensi: string;
+    detail_anomali: string;
+  }) => {
+    if (seenAnomaliKeys.has(row.key)) return;
+    seenAnomaliKeys.add(row.key);
+    factAnomaliRows.push({
+      anomali_id: row.key,
+      tanggal: row.tanggal,
+      bulan: row.tanggal ? row.tanggal.slice(0, 7) : '',
+      role_id: row.role_id,
+      role_label: row.role_label,
+      pic: row.pic,
+      outlet: row.outlet,
+      jenis_anomali: row.jenis_anomali,
+      tingkat_keparahan: row.tingkat_keparahan,
+      referensi: row.referensi,
+      detail_anomali: row.detail_anomali,
+    });
+  };
+
+  // (a) Assign Kalender anomalies: completed without visit OR overdue assigned without returnTime
+  for (const ar of factAssignRows) {
+    const d = String(ar.tanggal || '');
+    if (!d || d > today) continue;
+    const status = String(ar.status_assign || '');
+    const hasVisit = Number(ar.tercatat_kunjungan || 0) === 1;
+    if (status === 'completed' && !hasVisit) {
+      pushAnomali({
+        key: `asg_novisit_${ar.event_id}_${d}_${ar.pic}`,
+        tanggal: d,
+        role_id: String(ar.role_id),
+        role_label: String(ar.role_label),
+        pic: String(ar.pic),
+        outlet: String(ar.outlet || '-'),
+        jenis_anomali: 'ASSIGN_TANPA_KUNJUNGAN',
+        tingkat_keparahan: 'TINGGI',
+        referensi: String(ar.judul_tugas || ar.event_id),
+        detail_anomali: `Assign berstatus SELESAI (pulang ${ar.jam_pulang || '-'}) tetapi tidak tercatat di Kunjungan outlet ${ar.outlet || '-'}.`,
+      });
+    } else if (status === 'assigned' && d < today) {
+      pushAnomali({
+        key: `asg_overdue_${ar.event_id}_${d}_${ar.pic}`,
+        tanggal: d,
+        role_id: String(ar.role_id),
+        role_label: String(ar.role_label),
+        pic: String(ar.pic),
+        outlet: String(ar.outlet || '-'),
+        jenis_anomali: 'ASSIGN_BELUM_LAPOR_PULANG',
+        tingkat_keparahan: 'TINGGI',
+        referensi: String(ar.judul_tugas || ar.event_id),
+        detail_anomali: `Tanggal penugasan (${d}) sudah lewat namun PIC belum mengisi jam pulang atau alasan batal.`,
+      });
+    }
+  }
+
+  // (b) Overlapping visit intervals & manual visits without returnTime + own workspace input during Cuti/Off
+  for (const rId of targetRoles) {
+    const cfg = roleConfigs[rId];
+    const ws = allWorkspaces[rId];
+    if (!cfg || !ws) continue;
+    const persons = getPersonList(cfg.outlets).filter(
+      (p) => picFilter === 'ALL' || p === picFilter
+    );
+
+    for (const d of evalDays) {
+      for (const person of persons) {
+        const v = ws.visit[`${person}|${d}`];
+        const allEntries = getVisitEntries(v).filter(
+          (e) => outletFilter === 'ALL' || (e.outlet || '') === outletFilter
+        );
+
+        // Missing return time on past manual visit
+        if (d < today) {
+          allEntries.forEach((e, idx) => {
+            if (!e.assignEventId && e.f && !e.t) {
+              pushAnomali({
+                key: `visit_noret_${rId}_${person}_${d}_${e.id || idx}`,
+                tanggal: d,
+                role_id: rId,
+                role_label: cfg.label,
+                pic: person,
+                outlet: e.outlet || '-',
+                jenis_anomali: 'KUNJUNGAN_TANPA_JAM_PULANG',
+                tingkat_keparahan: 'SEDANG',
+                referensi: `Mulai ${e.f}`,
+                detail_anomali: `Kunjungan manual mulai ${e.f} WIB di ${e.outlet || '(tanpa outlet)'} belum diisi jam pulang.`,
+              });
+            }
+          });
+        }
+
+        // Overlapping visit intervals on same day
+        const timed = allEntries.filter((e) => e.f && e.t && e.t > e.f);
+        for (let i = 0; i < timed.length; i++) {
+          for (let j = i + 1; j < timed.length; j++) {
+            const a = timed[i];
+            const b = timed[j];
+            if (a.f < b.t && b.f < a.t) {
+              pushAnomali({
+                key: `visit_overlap_${rId}_${person}_${d}_${i}_${j}`,
+                tanggal: d,
+                role_id: rId,
+                role_label: cfg.label,
+                pic: person,
+                outlet: `${a.outlet || '-'} & ${b.outlet || '-'}`,
+                jenis_anomali: 'JAM_KUNJUNGAN_BENTROK',
+                tingkat_keparahan: 'TINGGI',
+                referensi: `${a.f}-${a.t} vs ${b.f}-${b.t}`,
+                detail_anomali: `Jadwal kunjungan bentrok pada hari yang sama: ${a.outlet || '-'} (${a.f}–${a.t}) bertabrakan dengan ${b.outlet || '-'} (${b.f}–${b.t}).`,
+              });
+            }
+          }
+        }
+
+        // Non-admin workspace entry submitted while PIC is on personal Cuti/Off
+        const picOutlets = cfg.outlets
+          .filter(
+            (o) => o.person === person && (outletFilter === 'ALL' || o.code === outletFilter)
+          )
+          .map((o) => o.code);
+        for (const outlet of picOutlets) {
+          for (const t of cfg.tasks) {
+            const rawEnt = ws.ent[outlet]?.[`${d}|${t.key}`];
+            if (!rawEnt || rawEnt.byAdmin || !rawEnt.ts) continue;
+            const tsDate = toWibIsoDate(rawEnt.ts);
+            const onLeaveDay = isPicPersonalLeaveOnDate(rId, person, d);
+            const onLeaveSubmit = isPicPersonalLeaveOnDate(rId, person, tsDate);
+            if (onLeaveDay || onLeaveSubmit) {
+              pushAnomali({
+                key: `cuti_ent_${rId}_${outlet}_${d}_${t.key}`,
+                tanggal: onLeaveDay ? d : tsDate,
+                role_id: rId,
+                role_label: cfg.label,
+                pic: person,
+                outlet,
+                jenis_anomali: 'INPUT_SAAT_CUTI_OFF',
+                tingkat_keparahan: 'SEDANG',
+                referensi: t.label,
+                detail_anomali: `Terdapat input tugas "${t.label}" (jam ${toWibTimeString(rawEnt.ts)} WIB) saat PIC tercatat status Cuti/Off.`,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // (c) Log-based anomalies: backward date edits & input during Cuti/Off
+  for (const lr of factInputLogRows) {
+    if (Number(lr.is_mundur_tanggal || 0) === 1) {
+      pushAnomali({
+        key: `mundur_${lr.log_id}`,
+        tanggal: String(lr.tanggal_kerja || lr.tanggal_input_wib),
+        role_id: String(lr.role_id),
+        role_label: String(lr.role_label),
+        pic: String(lr.pic),
+        outlet: String(lr.outlet),
+        jenis_anomali: 'MUNDUR_TANGGAL_UPDATE',
+        tingkat_keparahan: 'SEDANG',
+        referensi: String(lr.task_key || lr.action_type),
+        detail_anomali: `Tanggal update dimundurkan dari ${lr.nilai_lama} menjadi ${lr.nilai_baru} oleh ${lr.user_name} (${lr.jam_input_wib} WIB).`,
+      });
+    }
+    if (Number(lr.is_input_saat_cuti || 0) === 1) {
+      pushAnomali({
+        key: `cuti_log_${lr.log_id}`,
+        tanggal: String(lr.tanggal_kerja || lr.tanggal_input_wib),
+        role_id: String(lr.role_id),
+        role_label: String(lr.role_label),
+        pic: String(lr.pic),
+        outlet: String(lr.outlet),
+        jenis_anomali: 'INPUT_SAAT_CUTI_OFF',
+        tingkat_keparahan: 'SEDANG',
+        referensi: String(lr.action_type),
+        detail_anomali: `Aktivitas ${lr.action_type} tercatat oleh ${lr.user_name} pada saat jadwal Cuti/Off (${lr.details}).`,
+      });
+    }
+  }
+
+  factAnomaliRows.sort(
+    (a, b) =>
+      String(b.tanggal).localeCompare(String(a.tanggal)) ||
+      String(a.tingkat_keparahan).localeCompare(String(b.tingkat_keparahan)) ||
+      String(a.pic).localeCompare(String(b.pic))
+  );
+
   const metaById = Object.fromEntries(DATASET_TABLE_DEFINITIONS.map((d) => [d.id, d])) as Record<
     DatasetTableId,
     DatasetTableMeta
@@ -836,6 +1554,9 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
         'sumber_hari',
         'by_admin',
         'keterangan',
+        'aging_bucket',
+        'input_window_wib',
+        'is_same_day_input',
       ],
       rows: factTaskRows,
     },
@@ -864,8 +1585,105 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
         'backfill_slot',
         'visit_ok',
         'jumlah_kunjungan',
+        'first_input_wib',
+        'last_input_wib',
+        'same_day_slot',
+        'on_time_input_pct',
+        'revisi_count',
+        'mundur_tanggal_count',
+        'workload_index',
       ],
       rows: factPicRows,
+    },
+    fact_kpi_periode_pic: {
+      id: 'fact_kpi_periode_pic',
+      label: 'fact_kpi_periode_pic',
+      group: 'fact',
+      description: metaById.fact_kpi_periode_pic.description,
+      columns: [
+        'role_id',
+        'role_label',
+        'pic',
+        'periode_mulai',
+        'periode_selesai',
+        'jumlah_outlet',
+        'hari_kerja_efektif',
+        'hari_cuti_off',
+        'total_slot',
+        'workload_share_pct',
+        'workload_index',
+        'slot_update',
+        'slot_pending',
+        'slot_blank',
+        'compliance_pct',
+        'prev_compliance_pct',
+        'delta_compliance_pct',
+        'avg_selisih',
+        'prev_avg_selisih',
+        'delta_avg_selisih',
+        'mttr_hari_kerja',
+        'pending_kritis_7plus',
+        'same_day_input_pct',
+        'backfill_pct',
+        'total_revisi',
+        'mundur_tanggal_count',
+        'jam_input_dominan',
+        'total_kunjungan',
+        'prev_kunjungan',
+        'delta_kunjungan',
+        'durasi_kunjungan_menit',
+        'workload_adjusted_kpi',
+        'tren_performa',
+      ],
+      rows: factKpiPeriodePicRows,
+    },
+    fact_cakupan_kunjungan_outlet: {
+      id: 'fact_cakupan_kunjungan_outlet',
+      label: 'fact_cakupan_kunjungan_outlet',
+      group: 'fact',
+      description: metaById.fact_cakupan_kunjungan_outlet.description,
+      columns: [
+        'role_id',
+        'role_label',
+        'outlet',
+        'pic',
+        'total_slot',
+        'slot_pending',
+        'compliance_pct',
+        'prev_compliance_pct',
+        'delta_compliance_pct',
+        'max_streak_pending',
+        'aging_terparah',
+        'mttr_hari_kerja',
+        'jumlah_kunjungan',
+        'total_durasi_menit',
+        'tgl_kunjungan_terakhir',
+        'hari_sejak_kunjungan',
+        'blind_spot_flag',
+        'rasio_menit_per_pending',
+        'dampak_h1_pending_delta',
+      ],
+      rows: factCakupanOutletRows,
+    },
+    fact_rekonsiliasi_anomali: {
+      id: 'fact_rekonsiliasi_anomali',
+      label: 'fact_rekonsiliasi_anomali',
+      group: 'fact',
+      description: metaById.fact_rekonsiliasi_anomali.description,
+      columns: [
+        'anomali_id',
+        'tanggal',
+        'bulan',
+        'role_id',
+        'role_label',
+        'pic',
+        'outlet',
+        'jenis_anomali',
+        'tingkat_keparahan',
+        'referensi',
+        'detail_anomali',
+      ],
+      rows: factAnomaliRows,
     },
     fact_kunjungan: {
       id: 'fact_kunjungan',
@@ -920,6 +1738,9 @@ export function buildDataset(params: BuildDatasetParams): BuiltDataset {
         'revisi_ke',
         'item_count',
         'details',
+        'input_window_wib',
+        'is_mundur_tanggal',
+        'is_input_saat_cuti',
       ],
       rows: factInputLogRows,
     },

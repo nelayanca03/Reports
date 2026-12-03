@@ -266,23 +266,6 @@ export function useAuthAndRoleData() {
       }
     }
 
-    const saWsPath = 'roleWorkspaces/stock_accounting';
-    const saWsRef = doc(db, 'roleWorkspaces', 'stock_accounting');
-    try {
-      const wsSnap = await getDoc(saWsRef);
-      if (!wsSnap.exists()) {
-        await setDoc(saWsRef, {
-          roleId: 'stock_accounting',
-          ent: legacy?.ent || {},
-          visit: legacy?.visit || {},
-          updatedAt: serverTimestamp(),
-          updatedBy: user.uid,
-        });
-      }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, saWsPath);
-    }
-
     const flowPath = 'appSettings/leaveApprovalFlow';
     const flowRef = doc(db, 'appSettings', 'leaveApprovalFlow');
     try {

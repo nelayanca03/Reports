@@ -12,7 +12,6 @@ import {
   Database,
   Download,
   Eye,
-  FileCode,
   FileJson,
   FileSpreadsheet,
   FileText,
@@ -40,11 +39,11 @@ import {
   EXPORT_REPORT_OPTIONS,
   ExportPeriod,
   ExportReportId,
+  ReportStatusFilter,
   buildExportReport,
   buildMonthOptions,
   buildWeekOptions,
   reportTableToCsv,
-  reportTableToJson,
   reportTableToTsv,
 } from '../utils/exportReports';
 import { XlsxSheetInput, downloadXlsxWorkbook } from '../utils/exportXlsx';
@@ -160,10 +159,8 @@ function buildReportDirectoryRows(activeMonthLabel: string, roleLabel: string): 
       id: 'harian',
       title: 'Laporan Harian',
       items: [
-        toReportItem('Laporan Harian', 'harian_pending'),
-        toReportItem('Laporan Harian', 'harian_belum_input'),
+        toReportItem('Laporan Harian', 'harian_operasional'),
         toReportItem('Laporan Harian', 'harian_pic_summary'),
-        toReportItem('Laporan Harian', 'harian_detail'),
         toReportItem('Laporan Harian', 'harian_backfill_rapel'),
         toReportItem('Laporan Harian', 'harian_audit_log'),
       ],
@@ -172,24 +169,22 @@ function buildReportDirectoryRows(activeMonthLabel: string, roleLabel: string): 
       id: 'mingguan',
       title: 'Laporan Mingguan',
       items: [
-        toReportItem('Laporan Mingguan', 'mingguan_matrix'),
         toReportItem('Laporan Mingguan', 'mingguan_outlet_health'),
         toReportItem('Laporan Mingguan', 'mingguan_visit'),
-        toReportItem('Laporan Mingguan', 'mingguan_leaderboard'),
       ],
     },
     {
       id: 'bulanan',
-      title: 'Laporan Bulanan',
+      title: 'Laporan Periodik (Minggu / Bulan / Range)',
       items: [
-        toReportItem('Laporan Bulanan', 'bulanan_kpi'),
-        toReportItem('Laporan Bulanan', 'bulanan_all_tasks'),
-        toReportItem('Laporan Bulanan', 'bulanan_matrix_kalender'),
-        toReportItem('Laporan Bulanan', 'bulanan_sla_task'),
-        toReportItem('Laporan Bulanan', 'bulanan_visit_category'),
-        toReportItem('Laporan Bulanan', 'bulanan_cuti_adjustment'),
-        toReportItem('Laporan Bulanan', 'bulanan_assign_realisasi'),
-        toReportItem('Laporan Bulanan', 'bulanan_saved_records'),
+        toReportItem('Laporan Periodik', 'bulanan_kpi'),
+        toReportItem('Laporan Periodik', 'bulanan_matrix_kalender'),
+        toReportItem('Laporan Periodik', 'bulanan_all_tasks'),
+        toReportItem('Laporan Periodik', 'bulanan_sla_task'),
+        toReportItem('Laporan Periodik', 'bulanan_visit_category'),
+        toReportItem('Laporan Periodik', 'bulanan_cuti_adjustment'),
+        toReportItem('Laporan Periodik', 'bulanan_assign_realisasi'),
+        toReportItem('Laporan Periodik', 'bulanan_saved_records'),
       ],
     },
     {
@@ -208,17 +203,17 @@ function buildReportDirectoryRows(activeMonthLabel: string, roleLabel: string): 
           id: 'tool:dataset',
           kind: 'dataset',
           category: 'Dataset & Cadangan',
-          label: 'Dataset Star-Schema (12 Tabel)',
+          label: 'Dataset Star-Schema (15 Tabel)',
           description:
-            'Unduh Workbook XLSX Multi-Sheet, Paket ZIP CSV, JSON, atau Salin TSV untuk Excel, Power BI, Looker Studio, atau Python.',
+            'Unduh Workbook XLSX Multi-Sheet, Paket ZIP CSV, atau Salin TSV untuk Excel, Power BI, Looker Studio, atau Python.',
         },
         {
           id: 'tool:executive_bundle',
           kind: 'executive_bundle',
           category: 'Dataset & Cadangan',
-          label: 'Unduh Paket Eksekutif (.xlsx 7 Sheet)',
+          label: 'Unduh Paket Eksekutif (.xlsx 9 Sheet)',
           description:
-            '1-Klik bundel KPI PIC, Semua Tugas, Matriks Kalender, Analisis SLA Tugas, Frekuensi Kunjungan, Cuti & Assign Kalender.',
+            '1-Klik bundel KPI PIC, Semua Tugas, Matriks Kalender, SLA Tugas, Kunjungan, Cuti, Assign Kalender, Aging/MTTR & Rekonsiliasi Anomali.',
         },
         {
           id: 'tool:backup',
@@ -248,37 +243,30 @@ function buildReportDirectoryRows(activeMonthLabel: string, roleLabel: string): 
 
   const analyticsRow: DirectoryCategory[] = [
     {
-      id: 'ml_action',
-      title: 'Tren & Action Plan',
+      id: 'analitik_audit',
+      title: 'Analitik Kepatuhan & Audit',
       items: [
-        toMlItem('Tren & Action Plan', 'action_plan', 'Auto-Action List & Briefing Prioritas'),
-        toMlItem('Tren & Action Plan', 'period_trend', 'Tren Performa Lintas Periode'),
+        toReportItem('Analitik Kepatuhan & Audit', 'analitik_aging_mttr'),
+        toReportItem('Analitik Kepatuhan & Audit', 'analitik_disiplin_input'),
+        toReportItem('Analitik Kepatuhan & Audit', 'analitik_cakupan_kunjungan'),
+        toReportItem('Analitik Kepatuhan & Audit', 'audit_rekonsiliasi_anomali'),
       ],
     },
     {
-      id: 'ml_risk',
-      title: 'Prediksi Risiko',
+      id: 'ml_action_risk',
+      title: 'Action Plan & Prediksi Risiko',
       items: [
-        toMlItem('Prediksi Risiko', 'risk_forecast', 'Prediksi Risiko PENDING'),
-        toMlItem('Prediksi Risiko', 'eom_readiness', 'Kesiapan Closing Akhir Bulan (EOM)'),
-        toMlItem('Prediksi Risiko', 'dependency_bottleneck', 'Deteksi Efek Domino Antar Tugas'),
+        toMlItem('Action Plan & Prediksi Risiko', 'action_plan', 'Auto-Action List & Briefing Prioritas'),
+        toMlItem('Action Plan & Prediksi Risiko', 'risk_forecast', 'Prediksi Risiko PENDING'),
+        toMlItem('Action Plan & Prediksi Risiko', 'eom_readiness', 'Kesiapan Closing Akhir Bulan (EOM)'),
       ],
     },
     {
-      id: 'ml_performance',
-      title: 'Performa PIC & Outlet',
+      id: 'ml_kpi_visit',
+      title: 'Target KPI & Kunjungan',
       items: [
-        toMlItem('Performa PIC & Outlet', 'backfill_anomaly', 'Deteksi Anomali & Pola Backfill'),
-        toMlItem('Performa PIC & Outlet', 'outlet_clustering', 'Klasterisasi Kesehatan Outlet (K-Means)'),
-        toMlItem('Performa PIC & Outlet', 'pic_kpi_forecast', 'Proyeksi Ranking & Target KPI PIC'),
-      ],
-    },
-    {
-      id: 'ml_visit',
-      title: 'Optimasi Kunjungan',
-      items: [
-        toMlItem('Optimasi Kunjungan', 'visit_planner', 'Rekomendasi Prioritas Kunjungan Outlet'),
-        toMlItem('Optimasi Kunjungan', 'visit_effectiveness', 'Efektivitas & Kategori Audit Kunjungan'),
+        toMlItem('Target KPI & Kunjungan', 'pic_kpi_forecast', 'Proyeksi Ranking & Target KPI PIC'),
+        toMlItem('Target KPI & Kunjungan', 'visit_planner', 'Rekomendasi Prioritas Kunjungan Outlet'),
       ],
     },
   ];
@@ -386,7 +374,7 @@ export function AdminExportTools({
   }, [directoryRows, directorySearch]);
 
   const [period, setPeriod] = useState<ExportPeriod>('harian');
-  const [reportId, setReportId] = useState<ExportReportId>('harian_pending');
+  const [reportId, setReportId] = useState<ExportReportId>('harian_operasional');
   const [roleFilter, setRoleFilter] = useState<'ALL' | OperationalRoleId>(config.roleId);
   const [dateMode, setDateMode] = useState<'single' | 'range'>('single');
   const [targetDay, setTargetDay] = useState<string>(selectedDay || defaultDay);
@@ -396,7 +384,8 @@ export function AdminExportTools({
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>('');
   const [picFilter, setPicFilter] = useState<string>('ALL');
   const [outletFilter, setOutletFilter] = useState<string>('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'UPDATE' | 'PENDING'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<ReportStatusFilter>('ALL');
+  const [periodScope, setPeriodScope] = useState<'week' | 'month' | 'range'>('month');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [previewPage, setPreviewPage] = useState<number>(1);
   const [previewPageSize, setPreviewPageSize] = useState<number>(15);
@@ -484,7 +473,9 @@ export function AdminExportTools({
       setPeriod(entry.period);
       setReportId(entry.reportId);
       const meta = EXPORT_REPORT_OPTIONS.find((o) => o.id === entry.reportId);
-      if (!meta?.supportsStatusFilter) setStatusFilter('ALL');
+      if (!meta?.supportsStatusFilter || (!meta.supportsBlankFilter && statusFilter === 'BLANK')) {
+        setStatusFilter('ALL');
+      }
       setPreviewPage(1);
     }
     setHasNavigatedDirectory(true);
@@ -537,7 +528,8 @@ export function AdminExportTools({
   const activeReportMeta =
     EXPORT_REPORT_OPTIONS.find((o) => o.id === reportId) || EXPORT_REPORT_OPTIONS[0];
 
-  const effectiveDateMode = period === 'mingguan' ? 'single' : dateMode;
+  const effectiveDateMode: 'single' | 'range' | 'week' | 'month' =
+    period === 'mingguan' ? 'single' : period === 'bulanan' ? periodScope : dateMode;
 
   const report = useMemo(() => {
     if (selectedEntry?.kind !== 'report') {
@@ -678,11 +670,10 @@ export function AdminExportTools({
     });
   };
 
-  const handleDownloadPreviewCsv = (presetKey: 'excel_id' | 'standard') => {
+  const handleDownloadPreviewCsv = () => {
     if (sortedReportRows.length === 0) return;
-    const preset = CSV_PRESET_OPTIONS[presetKey];
-    const presetLabel =
-      presetKey === 'excel_id' ? 'Excel Indonesia (;)' : 'CSV Standar (,)';
+    const preset = CSV_PRESET_OPTIONS.excel_id;
+    const presetLabel = 'Excel Indonesia (;)';
     const csvContent = reportTableToCsv(report.columns, sortedReportRows, {
       delimiter: preset.delimiter,
       bom: preset.bom,
@@ -692,20 +683,6 @@ export function AdminExportTools({
     setFeedback({
       type: 'ok',
       message: `${activeReportMeta.label} (${sortedReportRows.length} baris) berhasil diunduh ke CSV (${presetLabel}).`,
-    });
-  };
-
-  const handleDownloadPreviewJson = () => {
-    if (sortedReportRows.length === 0) return;
-    const jsonContent = reportTableToJson(report.columns, sortedReportRows, {
-      reportId,
-      subtitle: report.subtitle,
-    });
-    const jsonFilename = report.filename.replace(/\.xlsx$/i, '') + '.json';
-    downloadTextFile(jsonFilename, jsonContent, 'application/json;charset=utf-8');
-    setFeedback({
-      type: 'ok',
-      message: `${activeReportMeta.label} (${sortedReportRows.length} baris) berhasil diunduh ke JSON.`,
     });
   };
 
@@ -737,6 +714,8 @@ export function AdminExportTools({
       { id: 'bulanan_visit_category', sheetName: 'Frekuensi Kunjungan' },
       { id: 'bulanan_cuti_adjustment', sheetName: 'Cuti & Adjustment' },
       { id: 'bulanan_assign_realisasi', sheetName: 'Audit Assign Kalender' },
+      { id: 'analitik_aging_mttr', sheetName: 'Aging & MTTR Pending' },
+      { id: 'audit_rekonsiliasi_anomali', sheetName: 'Rekonsiliasi Anomali' },
     ];
 
     const sheets: XlsxSheetInput[] = bundleReportIds.map(({ id, sheetName }) => {
@@ -752,7 +731,7 @@ export function AdminExportTools({
         availableDays: scopedDays,
         today,
         targetDay: effectiveTargetDay,
-        dateMode: 'single',
+        dateMode: 'month',
         rangeFrom,
         rangeTo,
         weekOption: activeWeekOption,
@@ -773,7 +752,7 @@ export function AdminExportTools({
     downloadXlsxWorkbook(`paket-eksekutif-semua-divisi-${mKey}.xlsx`, sheets);
     setFeedback({
       type: 'ok',
-      message: `Paket Eksekutif Lengkap (${sheets.length} sheet: KPI PIC, Rekap Tugas, Matriks Kalender, SLA Tugas, Kunjungan, Cuti & Assign) periode ${mKey} berhasil diunduh ke XLSX.`,
+      message: `Paket Eksekutif Lengkap (${sheets.length} sheet: KPI PIC, Rekap Tugas, Matriks Kalender, SLA Tugas, Kunjungan, Cuti, Assign, Aging/MTTR & Anomali) periode ${mKey} berhasil diunduh ke XLSX.`,
     });
   };
 
@@ -1049,34 +1028,29 @@ export function AdminExportTools({
                   <div className="flex flex-wrap items-center gap-3">
                     {period === 'bulanan' && (
                       <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDateMode('single');
-                            setPreviewPage(1);
-                          }}
-                          className={`min-h-[28px] whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                            dateMode === 'single'
-                              ? 'bg-blue-700 text-white dark:bg-blue-600'
-                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
-                          }`}
-                        >
-                          Per Bulan
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDateMode('range');
-                            setPreviewPage(1);
-                          }}
-                          className={`min-h-[28px] whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                            dateMode === 'range'
-                              ? 'bg-blue-700 text-white dark:bg-blue-600'
-                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
-                          }`}
-                        >
-                          Range Tanggal
-                        </button>
+                        {(
+                          [
+                            { key: 'week', label: 'Per Minggu' },
+                            { key: 'month', label: 'Per Bulan' },
+                            { key: 'range', label: 'Range Tanggal' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => {
+                              setPeriodScope(opt.key);
+                              setPreviewPage(1);
+                            }}
+                            className={`min-h-[28px] whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                              periodScope === opt.key
+                                ? 'bg-blue-700 text-white dark:bg-blue-600'
+                                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
                       </div>
                     )}
                     {hasSubFilters && (
@@ -1142,7 +1116,7 @@ export function AdminExportTools({
                     />
                   )}
 
-                  {period === 'mingguan' && (
+                  {(period === 'mingguan' || (period === 'bulanan' && periodScope === 'week')) && (
                     <div>
                       <label
                         htmlFor="export-time-filter"
@@ -1168,7 +1142,7 @@ export function AdminExportTools({
                     </div>
                   )}
 
-                  {period === 'bulanan' && effectiveDateMode === 'single' && (
+                  {period === 'bulanan' && periodScope === 'month' && (
                     <div>
                       <label
                         htmlFor="export-time-filter"
@@ -1194,7 +1168,7 @@ export function AdminExportTools({
                     </div>
                   )}
 
-                  {period === 'bulanan' && effectiveDateMode === 'range' && (
+                  {period === 'bulanan' && periodScope === 'range' && (
                     <DateRangeFilterPopover
                       id="export-bulanan-range-filter"
                       label="Range Tanggal"
@@ -1279,7 +1253,7 @@ export function AdminExportTools({
                         id="export-status-filter"
                         value={statusFilter}
                         onChange={(e) => {
-                          setStatusFilter(e.target.value as 'ALL' | 'UPDATE' | 'PENDING');
+                          setStatusFilter(e.target.value as ReportStatusFilter);
                           setPreviewPage(1);
                         }}
                         className="min-h-[38px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
@@ -1287,6 +1261,9 @@ export function AdminExportTools({
                         <option value="ALL">Semua Status</option>
                         <option value="UPDATE">Hanya UPDATE</option>
                         <option value="PENDING">Hanya PENDING</option>
+                        {activeReportMeta.supportsBlankFilter && (
+                          <option value="BLANK">Hanya Belum Input Murni (Blank)</option>
+                        )}
                       </select>
                     </div>
                   )}
@@ -1347,7 +1324,10 @@ export function AdminExportTools({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {(reportId === 'harian_audit_log' || reportId === 'harian_backfill_rapel') &&
+                  {(reportId === 'harian_audit_log' ||
+                    reportId === 'harian_backfill_rapel' ||
+                    reportId === 'analitik_disiplin_input' ||
+                    reportId === 'audit_rekonsiliasi_anomali') &&
                     serverLogs === null && (
                       <button
                         type="button"
@@ -1389,31 +1369,11 @@ export function AdminExportTools({
                   <button
                     type="button"
                     disabled={sortedReportRows.length === 0}
-                    onClick={() => handleDownloadPreviewCsv('excel_id')}
+                    onClick={handleDownloadPreviewCsv}
                     className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     <FileText className="h-3.5 w-3.5 shrink-0" />
-                    <span>CSV (;)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={sortedReportRows.length === 0}
-                    onClick={() => handleDownloadPreviewCsv('standard')}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                  >
-                    <FileText className="h-3.5 w-3.5 shrink-0" />
-                    <span>CSV (,)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={sortedReportRows.length === 0}
-                    onClick={handleDownloadPreviewJson}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                  >
-                    <FileCode className="h-3.5 w-3.5 shrink-0" />
-                    <span>JSON</span>
+                    <span>Unduh CSV</span>
                   </button>
 
                   <button
@@ -1427,7 +1387,7 @@ export function AdminExportTools({
                     ) : (
                       <Copy className="h-3.5 w-3.5 shrink-0" />
                     )}
-                    <span>{copiedReportTsv ? 'Tersalin!' : 'Salin Tabel'}</span>
+                    <span>{copiedReportTsv ? 'Tersalin!' : 'Salin Tabel (TSV)'}</span>
                   </button>
                 </div>
               </div>
@@ -1598,7 +1558,7 @@ export function AdminExportTools({
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="max-w-2xl">
                   <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                    Unduh Paket Eksekutif (.xlsx 7 Sheet)
+                    Unduh Paket Eksekutif (.xlsx 9 Sheet)
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                     Bundel lengkap 7 laporan utama seluruh divisi dalam satu file Microsoft Excel (.xlsx): Scorecard KPI PIC, Rekap Semua Tugas, Matriks Kalender Bulanan, Analisis SLA Tugas, Frekuensi Kunjungan per Kategori, Rekap Cuti & Adjustment Hari Kerja, serta Audit Assign Kalender vs Realisasi Kunjungan.
@@ -1633,7 +1593,7 @@ export function AdminExportTools({
                     className="inline-flex min-h-[40px] items-center gap-2 whitespace-nowrap rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
                   >
                     <FileSpreadsheet className="h-4 w-4 shrink-0" />
-                    <span>Unduh Paket Eksekutif (.xlsx 7 Sheet)</span>
+                    <span>Unduh Paket Eksekutif (.xlsx 9 Sheet)</span>
                   </button>
                 </div>
               </div>

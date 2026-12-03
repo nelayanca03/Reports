@@ -5,7 +5,6 @@ import {
   Copy,
   Download,
   Eye,
-  FileCode,
   FileSpreadsheet,
   FileText,
   RefreshCw,
@@ -33,7 +32,6 @@ import {
   buildDatasetReadme,
   buildZip,
   datasetTableToCsv,
-  datasetTableToJson,
   datasetTableToTsv,
   downloadBinaryFile,
 } from '../utils/exportDataset';
@@ -401,18 +399,6 @@ export function AdminDatasetPanel({
     );
   };
 
-  const handleDownloadSingleJson = () => {
-    const jsonContent = datasetTableToJson(activeTable);
-    downloadTextFile(
-      `${activeTable.id}-${fileSlug}.json`,
-      jsonContent,
-      'application/json;charset=utf-8'
-    );
-    setNotice(
-      `Tabel ${activeTable.id} (${activeTable.rows.length} baris) berhasil diunduh ke JSON.`
-    );
-  };
-
   const handleCopyTsv = async () => {
     const tsvContent = datasetTableToTsv(activeTable);
     try {
@@ -450,10 +436,10 @@ export function AdminDatasetPanel({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-3xl">
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Dataset Mentah & Ekspor Multi-Tabel (12 Tabel Star Schema)
+              Dataset Mentah & Ekspor Multi-Tabel ({DATASET_TABLE_DEFINITIONS.length} Tabel Star Schema)
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              Ekspor 12 tabel fakta dan dimensi (termasuk Cuti/Off, Assign Kalender, dan Adjustment Hari Kerja) siap olah untuk Excel, Power BI, Looker Studio, atau Python. Seluruh angka bertipe numerik murni, tanggal berformat ISO <span className="font-mono">YYYY-MM-DD</span>, flag memakai <span className="font-mono">0/1</span>, dan perhitungan selisih memakai rumus resmi Rekap/Ranking.
+              Ekspor {DATASET_TABLE_DEFINITIONS.length} tabel fakta dan dimensi (termasuk Cuti/Off, Assign Kalender, Adjustment Hari Kerja, KPI Periodik, Cakupan Kunjungan, dan Rekonsiliasi Anomali) siap olah untuk Excel, Power BI, Looker Studio, atau Python. Seluruh angka bertipe numerik murni, tanggal berformat ISO <span className="font-mono">YYYY-MM-DD</span>, flag memakai <span className="font-mono">0/1</span>, dan perhitungan selisih memakai rumus resmi Rekap/Ranking.
             </p>
           </div>
 
@@ -761,7 +747,7 @@ export function AdminDatasetPanel({
         {/* Export Action Buttons */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-4 dark:border-slate-800">
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            Ekspor multi-tabel atau tabel tunggal: <span className="font-semibold text-slate-700 dark:text-slate-200">XLSX, ZIP (CSV + README), CSV, JSON, atau Clipboard TSV</span>
+            Ekspor multi-tabel atau tabel tunggal: <span className="font-semibold text-slate-700 dark:text-slate-200">XLSX, ZIP (CSV + README), CSV, atau Clipboard TSV</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -805,7 +791,7 @@ export function AdminDatasetPanel({
               onClick={() => setSelectedTables(DATASET_TABLE_DEFINITIONS.map((t) => t.id))}
               className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-400"
             >
-              Pilih Semua (12)
+              Pilih Semua ({DATASET_TABLE_DEFINITIONS.length})
             </button>
             <button
               type="button"
@@ -924,15 +910,6 @@ export function AdminDatasetPanel({
 
             <button
               type="button"
-              onClick={handleDownloadSingleJson}
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              <FileCode className="h-3.5 w-3.5" />
-              <span>JSON</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => void handleCopyTsv()}
               className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
@@ -941,7 +918,7 @@ export function AdminDatasetPanel({
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              <span>{copiedTsv ? 'Tersalin' : 'Salin Tabel'}</span>
+              <span>{copiedTsv ? 'Tersalin' : 'Salin TSV'}</span>
             </button>
           </div>
         </div>

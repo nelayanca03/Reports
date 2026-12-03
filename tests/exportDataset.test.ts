@@ -235,7 +235,10 @@ describe('exportDataset star schema, parity invariants, CSV presets, and ZIP bui
     });
 
     assert.equal(ds.workingDaysCount, 4); // 2026-11-02..2026-11-05 (<= today)
-    assert.equal(ds.orderedTables.length, 12);
+    assert.equal(ds.orderedTables.length, 15);
+    assert.ok(ds.tables.fact_kpi_periode_pic.rows.length > 0);
+    assert.ok(ds.tables.fact_cakupan_kunjungan_outlet.rows.length > 0);
+    assert.ok(Array.isArray(ds.tables.fact_rekonsiliasi_anomali.rows));
 
     const taskRows = ds.tables.fact_task_harian.rows;
     const picRows = ds.tables.fact_pic_harian.rows;
@@ -447,18 +450,24 @@ describe('Priority 3 data accuracy fixes & expanded 18 export reports', () => {
     assert.equal(noOutletRow.cells[report.columns.length - 1], 1);
   });
 
-  it('builds all 8 new operational & cross-module reports cleanly', () => {
+  it('builds all consolidated operational & K1-K6 analytical reports cleanly', () => {
     const f = makeFixture();
     const monthOpt = buildMonthOptions(f.availableDays)[0];
     const newReportIds = [
-      'harian_belum_input',
+      'harian_operasional',
       'harian_backfill_rapel',
+      'harian_audit_log',
       'mingguan_outlet_health',
+      'bulanan_kpi',
       'bulanan_matrix_kalender',
       'bulanan_sla_task',
       'bulanan_cuti_adjustment',
       'bulanan_assign_realisasi',
       'bulanan_saved_records',
+      'analitik_aging_mttr',
+      'analitik_disiplin_input',
+      'analitik_cakupan_kunjungan',
+      'audit_rekonsiliasi_anomali',
     ] as const;
 
     for (const reportId of newReportIds) {
@@ -496,7 +505,7 @@ describe('Priority 3 data accuracy fixes & expanded 18 export reports', () => {
         availableDays: f.availableDays,
         today: f.today,
         targetDay: '2026-11-02',
-        dateMode: 'single',
+        dateMode: 'month',
         rangeFrom: f.availableDays[0],
         rangeTo: f.today,
         monthOption: monthOpt,
@@ -508,6 +517,27 @@ describe('Priority 3 data accuracy fixes & expanded 18 export reports', () => {
       assert.ok(built.columns.length > 0, `Report ${reportId} must have columns`);
       assert.ok(built.filename.endsWith('.xlsx'), `Report ${reportId} must produce .xlsx filename`);
     }
+
+    // Verify BLANK status filter in consolidated harian_operasional report
+    const blankOnly = buildExportReport({
+      reportId: 'harian_operasional',
+      roleFilter: 'stock_accounting',
+      roleConfigs: f.roleConfigs,
+      allWorkspaces: f.allWorkspaces,
+      inputLogs: f.inputLogs,
+      availableDays: f.availableDays,
+      today: f.today,
+      targetDay: '2026-11-02',
+      dateMode: 'single',
+      rangeFrom: '2026-11-02',
+      rangeTo: '2026-11-02',
+      monthOption: monthOpt,
+      picFilter: 'ALL',
+      outletFilter: 'ALL',
+      statusFilter: 'BLANK',
+      searchQuery: '',
+    });
+    assert.ok(blankOnly.rows.every((r) => r.isBlank === true));
   });
 
   it('formats fmtDateTimeWithSeconds strictly in WIB (UTC+7) matching toWibIsoDate', () => {

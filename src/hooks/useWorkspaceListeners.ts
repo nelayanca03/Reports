@@ -142,7 +142,6 @@ export function useWorkspaceListeners({
   roleConfigs,
   setRoleConfigs,
 }: UseWorkspaceListenersParams) {
-  const [legacySlice, setLegacySlice] = useState<WorkspaceSlice>(EMPTY_SLICE);
   const [monthlySlices, setMonthlySlices] = useState<Record<string, WorkspaceSlice>>({});
   const [managedAccounts, setManagedAccounts] = useState<AccountProfile[]>([]);
   const [resetSecurity, setResetSecurity] = useState<AdminResetSecurityRecord | null>(null);
@@ -158,13 +157,6 @@ export function useWorkspaceListeners({
   const [appLogoDataUrl, setAppLogoDataUrl] = useState<string>('');
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
   const [adminWorkspaceBytes, setAdminWorkspaceBytes] = useState<Record<string, number>>({});
-  const [adminLegacySlices, setAdminLegacySlices] = useState<
-    Record<OperationalRoleId, WorkspaceSlice>
-  >({
-    stock_accounting: EMPTY_SLICE,
-    gl: EMPTY_SLICE,
-    accounting: EMPTY_SLICE,
-  });
   const [adminMonthlySlices, setAdminMonthlySlices] = useState<Record<string, WorkspaceSlice>>({});
   const loadedAdminMonthlyDocsRef = useRef<Set<string>>(new Set());
   const [totalInputLogCount, setTotalInputLogCount] = useState<number>(0);
@@ -291,30 +283,13 @@ export function useWorkspaceListeners({
     };
   }, [authStatus, currentAccount, setRoleConfigs]);
 
-  // Listen to active role workspace (legacy + prevMonth + activeMonth)
+  // Listen to active role monthly workspaces (prevMonth + activeMonth)
   useEffect(() => {
     if (authStatus !== 'ready' || !currentAccount) return;
 
     const targetRole: OperationalRoleId =
       currentAccount.role === 'admin' ? effectiveRoleId : currentAccount.role;
     const prevMonth = shiftMonthKey(activeMonth, -1);
-
-    const legacyPath = `roleWorkspaces/${targetRole}`;
-    const unsubLegacy = onSnapshot(
-      doc(db, 'roleWorkspaces', targetRole),
-      (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          setLegacySlice({
-            ent: (d.ent as OutletStoreState['ent']) || {},
-            visit: (d.visit as OutletStoreState['visit']) || {},
-          });
-        } else {
-          setLegacySlice(EMPTY_SLICE);
-        }
-      },
-      (error) => handleFirestoreError(error, OperationType.GET, legacyPath)
-    );
 
     const monthsToListen = prevMonth === activeMonth ? [activeMonth] : [prevMonth, activeMonth];
     const unsubMonths = monthsToListen.map((mKey) => {
@@ -336,7 +311,6 @@ export function useWorkspaceListeners({
     });
 
     return () => {
-      unsubLegacy();
       unsubMonths.forEach((u) => u());
     };
   }, [authStatus, currentAccount, effectiveRoleId, activeMonth]);
@@ -385,24 +359,6 @@ export function useWorkspaceListeners({
       const dismissedBy = Array.isArray(d.dismissedBy)
         ? d.dismissedBy.filter((item): item is string => typeof item === 'string' && item.length > 0)
         : [];
-      const picResponses: CalendarEvent['picResponses'] = {};
-      if (d.picResponses && typeof d.picResponses === 'object' && !Array.isArray(d.picResponses)) {
-        for (const [picKey, val] of Object.entries(d.picResponses as Record<string, unknown>)) {
-          if (!val || typeof val !== 'object') continue;
-          const cleanKey = picKey.trim().toUpperCase();
-          if (!cleanKey || cleanKey.endsWith('|LATEST')) continue;
-          const entry = val as Record<string, unknown>;
-          const status: CalendarAssignStatus =
-            entry.status === 'completed' || entry.status === 'cancelled'
-              ? entry.status
-              : 'assigned';
-          picResponses[cleanKey] = {
-            status,
-            returnTime: typeof entry.returnTime === 'string' ? entry.returnTime : '',
-            cancelReason: typeof entry.cancelReason === 'string' ? entry.cancelReason : '',
-          };
-        }
-      }
       return {
         id: docSnap.id,
         title: String(d.title || ''),
@@ -423,9 +379,7 @@ export function useWorkspaceListeners({
         assignStatus,
         returnTime: typeof d.returnTime === 'string' ? d.returnTime : '',
         cancelReason: typeof d.cancelReason === 'string' ? d.cancelReason : '',
-        notificationDismissed: Boolean(d.notificationDismissed),
         dismissedBy,
-        picResponses,
         repeatFreq,
         repeatInterval,
         repeatUntil,
@@ -1014,28 +968,6 @@ export function useWorkspaceListeners({
     };
 
     for (const rId of orderedRoleIds) {
-      unsubs.push(
-        onSnapshot(
-          doc(db, 'roleWorkspaces', rId),
-          (snap) => {
-            const bytes = snap.exists()
-              ? estimateFirestoreDocBytes(`roleWorkspaces/${rId}`, snap.data())
-              : 0;
-            setAdminWorkspaceBytes((prev) => ({ ...prev, [`legacy_${rId}`]: bytes }));
-
-            const d = snap.exists() ? snap.data() : null;
-            setAdminLegacySlices((prev) => ({
-              ...prev,
-              [rId]: {
-                ent: (d?.ent as OutletStoreState['ent']) || {},
-                visit: (d?.visit as OutletStoreState['visit']) || {},
-              },
-            }));
-          },
-          (error) => handleFirestoreError(error, OperationType.GET, `roleWorkspaces/${rId}`)
-        )
-      );
-
       for (const mKey of selectableMonths) {
         const docId = `${rId}_${mKey}`;
         const mPath = `roleMonthlyWorkspaces/${docId}`;
@@ -1245,10 +1177,7 @@ export function useWorkspaceListeners({
       if (!external) return evt;
       return {
         ...evt,
-        picResponses: {
-          ...(evt.picResponses || {}),
-          ...external,
-        },
+        picResponses: external,
       };
     });
   }, [rawCalendarEvents, assignResponsesByEvent]);
@@ -1256,7 +1185,6 @@ export function useWorkspaceListeners({
   const workspaceData: OutletStoreState = useMemo(() => {
     const prevMonth = shiftMonthKey(activeMonth, -1);
     const merged = mergeWorkspaceStates(
-      legacySlice,
       monthlySlices[`${effectiveRoleId}_${prevMonth}`],
       monthlySlices[`${effectiveRoleId}_${activeMonth}`]
     );
@@ -1266,7 +1194,7 @@ export function useWorkspaceListeners({
       visit: mergeAssignsIntoVisitMap(merged.visit, calendarEvents, effectiveRoleId, outlets),
       start: `${activeMonth}-01`,
     };
-  }, [legacySlice, monthlySlices, effectiveRoleId, activeMonth, calendarEvents, roleConfigs]);
+  }, [monthlySlices, effectiveRoleId, activeMonth, calendarEvents, roleConfigs]);
 
   const adminAllWorkspaces: Record<OperationalRoleId, OutletStoreState> = useMemo(() => {
     const result = {} as Record<OperationalRoleId, OutletStoreState>;
@@ -1274,13 +1202,7 @@ export function useWorkspaceListeners({
       const monthStates = selectableMonths.map(
         (m) => adminMonthlySlices[`${rId}_${m}`] || (rId === effectiveRoleId ? monthlySlices[`${rId}_${m}`] : undefined)
       );
-      const baseLegacy =
-        adminLegacySlices[rId] || (rId === effectiveRoleId ? legacySlice : EMPTY_SLICE);
-      const merged = mergeWorkspaceStates(
-        baseLegacy,
-        ...(rId === effectiveRoleId ? [legacySlice] : []),
-        ...monthStates
-      );
+      const merged = mergeWorkspaceStates(...monthStates);
       const outlets = roleConfigs[rId]?.outlets || [];
       result[rId] = {
         ...merged,
@@ -1290,9 +1212,7 @@ export function useWorkspaceListeners({
     }
     return result;
   }, [
-    adminLegacySlices,
     adminMonthlySlices,
-    legacySlice,
     monthlySlices,
     effectiveRoleId,
     selectableMonths,

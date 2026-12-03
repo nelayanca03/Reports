@@ -828,44 +828,6 @@ export function useAdminManagementActions({
       handleFirestoreError(error, OperationType.WRITE, monthlyPath);
     }
 
-    // Also prune entries belonging to activeMonth from legacy doc so cleared month items never resurface
-    const legacyPath = `roleWorkspaces/${effectiveRoleId}`;
-    try {
-      const legacyRef = doc(db, 'roleWorkspaces', effectiveRoleId);
-      const legacySnap = await getDoc(legacyRef);
-      if (legacySnap.exists()) {
-        const d = legacySnap.data();
-        const prevEnt = (d.ent as OutletStoreState['ent']) || {};
-        const prevVisit = (d.visit as OutletStoreState['visit']) || {};
-        const nextEnt: OutletStoreState['ent'] = {};
-        for (const [outlet, outletMap] of Object.entries(prevEnt)) {
-          const kept: Record<string, EntryItem> = {};
-          for (const [k, v] of Object.entries(outletMap || {})) {
-            if (!k.startsWith(`${activeMonth}-`)) {
-              kept[k] = v;
-            }
-          }
-          if (Object.keys(kept).length > 0) {
-            nextEnt[outlet] = kept;
-          }
-        }
-        const nextVisit: OutletStoreState['visit'] = {};
-        for (const [vKey, vVal] of Object.entries(prevVisit)) {
-          const dayPart = vKey.split('|')[1] || '';
-          if (!dayPart.startsWith(`${activeMonth}-`)) {
-            nextVisit[vKey] = vVal;
-          }
-        }
-        await updateDoc(legacyRef, {
-          ent: nextEnt,
-          visit: nextVisit,
-          updatedAt: serverTimestamp(),
-          updatedBy: uid,
-        });
-      }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, legacyPath);
-    }
   }, [effectiveRoleId, activeMonth]);
 
   const saveResetPassword = useCallback(
@@ -930,7 +892,7 @@ export function useAdminManagementActions({
       const seenMonths = new Set<string>([activeMonth, ...selectableMonths]);
       const seenCounters = new Set<string>();
 
-      let workspacesCleared = 0;
+      const workspacesCleared = 0;
       let monthlyDocsDeleted = 0;
       let savedRecordsDeleted = 0;
       let countersDeleted = 0;
@@ -1055,28 +1017,7 @@ export function useAdminManagementActions({
         .filter((m) => /^\d{4}-\d{2}$/.test(m))
         .sort();
 
-      // 4. Clear legacy roleWorkspaces for all 3 operational roles
-      onProgress?.('Membersihkan workspace utama semua divisi...');
-      for (const rId of roleIds) {
-        const legacyPath = `roleWorkspaces/${rId}`;
-        const legacyRef = doc(db, 'roleWorkspaces', rId);
-        try {
-          const legacySnap = await getDoc(legacyRef);
-          if (legacySnap.exists()) {
-            await updateDoc(legacyRef, {
-              ent: {},
-              visit: {},
-              updatedAt: serverTimestamp(),
-              updatedBy: uid,
-            });
-            workspacesCleared += 1;
-          }
-        } catch (error) {
-          handleFirestoreError(error, OperationType.WRITE, legacyPath);
-        }
-      }
-
-      // 5. Delete all existing roleMonthlyWorkspaces docs across all roles & candidate months
+      // 4. Delete all existing roleMonthlyWorkspaces docs across all roles & candidate months
       onProgress?.('Menghapus data input harian & kunjungan semua bulan...');
       const monthlyDocIds: string[] = [];
       for (const rId of roleIds) {
