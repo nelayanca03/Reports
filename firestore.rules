@@ -52,22 +52,24 @@ service cloud.firestore {
     }
 
     function normalizedRoleFromAcc(acc) {
-      return ('role' in acc && acc.role is string) ? acc.role.trim().lower() : '';
+      return acc.get('role', '').trim().lower();
     }
 
     function isAccountActive(acc) {
-      return ('active' in acc && acc.active == true);
+      return acc.get('active', false) == true;
+    }
+
+    function isRegistryAccActive(regData, docId) {
+      return 'accounts' in regData
+        && regData.accounts is map
+        && docId in regData.accounts
+        && regData.accounts[docId] is map
+        && isAccountActive(regData.accounts[docId]);
     }
 
     function hasActiveAccountInRegistry() {
       let regPath = adminRegistryAccountsPath();
-      let docId = emailDocId();
-      return exists(regPath)
-        && 'accounts' in get(regPath).data
-        && get(regPath).data.accounts is map
-        && docId in get(regPath).data.accounts
-        && get(regPath).data.accounts[docId] is map
-        && isAccountActive(get(regPath).data.accounts[docId]);
+      return exists(regPath) && isRegistryAccActive(get(regPath).data, emailDocId());
     }
 
     function registryAccountData() {
@@ -77,32 +79,27 @@ service cloud.firestore {
     function hasActiveAccount() {
       let path = accountDocPath();
       return isVerifiedUser() && (
-        (exists(path) ? isAccountActive(get(path).data) : false)
+        (exists(path) && isAccountActive(get(path).data))
         || hasActiveAccountInRegistry()
       );
     }
 
     function currentAccountRole() {
       let path = accountDocPath();
-      return (exists(path) ? isAccountActive(get(path).data) : false)
+      return (exists(path) && isAccountActive(get(path).data))
         ? normalizedRoleFromAcc(get(path).data)
         : (hasActiveAccountInRegistry() ? normalizedRoleFromAcc(registryAccountData()) : '');
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin()
-        ? true
-        : (hasActiveAccount() && currentAccountRole() == 'admin');
+      return isBootstrappedAdmin() || (isVerifiedUser() && currentAccountRole() == 'admin');
     }
 
     function isOperationalRole(roleId) {
-      let cleanRole = (roleId is string) ? roleId.trim().lower() : '';
       return roleId is string
-        && cleanRole.size() >= 2
-        && cleanRole.size() <= 30
-        && cleanRole != 'admin'
-        && cleanRole != 'all'
-        && cleanRole.matches('^[a-z][a-z0-9_]{1,29}$');
+        && roleId != 'admin'
+        && roleId != 'all'
+        && roleId.matches('^[a-z][a-z0-9_]{1,29}$');
     }
 
     function isBuiltInRole(roleId) {
@@ -118,16 +115,14 @@ service cloud.firestore {
       let cleanTarget = (roleId is string) ? roleId.trim().lower() : '';
       let myRole = currentAccountRole();
       return isBootstrappedAdmin()
-        ? true
-        : (hasActiveAccount() && (myRole == 'admin' || myRole == cleanTarget));
+        || (isVerifiedUser() && (myRole == 'admin' || (myRole != '' && myRole == cleanTarget)));
     }
 
     function isAccountingOrAdmin() {
       let myRole = currentAccountRole();
       return isBootstrappedAdmin()
-        ? true
-        : (
-          hasActiveAccount() && (
+        || (
+          isVerifiedUser() && (
             myRole in ['admin', 'accounting']
             || (isOperationalRole(myRole) && !(myRole in ['stock_accounting', 'gl']))
           )
@@ -135,9 +130,8 @@ service cloud.firestore {
     }
 
     function accountPicFromData(acc) {
-      return ('picName' in acc && acc.picName is string && acc.picName.trim().size() > 0)
-        ? acc.picName.trim().upper()
-        : (('name' in acc && acc.name is string) ? acc.name.trim().upper() : '');
+      let p = acc.get('picName', '').trim().upper();
+      return p != '' ? p : acc.get('name', '').trim().upper();
     }
 
     function isValidRefPrefix(p) {
@@ -902,82 +896,46 @@ service cloud.firestore {
     }
 
     function isValidCalendarStartTime(t) {
-      return t is string
-        && t.size() == 5
-        && (t.matches('^(0[89]|1[0-8]):(00|30)$') || t == '19:00');
+      return t is string && t.matches('^(0[89]:(00|30)|1[0-8]:(00|30)|19:00)$');
     }
 
     function isValidVisibleToList(arr) {
-      return (arr is list && arr.size() >= 1 && arr.size() <= 30)
-        ? (
-          arr[0] is string && isOperationalRole(arr[0])
-          && arr[arr.size() - 1] is string && isOperationalRole(arr[arr.size() - 1])
-        )
-        : false;
+      return arr is list && arr.size() >= 1 && arr.size() <= 30 && isOperationalRole(arr[0]);
     }
 
     function isValidCalendarReturnTime(t) {
-      return t is string
-        && (
-          t == ''
-          || isValidCalendarStartTime(t)
-          || (t.size() == 5 && t.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))
-        );
+      return t is string && (t == '' || t.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'));
     }
 
-
     function isValidDismissedByAppend(prevData, nextData) {
-      let prevList = ('dismissedBy' in prevData && prevData.dismissedBy is list) ? prevData.dismissedBy : [];
-      let lastToken = ('dismissedBy' in nextData && nextData.dismissedBy is list && nextData.dismissedBy.size() > 0)
-        ? nextData.dismissedBy[nextData.dismissedBy.size() - 1]
-        : '';
-      return 'dismissedBy' in nextData
-        && nextData.dismissedBy is list
-        && nextData.dismissedBy.size() >= 1
-        && nextData.dismissedBy.size() <= 100
+      let prevList = prevData.get('dismissedBy', []);
+      let nextList = nextData.get('dismissedBy', []);
+      let lastToken = nextList.size() > 0 ? nextList[nextList.size() - 1] : '';
+      return nextList is list
+        && nextList.size() >= 1
+        && nextList.size() <= 100
         && (
-          request.auth.uid in nextData.dismissedBy
+          request.auth.uid in nextList
           || (lastToken is string && lastToken.matches('^' + request.auth.uid + '\\|[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
         )
         && (prevList.size() == 0 || nextData.dismissedBy.hasAll(prevList))
-        && nextData.dismissedBy.size() <= prevList.size() + 1;
-    }
-
-    function isValidCalendarAssignInvariants(data) {
-      return !('eventType' in data && data.eventType == 'assign')
-        || (
-          ('assignScope' in data && data.assignScope == 'division')
-            ? ('assignedDivision' in data && isOperationalRole(data.assignedDivision))
-            : ('assignedPic' in data && data.assignedPic is string && data.assignedPic.size() >= 1)
-        );
+        && nextList.size() <= prevList.size() + 1;
     }
 
     function isValidCalendarRecurrenceFields(data) {
-      return (!('repeatFreq' in data) || (
-          data.repeatFreq is string
-          && data.repeatFreq in ['none', 'daily', 'weekly', 'monthly', 'yearly']
-        ))
-        && (!('repeatInterval' in data) || (
-          data.repeatInterval is int
-          && data.repeatInterval >= 1
-          && data.repeatInterval <= 12
-        ))
-        && (!('repeatUntil' in data) || (
-          data.repeatUntil is string
-          && (data.repeatUntil == '' || (data.repeatUntil.size() == 10 && data.repeatUntil.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
-        ))
+      return data.get('repeatFreq', 'none') in ['none', 'daily', 'weekly', 'monthly', 'yearly']
+        && (!('repeatInterval' in data) || (data.repeatInterval is int && data.repeatInterval >= 1 && data.repeatInterval <= 12))
         && (!('repeatWeekdays' in data) || (
           data.repeatWeekdays is list
           && data.repeatWeekdays.size() <= 7
           && (data.repeatWeekdays.size() == 0 || data.repeatWeekdays.hasOnly([0, 1, 2, 3, 4, 5, 6]))
         ))
-        && (!('excludedDates' in data) || (
-          data.excludedDates is list
-          && data.excludedDates.size() <= 200
-        ));
+        && (!('excludedDates' in data) || (data.excludedDates is list && data.excludedDates.size() <= 200));
     }
 
     function isValidCalendarEvent(data) {
+      let evtType = data.get('eventType', 'general');
+      let scope = data.get('assignScope', 'pic');
       return data.keys().hasAll([
           'title', 'date', 'startTime', 'visibleTo', 'notes',
           'createdAt', 'updatedAt', 'createdBy', 'updatedBy',
@@ -994,32 +952,23 @@ service cloud.firestore {
           'createdByEmail', 'createdByName'
         ])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.date is string && data.date.size() == 10
         && isValidCalendarStartTime(data.startTime)
-        && isValidVisibleToList(data.visibleTo)
+        && data.visibleTo is list && data.visibleTo.size() >= 1 && data.visibleTo.size() <= 30
         && data.notes is string && data.notes.size() <= 500
-        && (!('eventType' in data) || (data.eventType is string && data.eventType in ['assign', 'general']))
-        && (!('assignScope' in data) || (data.assignScope is string && data.assignScope in ['pic', 'division']))
-        && (!('assignedDivision' in data) || (data.assignedDivision is string && (data.assignedDivision == '' || isOperationalRole(data.assignedDivision))))
-        && (!('assignedPic' in data) || (data.assignedPic is string && data.assignedPic.size() <= 60))
-        && (!('assignedPicUpper' in data) || (data.assignedPicUpper is string && data.assignedPicUpper.size() <= 60))
-        && (!('assignedEmail' in data) || (data.assignedEmail is string && data.assignedEmail.size() <= 120))
+        && evtType in ['assign', 'general']
+        && scope in ['pic', 'division']
+        && data.get('assignStatus', 'assigned') in ['assigned', 'completed', 'cancelled']
+        && isValidCalendarReturnTime(data.get('returnTime', ''))
         && (!('assignedRole' in data) || isOperationalRole(data.assignedRole))
-        && (!('assignedOutlet' in data) || (data.assignedOutlet is string && data.assignedOutlet.size() <= 40))
-        && (!('assignStatus' in data) || (data.assignStatus is string && data.assignStatus in ['assigned', 'completed', 'cancelled']))
-        && (!('returnTime' in data) || isValidCalendarReturnTime(data.returnTime))
-        && (!('cancelReason' in data) || (data.cancelReason is string && data.cancelReason.size() <= 200))
-        && (!('notificationDismissed' in data) || data.notificationDismissed is bool)
-        && (!('dismissedBy' in data) || (data.dismissedBy is list && data.dismissedBy.size() <= 100))
         && (!('picResponses' in data) || (data.picResponses is map && data.picResponses.size() <= 120))
-        && isValidCalendarAssignInvariants(data)
+        && (
+          evtType != 'assign'
+          || (scope == 'division' ? data.get('assignedDivision', '').size() >= 2 : data.get('assignedPic', '').size() >= 1)
+        )
         && isValidCalendarRecurrenceFields(data)
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp
-        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
-        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
-        && data.createdByEmail is string && data.createdByEmail.size() >= 5 && data.createdByEmail.size() <= 120
-        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80;
+        && data.updatedAt is timestamp;
     }
 
     function isAccountingManagedAssignData(data) {
@@ -1068,36 +1017,24 @@ service cloud.firestore {
         || (hasActiveAccountInRegistry() && canAccountListCalendarEvent(registryAccountData(), data));
     }
 
-    function isAccountAssignedPic(acc, data) {
+    function isAccountAssignedToEvent(acc, data) {
       let picUpper = accountPicFromData(acc);
-      let nameUpper = ('name' in acc && acc.name is string) ? acc.name.trim().upper() : '';
       return isAccountActive(acc)
-        && 'eventType' in data && data.eventType == 'assign'
-        && (!('assignScope' in data) || data.assignScope != 'division')
+        && data.get('eventType', '') == 'assign'
         && (
-          (picUpper != '' && 'assignedPicUpper' in data && data.assignedPicUpper == picUpper)
-          || (picUpper != '' && 'assignedPic' in data && data.assignedPic is string && data.assignedPic.trim().upper() == picUpper)
-          || (nameUpper != '' && 'assignedPicUpper' in data && data.assignedPicUpper == nameUpper)
-          || ('assignedEmail' in data && data.assignedEmail is string && data.assignedEmail != ''
-            && data.assignedEmail.trim().lower() == request.auth.token.email.lower())
+          data.get('assignScope', 'pic') == 'division'
+            ? data.get('assignedDivision', '') == normalizedRoleFromAcc(acc)
+            : (
+              (picUpper != '' && data.get('assignedPicUpper', '') == picUpper)
+              || (data.get('assignedEmail', '') != '' && data.get('assignedEmail', '') == request.auth.token.email.lower())
+            )
         );
     }
 
-    function isAccountDivisionMember(acc, data) {
-      let accRole = normalizedRoleFromAcc(acc);
-      return isAccountActive(acc)
-        && 'eventType' in data && data.eventType == 'assign'
-        && 'assignScope' in data && data.assignScope == 'division'
-        && 'assignedDivision' in data && data.assignedDivision == accRole;
-    }
-
     function isValidAssignResponseFields(nextData) {
-      return (!('assignStatus' in nextData) || (nextData.assignStatus is string && nextData.assignStatus in ['assigned', 'completed', 'cancelled']))
-        && (!('returnTime' in nextData) || isValidCalendarReturnTime(nextData.returnTime))
-        && (!('cancelReason' in nextData) || (nextData.cancelReason is string && nextData.cancelReason.size() <= 200))
-        && (!('notificationDismissed' in nextData) || nextData.notificationDismissed is bool)
-        && (!('dismissedBy' in nextData) || (nextData.dismissedBy is list && nextData.dismissedBy.size() <= 100))
-        && (!('picResponses' in nextData) || (nextData.picResponses is map && nextData.picResponses.size() <= 120));
+      return nextData.get('assignStatus', 'assigned') in ['assigned', 'completed', 'cancelled']
+        && isValidCalendarReturnTime(nextData.get('returnTime', ''))
+        && nextData.get('notificationDismissed', false) is bool;
     }
 
     function isImmutableCalendarCreator(prevData, nextData) {
@@ -1108,110 +1045,91 @@ service cloud.firestore {
     }
 
     function canAdminUpdateCalendarEvent(prevData, nextData, changedKeys) {
-      return (
-        changedKeys.hasOnly([
+      return changedKeys.hasOnly([
           'assignStatus', 'returnTime', 'cancelReason', 'notificationDismissed',
           'dismissedBy', 'picResponses', 'updatedAt', 'updatedBy'
         ])
-        && isValidAssignResponseFields(nextData)
-      ) || (
-        isValidCalendarEvent(nextData)
-        && isImmutableCalendarCreator(prevData, nextData)
-        && changedKeys.hasOnly([
-          'title', 'date', 'startTime', 'visibleTo', 'notes',
-          'eventType', 'assignScope', 'assignedDivision',
-          'assignedPic', 'assignedPicUpper', 'assignedEmail',
-          'assignedRole', 'assignedOutlet', 'assignStatus', 'returnTime',
-          'cancelReason', 'notificationDismissed', 'dismissedBy', 'picResponses',
-          'repeatFreq', 'repeatInterval', 'repeatUntil', 'repeatWeekdays', 'excludedDates',
-          'updatedAt', 'updatedBy'
-        ])
-      );
+        || (isValidCalendarEvent(nextData) && isImmutableCalendarCreator(prevData, nextData));
     }
 
     function isNotFutureAssignReturnTimeForDate(prevData, targetDate, status, returnTime) {
-      let todayWib = currentWibDateKey();
+      let s = request.time + duration.value(7, 'h');
+      let todayWib = string(s.year()) + '-' + (s.month() < 10 ? '0' : '') + string(s.month()) + '-' + (s.day() < 10 ? '0' : '') + string(s.day());
+      let nowHm = (s.hours() < 10 ? '0' : '') + string(s.hours()) + ':' + (s.minutes() < 10 ? '0' : '') + string(s.minutes());
       return status != 'completed' || (
         returnTime is string
         && returnTime != ''
-        && (!('startTime' in prevData) || !(prevData.startTime is string) || returnTime >= prevData.startTime)
-        && (
-          targetDate < todayWib
-          || (targetDate == todayWib && returnTime <= currentWibTimeHm())
-        )
+        && returnTime >= prevData.get('startTime', '08:00')
+        && (targetDate < todayWib || (targetDate == todayWib && returnTime <= nowHm))
       );
     }
 
-    function isNotFutureAssignReturnTime(prevData, status, returnTime) {
-      return isNotFutureAssignReturnTimeForDate(prevData, prevData.date, status, returnTime);
-    }
-
-    function canAccountUpdateCalendarEvent(acc, prevData, nextData) {
-      let changedKeys = nextData.diff(prevData).affectedKeys();
-      let isTargetMember = isAccountAssignedPic(acc, prevData) || isAccountDivisionMember(acc, prevData);
-      return isTargetMember
-        && (!('assignStatus' in prevData) || prevData.assignStatus != 'cancelled')
+    function canAccountUpdateCalendarEvent(acc, prevData, nextData, changedKeys) {
+      return isAccountAssignedToEvent(acc, prevData)
+        && prevData.get('assignStatus', 'assigned') != 'cancelled'
         && changedKeys.hasOnly([
           'assignStatus', 'returnTime', 'cancelReason', 'notificationDismissed',
           'dismissedBy', 'updatedAt', 'updatedBy'
         ])
-        && isValidAssignResponseFields(nextData)
         && (!changedKeys.hasAny(['notificationDismissed']) || nextData.notificationDismissed == true)
         && (!changedKeys.hasAny(['dismissedBy']) || isValidDismissedByAppend(prevData, nextData))
         && (
           !changedKeys.hasAny(['assignStatus', 'returnTime'])
           || (
-            (!('assignStatus' in prevData) || prevData.assignStatus == 'assigned')
+            prevData.get('assignStatus', 'assigned') == 'assigned'
             && nextData.assignStatus in ['completed', 'cancelled']
-            && isNotFutureAssignReturnTime(prevData, nextData.assignStatus, nextData.returnTime)
+            && isNotFutureAssignReturnTimeForDate(prevData, prevData.date, nextData.assignStatus, nextData.returnTime)
           )
         );
+    }
+
+    function isAccCalendarManager(acc, prevData, nextData) {
+      let r = normalizedRoleFromAcc(acc);
+      return isAccountActive(acc) && (
+        r == 'admin'
+        || (
+          isAccountingManagedAssignData(prevData)
+          && isAccountingManagedAssignData(nextData)
+          && !(r in ['', 'stock_accounting', 'gl'])
+        )
+      );
     }
 
     function canUpdateCalendarEvent(prevData, nextData) {
       let path = accountDocPath();
       let changedKeys = nextData.diff(prevData).affectedKeys();
       let hasAcc = exists(path);
-      return (
+      return isValidAssignResponseFields(nextData) && (
         (
-          isBootstrappedAdmin()
-          || (isAccountingManagedAssignData(prevData) && isAccountingManagedAssignData(nextData))
-          || (hasAcc && isAccountActive(get(path).data)
-            ? normalizedRoleFromAcc(get(path).data) == 'admin'
-            : (hasActiveAccountInRegistry() && normalizedRoleFromAcc(registryAccountData()) == 'admin'))
+          (
+            request.auth.token.email.lower() == 'nelayanca03@gmail.com'
+            || (hasAcc && isAccCalendarManager(get(path).data, prevData, nextData))
+          )
+          && canAdminUpdateCalendarEvent(prevData, nextData, changedKeys)
         )
-        && canAdminUpdateCalendarEvent(prevData, nextData, changedKeys)
-      )
-      || (hasAcc && canAccountUpdateCalendarEvent(get(path).data, prevData, nextData));
+        || (hasAcc && canAccountUpdateCalendarEvent(get(path).data, prevData, nextData, changedKeys))
+      );
     }
 
     function canAccountManageCalendarEvent(acc, data) {
+      let accRole = normalizedRoleFromAcc(acc);
       return isAccountActive(acc) && (
-        acc.role == 'admin'
+        accRole == 'admin'
         || (acc.role == 'accounting' && isAccountingManagedAssignData(data))
-        || (isOperationalRole(acc.role) && isAccountingManagedAssignData(data))
+        || (isOperationalRole(accRole) && !(accRole in ['stock_accounting', 'gl']) && isAccountingManagedAssignData(data))
       );
     }
 
     function canCreateCalendarEvent(data) {
       let path = accountDocPath();
-      return isBootstrappedAdmin()
-        || (isVerifiedUser() && isAccountingManagedAssignData(data))
+      return request.auth.token.email.lower() == 'nelayanca03@gmail.com'
         || (exists(path) && canAccountManageCalendarEvent(get(path).data, data));
     }
 
     function canDeleteCalendarEvent(data) {
       let path = accountDocPath();
-      return isBootstrappedAdmin()
-        || (exists(path) && canAccountManageCalendarEvent(get(path).data, data))
-        || (
-          isVerifiedUser()
-          && isAccountingManagedAssignData(data)
-          && (
-            data.createdBy == request.auth.uid
-            || ('createdByEmail' in data && data.createdByEmail == request.auth.token.email.lower())
-          )
-        );
+      return request.auth.token.email.lower() == 'nelayanca03@gmail.com'
+        || (exists(path) && canAccountManageCalendarEvent(get(path).data, data));
     }
 
     match /calendarEvents/{eventId} {
@@ -1219,14 +1137,14 @@ service cloud.firestore {
       allow list: if isVerifiedUser() && canListCalendarEvent(resource.data);
       allow create: if isVerifiedUser()
         && isValidId(eventId)
-        && isValidCalendarEvent(incoming())
-        && canCreateCalendarEvent(incoming())
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isValidCalendarEvent(request.resource.data)
+        && canCreateCalendarEvent(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.updatedBy == request.auth.uid;
       allow update: if isVerifiedUser()
         && isValidId(eventId)
-        && incoming().updatedBy == request.auth.uid
-        && canUpdateCalendarEvent(existing(), incoming());
+        && request.resource.data.updatedBy == request.auth.uid
+        && canUpdateCalendarEvent(resource.data, request.resource.data);
       allow delete: if isVerifiedUser() && isValidId(eventId) && canDeleteCalendarEvent(existing());
     }
 
@@ -1246,15 +1164,14 @@ service cloud.firestore {
         && isValidId(data.eventId)
         && data.responseKey is string && data.responseKey.size() >= 1 && data.responseKey.size() <= 80
         && data.picUpper is string && data.picUpper.size() >= 1 && data.picUpper.size() <= 60
-        && data.occurrenceDate is string && data.occurrenceDate.size() == 10 && data.occurrenceDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.occurrenceDate is string && data.occurrenceDate.size() == 10
         && isOperationalRole(data.assignedRole)
-        && data.status is string && data.status in ['assigned', 'completed', 'cancelled']
+        && data.status in ['assigned', 'completed', 'cancelled']
         && isValidCalendarReturnTime(data.returnTime)
         && data.cancelReason is string && data.cancelReason.size() <= 200
         && (data.responseKey == data.picUpper || data.responseKey == (data.picUpper + '|' + data.occurrenceDate))
         && data.updatedAt is timestamp
-        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
-        && data.updatedByEmail is string && data.updatedByEmail.size() >= 5 && data.updatedByEmail.size() <= 120;
+        && data.updatedBy is string && data.updatedByEmail is string;
     }
 
     function canAccountViewAssignResponse(acc, data) {
@@ -1278,27 +1195,21 @@ service cloud.firestore {
     function canAccountWriteAssignResponse(acc, parentEvt, nextData, prevExists, prevStatus) {
       let accRole = normalizedRoleFromAcc(acc);
       let myPic = accountPicFromData(acc);
-      let expectedPic = ('assignScope' in parentEvt && parentEvt.assignScope == 'division')
+      let expectedPic = parentEvt.get('assignScope', 'pic') == 'division'
         ? myPic
-        : (('assignedPicUpper' in parentEvt && parentEvt.assignedPicUpper is string && parentEvt.assignedPicUpper.size() > 0)
-          ? parentEvt.assignedPicUpper
-          : myPic);
+        : (parentEvt.get('assignedPicUpper', '') != '' ? parentEvt.assignedPicUpper : myPic);
       let isManager = accRole == 'admin'
-        || (
-          isAccountingManagedAssignData(parentEvt)
-          && (accRole == 'accounting' || (isOperationalRole(accRole) && !(accRole in ['stock_accounting', 'gl'])))
-        );
+        || (isAccountingManagedAssignData(parentEvt) && !(accRole in ['', 'stock_accounting', 'gl']));
       return isAccountActive(acc) && (
         isManager
         || (
-          (isAccountAssignedPic(acc, parentEvt) || isAccountDivisionMember(acc, parentEvt))
-          && (!('assignStatus' in parentEvt) || parentEvt.assignStatus != 'cancelled')
+          isAccountAssignedToEvent(acc, parentEvt)
+          && parentEvt.get('assignStatus', 'assigned') != 'cancelled'
           && (!prevExists || prevStatus == 'assigned')
           && expectedPic != ''
           && nextData.picUpper == expectedPic
           && nextData.status in ['completed', 'cancelled']
           && nextData.occurrenceDate >= parentEvt.date
-          && (nextData.status != 'completed' || nextData.occurrenceDate <= currentWibDateKey())
           && isNotFutureAssignReturnTimeForDate(parentEvt, nextData.occurrenceDate, nextData.status, nextData.returnTime)
         )
       );
@@ -1307,13 +1218,12 @@ service cloud.firestore {
     function canWriteCalendarAssignResponse(nextData, prevExists, prevStatus) {
       let evtPath = /databases/$(database)/documents/calendarEvents/$(nextData.eventId);
       let accPath = accountDocPath();
-      let hasAcc = exists(accPath);
       return exists(evtPath) && (
-        isBootstrappedAdmin()
+        request.auth.token.email.lower() == 'nelayanca03@gmail.com'
         || (
-          (hasAcc || hasActiveAccountInRegistry())
+          exists(accPath)
           && canAccountWriteAssignResponse(
-            hasAcc ? get(accPath).data : registryAccountData(),
+            get(accPath).data,
             get(evtPath).data,
             nextData,
             prevExists,
@@ -1639,28 +1549,29 @@ service cloud.firestore {
     function isAccountDefaultLeaveApprover(acc) {
       let emailLower = request.auth.token.email.lower();
       let picUpper = accountPicFromData(acc);
-      let nameUpper = ('name' in acc && acc.name is string) ? acc.name.trim().upper() : '';
-      return acc.active == true && (
-        isBootstrappedAdmin()
-        || picUpper == 'CARINA'
-        || nameUpper == 'CARINA'
+      let nameUpper = acc.get('name', '').trim().upper();
+      return isAccountActive(acc) && (
+        picUpper == 'CARINA'
         || nameUpper.matches('.*CARINA.*')
         || emailLower.matches('^carina.*')
         || picUpper == 'NELAYANCA03'
-        || nameUpper == 'NELAYANCA03'
         || nameUpper.matches('.*NELAYANCA03.*')
         || emailLower.matches('^nelayanca03.*')
       );
     }
 
-    function isLeaveApprover() {
+    function isNonAdminLeaveApprover() {
       let accPath = accountDocPath();
       let flowPath = /databases/$(database)/documents/appSettings/leaveApprovalFlow;
-      return isAdmin() || (
+      return exists(accPath) && (
         exists(flowPath)
-          ? (exists(accPath) && isAccountMatchingLeaveFlow(get(accPath).data, get(flowPath).data))
-          : (isBootstrappedAdmin() || (exists(accPath) && isAccountDefaultLeaveApprover(get(accPath).data)))
+          ? isAccountMatchingLeaveFlow(get(accPath).data, get(flowPath).data)
+          : isAccountDefaultLeaveApprover(get(accPath).data)
       );
+    }
+
+    function isLeaveApprover() {
+      return isAdmin() || isNonAdminLeaveApprover();
     }
 
     function isValidAppBranding(data) {
@@ -1749,8 +1660,7 @@ service cloud.firestore {
     }
 
     function canViewLeaveRequest(data) {
-      return isAdmin()
-        || isLeaveApprover()
+      return isLeaveApprover()
         || (
           hasActiveAccount() && (
             data.status == 'approved'
@@ -1786,8 +1696,7 @@ service cloud.firestore {
             && changedKeys.hasOnly(['status', 'updatedAt'])
           )
           || (
-            isLeaveApprover()
-            && (prevData.status == 'pending' || isAdmin())
+            (isAdmin() || (prevData.status == 'pending' && isNonAdminLeaveApprover()))
             && nextData.status in ['approved', 'rejected', 'cancelled']
             && nextData.reviewedByUid == request.auth.uid
             && nextData.reviewedByEmail == request.auth.token.email.lower()
