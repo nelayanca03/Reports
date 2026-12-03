@@ -50,9 +50,11 @@ export function AssignNotificationBanner({
     setIsMinimized(false);
   }
 
-  // Overdue "Isi Jam Pulang" warnings (for both Admin and PIC users) stay active until Jam Pulang
-  // is filled in, and can be minimized ("Perkecil") or maximized ("Perbesar") at any time.
-  const canCloseItem = (item: AssignNotificationItem) => !isAdmin && item.canDismiss;
+  // For Admin & Primary Admin (isAdmin): notifications can be closed ("Tutup" / "Tutup Semua")
+  // or minimized/maximized ("Perkecil" / "Perbesar").
+  // For non-Admin roles: any "Isi Jam Pulang" notification cannot be closed and cannot be minimized.
+  const canCloseItem = (item: AssignNotificationItem) =>
+    isAdmin ? true : item.category !== 'isi_jam_pulang' && item.canDismiss;
 
   const getItemStamp = (item: AssignNotificationItem) =>
     `${item.key}|${item.occurrenceDate}|${item.event.createdAtIso || item.event.date}|${item.event.startTime}`;
@@ -80,10 +82,10 @@ export function AssignNotificationBanner({
     (item) => item.category === 'isi_jam_pulang'
   );
   const newAssignItems = visibleNotifications.filter((item) => item.category === 'new_assign');
-  const lockedItems = visibleNotifications.filter((item) => !canCloseItem(item));
   const dismissibleItems = visibleNotifications.filter((item) => canCloseItem(item));
   const hasIsiJamPulang = isiJamPulangItems.length > 0;
-  const hasLockedOverdue = lockedItems.length > 0;
+  const canMinimize = isAdmin || !hasIsiJamPulang;
+  const effectiveIsMinimized = canMinimize && isMinimized;
 
   const headerTitle = isAdmin
     ? `Warning Isi Jam Pulang (${visibleNotifications.length})`
@@ -94,14 +96,12 @@ export function AssignNotificationBanner({
         : `Penugasan Baru (${visibleNotifications.length})`;
 
   const headerSubtitle = isAdmin
-    ? 'User belum menginput jam pulang · Dapat diperkecil atau diperbesar'
-    : hasLockedOverdue
-      ? 'Penugasan / kunjungan lewat tanggal tidak dapat ditutup sampai Anda mengisi jam pulang'
-      : hasIsiJamPulang
-        ? 'Kunjungan belum diisi jam pulang · Dapat ditutup selama tanggal belum terlewat'
-        : 'Diurutkan dari terbaru · Dapat ditutup sementara selama tanggal belum terlewat';
+    ? 'User belum menginput jam pulang · Dapat diperkecil atau ditutup sementara'
+    : hasIsiJamPulang
+      ? 'Notifikasi isi jam pulang tidak dapat diperkecil atau ditutup sampai Anda mengisi jam pulang'
+      : 'Diurutkan dari terbaru · Dapat ditutup sementara selama tanggal belum terlewat';
 
-  if (isMinimized) {
+  if (effectiveIsMinimized) {
     return (
       <aside
         role="alert"
@@ -172,14 +172,16 @@ export function AssignNotificationBanner({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setIsMinimized(true)}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/30 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/20 whitespace-nowrap"
-          >
-            <ChevronUp className="h-3.5 w-3.5" />
-            <span>Perkecil</span>
-          </button>
+          {canMinimize && (
+            <button
+              type="button"
+              onClick={() => setIsMinimized(true)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/30 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/20 whitespace-nowrap"
+            >
+              <ChevronUp className="h-3.5 w-3.5" />
+              <span>Perkecil</span>
+            </button>
+          )}
           {dismissibleItems.length > 1 && (
             <button
               type="button"
