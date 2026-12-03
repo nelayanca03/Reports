@@ -192,12 +192,23 @@ service cloud.firestore {
 
     function isValidAccount(data) {
       return data.keys().hasAll(['email', 'name', 'role', 'picName', 'active', 'createdAt', 'updatedAt', 'createdBy'])
-        && data.keys().hasOnly(['email', 'name', 'role', 'picName', 'refPrefix', 'active', 'createdAt', 'updatedAt', 'createdBy'])
+        && data.keys().hasOnly(['email', 'name', 'role', 'picName', 'refPrefix', 'photoDataUrl', 'active', 'createdAt', 'updatedAt', 'createdBy'])
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 120
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.role is string && isAccountRole(data.role)
         && data.picName is string && data.picName.size() <= 60
         && (!('refPrefix' in data) || isValidRefPrefix(data.refPrefix))
+        && (!('photoDataUrl' in data) || (
+          data.photoDataUrl is string
+          && data.photoDataUrl.size() <= 35000
+          && (
+            data.photoDataUrl.size() == 0
+            || (
+              data.photoDataUrl.size() >= 32
+              && data.photoDataUrl[0:32].matches('^data:image/(png|jpeg|jpg|webp|gif);base64,.*')
+            )
+          )
+        ))
         && data.active is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
@@ -279,7 +290,7 @@ service cloud.firestore {
 
     function isValidRoleConfig(data) {
       return data.keys().hasAll(['roleId', 'label', 'start', 'ndays', 'tasks', 'outlets', 'updatedAt', 'updatedBy'])
-        && data.keys().hasOnly(['roleId', 'label', 'refPrefix', 'start', 'ndays', 'openUntilMonth', 'unlockedPastMonths', 'tasks', 'outlets', 'masterOutlets', 'outletsByPic', 'dayAdjustments', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['roleId', 'label', 'refPrefix', 'start', 'ndays', 'openUntilMonth', 'unlockedPastMonths', 'closedMonths', 'tasks', 'outlets', 'masterOutlets', 'outletsByPic', 'dayAdjustments', 'updatedAt', 'updatedBy'])
         && data.roleId is string && isOperationalRole(data.roleId)
         && data.label is string && data.label.size() >= 2 && data.label.size() <= 60
         && (!('refPrefix' in data) || isValidRefPrefix(data.refPrefix))
@@ -292,6 +303,14 @@ service cloud.firestore {
           && (data.unlockedPastMonths.size() == 0 || (
             isValidMonthKey(data.unlockedPastMonths[0])
             && isValidMonthKey(data.unlockedPastMonths[data.unlockedPastMonths.size() - 1])
+          ))
+        ))
+        && (!('closedMonths' in data) || (
+          data.closedMonths is list
+          && data.closedMonths.size() <= 36
+          && (data.closedMonths.size() == 0 || (
+            isValidMonthKey(data.closedMonths[0])
+            && isValidMonthKey(data.closedMonths[data.closedMonths.size() - 1])
           ))
         ))
         && (!('masterOutlets' in data) || (
@@ -403,9 +422,22 @@ service cloud.firestore {
         && monthKey in cfg.unlockedPastMonths;
     }
 
-    function isMonthUnlockedForRole(roleId, monthKey) {
+    function isMonthClosedInCfg(cfg, monthKey) {
+      return 'closedMonths' in cfg
+        && cfg.closedMonths is list
+        && monthKey in cfg.closedMonths;
+    }
+
+    function isMonthOpenInCfg(cfg, monthKey) {
+      return !isMonthClosedInCfg(cfg, monthKey)
+        && (monthKey >= currentWibMonthKey() || isMonthUnlockedInCfg(cfg, monthKey));
+    }
+
+    function isMonthOpenForRole(roleId, monthKey) {
       let cfgPath = /databases/$(database)/documents/roleConfigs/$(roleId);
-      return exists(cfgPath) && isMonthUnlockedInCfg(get(cfgPath).data, monthKey);
+      return exists(cfgPath)
+        ? isMonthOpenInCfg(get(cfgPath).data, monthKey)
+        : monthKey >= currentWibMonthKey();
     }
 
     function roleOutletsFromCfg(cfg, picUpper) {
@@ -433,22 +465,23 @@ service cloud.firestore {
     function isOutletYesterdayUnchanged(prevEnt, nextEnt, outlet, yesterdayTaskKey) {
       let hasPrev = outlet in prevEnt && prevEnt[outlet] is map;
       let hasNext = outlet in nextEnt && nextEnt[outlet] is map;
-      return !hasNext
-        || (
-          hasPrev
-            ? !nextEnt[outlet].diff(prevEnt[outlet]).affectedKeys().hasAny([yesterdayTaskKey])
-            : !(yesterdayTaskKey in nextEnt[outlet])
-        );
+      let hadYesterday = hasPrev && (yesterdayTaskKey in prevEnt[outlet]);
+      return !hadYesterday || (
+        hasNext
+        && (yesterdayTaskKey in nextEnt[outlet])
+        && nextEnt[outlet][yesterdayTaskKey] == prevEnt[outlet][yesterdayTaskKey]
+      );
     }
 
     function arePicOutletsDayLocked(prevEnt, nextEnt, myOutlets, tasks) {
+      let yKey = tasks.size() > 0 ? (yesterdayWibDateKey() + '|' + tasks[0].key) : '';
       return myOutlets.size() == 0
         || tasks.size() == 0
-        || isOutletYesterdayUnchanged(
-          prevEnt,
-          nextEnt,
-          myOutlets[0],
-          yesterdayWibDateKey() + '|' + tasks[0].key
+        || (
+          isOutletYesterdayUnchanged(prevEnt, nextEnt, myOutlets[0], yKey)
+          && (myOutlets.size() < 2 || isOutletYesterdayUnchanged(prevEnt, nextEnt, myOutlets[1], yKey))
+          && (myOutlets.size() < 3 || isOutletYesterdayUnchanged(prevEnt, nextEnt, myOutlets[2], yKey))
+          && (myOutlets.size() < 4 || isOutletYesterdayUnchanged(prevEnt, nextEnt, myOutlets[myOutlets.size() - 1], yKey))
         );
     }
 
@@ -473,7 +506,7 @@ service cloud.firestore {
       let picUpper = acc.active == true ? accountPicFromData(acc) : '';
       return hasRole && (
         isAdm || (
-          (!checkMonth || monthKey >= currentWibMonthKey() || isMonthUnlockedForRole(roleId, monthKey))
+          (!checkMonth || isMonthOpenForRole(roleId, monthKey))
           && (changedOutlets.size() == 0 || (picUpper != '' && changedOutlets.hasOnly(roleOutletsForPic(roleId, picUpper))))
           && (changedVisitKeys.size() == 0 || (
             picUpper != ''
@@ -516,20 +549,17 @@ service cloud.firestore {
         || isOwnExistingMonthVisitCompletion
         || (
           exists(cfgPath)
-          && (!checkMonth || monthKey >= currentWibMonthKey() || isMonthUnlockedInCfg(get(cfgPath).data, monthKey))
+          && (!checkMonth || isMonthOpenInCfg(get(cfgPath).data, monthKey))
           && (
             changedOutlets.size() == 0
             || (
               picUpper != ''
               && changedOutlets.hasOnly(roleOutletsFromCfg(get(cfgPath).data, picUpper))
-              && (
-                (checkMonth && monthKey < currentWibMonthKey() && isMonthUnlockedInCfg(get(cfgPath).data, monthKey))
-                || arePicOutletsDayLocked(
-                  prevData.ent,
-                  nextData.ent,
-                  roleOutletsFromCfg(get(cfgPath).data, picUpper),
-                  get(cfgPath).data.tasks
-                )
+              && arePicOutletsDayLocked(
+                prevData.ent,
+                nextData.ent,
+                roleOutletsFromCfg(get(cfgPath).data, picUpper),
+                get(cfgPath).data.tasks
               )
             )
           )
@@ -644,9 +674,7 @@ service cloud.firestore {
 
     function canAccountUpdateSavedRecord(acc, existingData, incomingData) {
       let cfgPath = /databases/$(database)/documents/roleConfigs/$(existingData.department);
-      let isSameOwnerOrToday = existingData.createdBy == request.auth.uid
-        || existingData.createdByEmail.trim().lower() == request.auth.token.email.trim().lower()
-        || (existingData.date == currentWibDateKey() && incomingData.date == currentWibDateKey());
+      let isTodayEdit = existingData.date == currentWibDateKey() && incomingData.date == currentWibDateKey();
       return acc.active == true && (
         acc.role in ['admin', 'accounting']
         || (
@@ -656,7 +684,8 @@ service cloud.firestore {
           && incomingData.date == existingData.date
           && incomingData.outlet.trim().upper() == existingData.outlet.trim().upper()
           && exists(cfgPath)
-          && (isSameOwnerOrToday || isMonthUnlockedInCfg(get(cfgPath).data, existingData.date[0:7]))
+          && isTodayEdit
+          && isMonthOpenInCfg(get(cfgPath).data, existingData.date[0:7])
           && canPicUpdateSavedRecordWithCfg(
             accountPicFromData(acc),
             get(cfgPath).data,
@@ -730,13 +759,22 @@ service cloud.firestore {
         && isValidId(accountId)
         && isValidAccount(incoming())
         && isAdmin()
-        && ((incoming().role != 'admin' && existing().role != 'admin') || isBootstrappedAdmin())
+        && (
+          (incoming().role != 'admin' && existing().role != 'admin')
+          || isBootstrappedAdmin()
+          || (
+            existing().email == request.auth.token.email.lower()
+            && incoming().role == existing().role
+            && incoming().active == existing().active
+            && incoming().diff(existing()).affectedKeys().hasOnly(['photoDataUrl', 'updatedAt'])
+          )
+        )
         && (existing().email != 'nelayanca03@gmail.com' || (isBootstrappedAdmin() && incoming().role == 'admin' && incoming().active == true))
         && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'picName', 'refPrefix', 'active', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'picName', 'refPrefix', 'photoDataUrl', 'active', 'updatedAt']);
       allow delete: if isVerifiedUser()
         && isValidId(accountId)
         && isAdmin()
@@ -801,7 +839,7 @@ service cloud.firestore {
         && isAdmin()
         && incoming().roleId == existing().roleId
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'refPrefix', 'start', 'ndays', 'openUntilMonth', 'unlockedPastMonths', 'tasks', 'outlets', 'masterOutlets', 'outletsByPic', 'dayAdjustments', 'updatedAt', 'updatedBy']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'refPrefix', 'start', 'ndays', 'openUntilMonth', 'unlockedPastMonths', 'closedMonths', 'tasks', 'outlets', 'masterOutlets', 'outletsByPic', 'dayAdjustments', 'updatedAt', 'updatedBy']);
       allow delete: if isVerifiedUser()
         && isValidId(roleId)
         && isOperationalRole(roleId)

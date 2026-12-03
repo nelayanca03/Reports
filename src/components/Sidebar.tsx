@@ -3,14 +3,17 @@ import {
   Calendar,
   CalendarCheck,
   CalendarOff,
+  Camera,
   ClipboardEdit,
   Download,
   HardDrive,
   History,
   LogOut,
   SlidersHorizontal,
+  Trash2,
   X,
 } from 'lucide-react';
+import { ChangeEvent, useRef, useState } from 'react';
 import {
   AccountProfile,
   AppView,
@@ -23,6 +26,7 @@ import {
   getOrderedOperationalRoles,
   getRoleDisplayLabel,
 } from '../utils/outletLogic';
+import { compressProfilePhotoFile, getProfileInitials } from '../utils/profilePhoto';
 
 interface SidebarProps {
   account: AccountProfile;
@@ -37,6 +41,7 @@ interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onSignOut: () => void;
+  onUpdateOwnPhoto?: (photoDataUrl: string | null) => Promise<void>;
 }
 
 const OPERATIONAL_NAV: Array<{
@@ -74,24 +79,124 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
   onSignOut,
+  onUpdateOwnPhoto,
 }: SidebarProps) {
   const isAdmin = account.role === 'admin';
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+
+  const initials = getProfileInitials(account.name, account.email);
+
+  const handlePhotoFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onUpdateOwnPhoto) return;
+    setPhotoError(null);
+    setPhotoBusy(true);
+    try {
+      const compressed = await compressProfilePhotoFile(file);
+      await onUpdateOwnPhoto(compressed);
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Gagal memperbarui foto profil.');
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const handleRemoveOwnPhoto = async () => {
+    if (!onUpdateOwnPhoto || !account.photoDataUrl || photoBusy) return;
+    setPhotoError(null);
+    setPhotoBusy(true);
+    try {
+      await onUpdateOwnPhoto(null);
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Gagal menghapus foto profil.');
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between border-r border-slate-200 bg-white px-4 py-5 dark:border-slate-800 dark:bg-slate-900">
       <div className="space-y-5 overflow-y-auto">
-        <div className="flex items-center justify-between px-2">
-          <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap dark:text-slate-100">
-            Update Harian Outlet
-          </span>
-          <button
-            type="button"
-            onClick={onCloseMobile}
-            aria-label="Tutup menu"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 lg:hidden dark:text-slate-400 dark:hover:bg-slate-800"
-          >
-            <X className="h-5 w-5" />
-          </button>
+        <div className="px-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="relative shrink-0">
+                {account.photoDataUrl ? (
+                  <img
+                    src={account.photoDataUrl}
+                    alt={`Foto profil ${account.name}`}
+                    className="h-10 w-10 rounded-full border border-slate-200 object-cover shadow-xs dark:border-slate-700"
+                  />
+                ) : (
+                  <div
+                    aria-hidden="true"
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-blue-200 bg-blue-50 text-xs font-bold text-blue-700 dark:border-blue-900 dark:bg-blue-950/70 dark:text-blue-300"
+                  >
+                    {initials}
+                  </div>
+                )}
+
+                {isAdmin && onUpdateOwnPhoto && (
+                  <>
+                    <input
+                      ref={photoInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      onChange={handlePhotoFileChange}
+                      className="hidden"
+                      aria-label="Unggah foto profil"
+                    />
+                    <button
+                      type="button"
+                      disabled={photoBusy}
+                      onClick={() => photoInputRef.current?.click()}
+                      title="Ubah foto profil (Admin)"
+                      aria-label="Ubah foto profil"
+                      className="absolute -right-1 -bottom-1 flex h-5 w-5 items-center justify-center rounded-full border border-white bg-blue-700 text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-50 dark:border-slate-900 dark:bg-blue-600 dark:hover:bg-blue-500"
+                    >
+                      <Camera className="h-2.5 w-2.5" />
+                    </button>
+                  </>
+                )}
+              </div>
+
+              <div className="min-w-0">
+                <div className="truncate text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                  Update Harian Outlet
+                </div>
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="truncate font-medium">{account.name}</span>
+                  {isAdmin && onUpdateOwnPhoto && account.photoDataUrl && (
+                    <button
+                      type="button"
+                      disabled={photoBusy}
+                      onClick={handleRemoveOwnPhoto}
+                      title="Hapus foto profil"
+                      aria-label="Hapus foto profil"
+                      className="shrink-0 text-slate-400 transition-colors hover:text-red-600 disabled:opacity-50 dark:hover:text-red-400"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              aria-label="Tutup menu"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 lg:hidden dark:text-slate-400 dark:hover:bg-slate-800"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+          {photoError && (
+            <p className="mt-1.5 text-[11px] text-red-600 dark:text-red-400">{photoError}</p>
+          )}
         </div>
 
         {/* Admin Workspace Switcher */}

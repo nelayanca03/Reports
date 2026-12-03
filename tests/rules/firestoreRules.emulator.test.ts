@@ -523,47 +523,31 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
       );
     });
 
-    it('enforces server-side strict today-only lock (Point 1B): allows today fill & re-edit, denies non-admin writing or modifying past days', async () => {
+    it('enforces server-side day lock: allows backdate input for unfilled yesterday during open period, allows today fill & re-edit, and denies editing/deleting filled yesterday', async () => {
       const { today, yesterday, currentMonth } = await seedBaselineData();
       const stockCtx = testEnv.authenticatedContext(STOCK_UID, {
         email: STOCK_EMAIL,
         email_verified: true,
       });
-      const adminCtx = testEnv.authenticatedContext(ADMIN_UID, {
-        email: ADMIN_EMAIL,
-        email_verified: true,
-      });
       const db = asFirestore(stockCtx);
-      const adminDb = asFirestore(adminCtx);
       const wsDoc = doc(db, 'roleMonthlyWorkspaces', `stock_accounting_${currentMonth}`);
 
-      // 1. Non-admin attempting to fill yesterday (even when unfilled) -> PERMISSION_DENIED
-      await assertFails(
+      // 1. Non-admin backdating yesterday when unfilled during open period -> allowed
+      await assertSucceeds(
         updateDoc(wsDoc, {
           [`ent.NKPM`]: {
-            [`${yesterday}|ham`]: { d: yesterday, n: 'Unfilled past day attempt', ts: new Date().toISOString() },
+            [`${yesterday}|ham`]: { d: yesterday, n: 'Backdate unfilled', ts: new Date().toISOString() },
           },
           updatedAt: serverTimestamp(),
           updatedBy: STOCK_UID,
         })
       );
 
-      // 2. Admin backfilling yesterday -> allowed
-      await assertSucceeds(
-        updateDoc(doc(adminDb, 'roleMonthlyWorkspaces', `stock_accounting_${currentMonth}`), {
-          [`ent.NKPM`]: {
-            [`${yesterday}|ham`]: { d: yesterday, n: 'Admin backfill', ts: new Date().toISOString() },
-          },
-          updatedAt: serverTimestamp(),
-          updatedBy: ADMIN_UID,
-        })
-      );
-
-      // 3. Non-admin filling and re-editing today's entry while keeping yesterday's entry intact -> allowed
+      // 2. Non-admin filling and re-editing today's entry while keeping yesterday's entry intact -> allowed
       await assertSucceeds(
         updateDoc(wsDoc, {
           [`ent.NKPM`]: {
-            [`${yesterday}|ham`]: { d: yesterday, n: 'Admin backfill', ts: new Date().toISOString() },
+            [`${yesterday}|ham`]: { d: yesterday, n: 'Backdate unfilled', ts: new Date().toISOString() },
             [`${today}|ham`]: { d: today, n: 'Today v1', ts: new Date().toISOString() },
           },
           updatedAt: serverTimestamp(),
@@ -573,7 +557,7 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
       await assertSucceeds(
         updateDoc(wsDoc, {
           [`ent.NKPM`]: {
-            [`${yesterday}|ham`]: { d: yesterday, n: 'Admin backfill', ts: new Date().toISOString() },
+            [`${yesterday}|ham`]: { d: yesterday, n: 'Backdate unfilled', ts: new Date().toISOString() },
             [`${today}|ham`]: { d: today, n: 'Today v2 edited', ts: new Date().toISOString() },
           },
           updatedAt: serverTimestamp(),
@@ -581,7 +565,7 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
         })
       );
 
-      // 4. Non-admin attempting to overwrite or delete yesterday's entry -> PERMISSION_DENIED
+      // 3. Non-admin attempting to overwrite or delete already-saved yesterday's entry -> PERMISSION_DENIED
       await assertFails(
         updateDoc(wsDoc, {
           [`ent.NKPM`]: {

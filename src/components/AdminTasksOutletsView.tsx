@@ -35,13 +35,14 @@ import {
   currentMonthKey,
   fmtMonth,
   formatTaskScheduleLabel,
+  getManageablePeriodMonths,
   getOrderedOperationalRoles,
-  getPastMonths,
   getPeopleMap,
   getPersonList,
   getTaskInputType,
   getTaskTolerance,
   isCustomScheduledTask,
+  isPeriodOpen,
   isScheduledTaskExpired,
   shiftMonthKey,
   todayIso,
@@ -101,7 +102,8 @@ interface AdminTasksOutletsViewProps {
     approverNames: string[];
   }) => Promise<void>;
   onSaveOpenUntilMonthAllRoles: (openUntilMonth?: string) => Promise<void>;
-  onTogglePastMonthAllRoles: (monthKey: string, open: boolean) => Promise<void>;
+  onTogglePastMonthAllRoles?: (monthKey: string, open: boolean) => Promise<void>;
+  onTogglePeriodStatusAllRoles: (monthKey: string, open: boolean) => Promise<void>;
   onSaveDayAdjustmentAllRoles: (adjustment: WorkingDayAdjustment) => Promise<void>;
   onSaveDayAdjustmentsBatch: (
     entries: Array<{ roleId: OperationalRoleId; adjustment: WorkingDayAdjustment }>
@@ -113,6 +115,7 @@ interface AdminTasksOutletsViewProps {
     role: AccountRole;
     picName: string;
     refPrefix?: RecordPrefix;
+    photoDataUrl?: string | null;
     active: boolean;
   }) => Promise<void>;
   onDeleteAccount: (accountId: string) => Promise<void>;
@@ -149,7 +152,7 @@ export function AdminTasksOutletsView({
   onSaveMasterOutletsAllRoles,
   onSaveLeaveApprovalFlow,
   onSaveOpenUntilMonthAllRoles,
-  onTogglePastMonthAllRoles,
+  onTogglePeriodStatusAllRoles,
   onSaveDayAdjustmentAllRoles,
   onSaveDayAdjustmentsBatch,
   onDeleteDayAdjustmentAllRoles,
@@ -296,8 +299,14 @@ export function AdminTasksOutletsView({
     config.openUntilMonth && config.openUntilMonth > autoOpenMonth
       ? config.openUntilMonth
       : autoOpenMonth;
-  const pastMonths = getPastMonths(todayIso()).slice().reverse();
-  const unlockedPastSet = new Set(config.unlockedPastMonths || []);
+  const manageablePeriodMonths = getManageablePeriodMonths(today, effectiveOpenMonth, [
+    activeMonth,
+    ...(config.unlockedPastMonths || []),
+    ...(config.closedMonths || []),
+  ])
+    .slice()
+    .reverse();
+  const isCurrentMonthOpenForRole = isPeriodOpen(config, activeCalMonth, today);
 
   const handleSaveOpenMonthSingle = async (nextMonth?: string) => {
     setBusy(true);
@@ -346,42 +355,63 @@ export function AdminTasksOutletsView({
     }
   };
 
-  const handleTogglePastMonthSingle = async (monthKey: string, open: boolean) => {
+  const handleTogglePeriodSingle = async (monthKey: string, open: boolean) => {
     setBusy(true);
     setErrorFeedback(null);
     try {
-      const prev = config.unlockedPastMonths || [];
-      const next = open
-        ? Array.from(new Set([...prev, monthKey])).sort()
-        : prev.filter((m) => m !== monthKey);
+      const curMonth = currentMonthKey(today);
+      const prevUnlocked = config.unlockedPastMonths || [];
+      const prevClosed = config.closedMonths || [];
+
+      const nextClosed = open
+        ? prevClosed.filter((m) => m !== monthKey)
+        : Array.from(new Set([...prevClosed, monthKey])).sort();
+
+      const nextUnlocked =
+        monthKey < curMonth
+          ? open
+            ? Array.from(new Set([...prevUnlocked, monthKey])).sort()
+            : prevUnlocked.filter((m) => m !== monthKey)
+          : prevUnlocked;
+
+      const autoMaxMonth = shiftMonthKey(curMonth, 1);
+      const curMaxMonth =
+        config.openUntilMonth && config.openUntilMonth > autoMaxMonth
+          ? config.openUntilMonth
+          : autoMaxMonth;
+      const nextOpenUntilMonth =
+        open && monthKey > curMaxMonth ? monthKey : config.openUntilMonth;
+
       await onSaveRoleConfig(safeTargetRole, {
         ...config,
-        unlockedPastMonths: next,
+        openUntilMonth: nextOpenUntilMonth,
+        unlockedPastMonths: nextUnlocked,
+        closedMonths: nextClosed,
       });
       setFeedback(
         open
-          ? `Akses bulan ${fmtMonth(`${monthKey}-01`)} dibuka untuk user ${config.label}.`
-          : `Akses bulan ${fmtMonth(`${monthKey}-01`)} ditutup kembali untuk user ${config.label}.`
+          ? `Periode ${fmtMonth(`${monthKey}-01`)} dibuka (Open Period) untuk ${config.label}.`
+          : `Periode ${fmtMonth(`${monthKey}-01`)} ditutup (Close Period) untuk ${config.label}.`
       );
     } catch (err) {
-      setErrorFeedback(formatActionError(err, 'mengubah akses bulan'));
+      setErrorFeedback(formatActionError(err, 'mengubah status periode kerja'));
     } finally {
       setBusy(false);
     }
   };
 
-  const handleTogglePastMonthAll = async (monthKey: string, open: boolean) => {
+  const handleTogglePeriodAll = async (monthKey: string, open: boolean) => {
     setBusy(true);
     setErrorFeedback(null);
     try {
-      await onTogglePastMonthAllRoles(monthKey, open);
+      await onTogglePeriodStatusAllRoles(monthKey, open);
       setFeedback(
         open
-          ? `Akses bulan ${fmtMonth(`${monthKey}-01`)} dibuka untuk semua role.`
-          : `Akses bulan ${fmtMonth(`${monthKey}-01`)} ditutup kembali untuk semua role.`
+          ? `Periode ${fmtMonth(`${monthKey}-01`)} dibuka (Open Period) untuk semua role.`
+          : `Periode ${fmtMonth(`${monthKey}-01`)} ditutup (Close Period) untuk semua role.`
       );
     } catch (err) {
-      setErrorFeedback(formatActionError(err, 'mengubah akses bulan semua role'));
+      setErrorFeedback(formatActionError(err, 'mengubah status periode kerja semua role'));
     } finally {
       setBusy(false);
     }
@@ -1011,113 +1041,140 @@ export function AdminTasksOutletsView({
           )}
         </div>
 
-        {/* Past Month Lock / Unlock Management */}
+        {/* Open Period / Close Period Management */}
         <div className="mt-5 border-t border-slate-200 pt-4 dark:border-slate-800">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h4 className="text-xs font-semibold tracking-wide text-slate-900 uppercase dark:text-slate-100">
-                Akses Bulan yang Sudah Terlewati (User Non-Admin)
+                Status Periode Kerja — Open Period &amp; Close Period
               </h4>
               <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                Bulan yang sudah terlewati otomatis tertutup bagi user non-admin. Admin tetap dapat melihat semua bulan dan berhak membuka atau menutup kembali akses bulan lalu. Bulan berjalan selalu terbuka.
+                Atur status <span className="font-semibold">Open Period</span> atau{' '}
+                <span className="font-semibold">Close Period</span> untuk setiap bulan kerja. Selama periode berstatus{' '}
+                <span className="font-semibold">Open Period</span>, user dapat menginput data harian (termasuk input mundur untuk outlet yang belum terisi). Jika diubah ke{' '}
+                <span className="font-semibold">Close Period</span>, seluruh input &amp; edit user non-admin pada bulan tersebut terkunci.
               </p>
             </div>
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300">
-              Bulan Berjalan ({fmtMonth(`${activeCalMonth}-01`)}) · Selalu Terbuka
+            <div
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                isCurrentMonthOpenForRole
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300'
+                  : 'border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300'
+              }`}
+            >
+              {isCurrentMonthOpenForRole ? (
+                <LockOpen className="h-3.5 w-3.5" />
+              ) : (
+                <Lock className="h-3.5 w-3.5" />
+              )}
+              <span>
+                Bulan Berjalan ({fmtMonth(`${activeCalMonth}-01`)}) ·{' '}
+                {isCurrentMonthOpenForRole ? 'Open Period' : 'Close Period'}
+              </span>
             </div>
           </div>
 
-          {pastMonths.length === 0 ? (
-            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300">
-              Belum ada bulan yang terlewati sebelum {fmtMonth(`${activeCalMonth}-01`)}. Memasuki bulan berikutnya, bulan yang telah lewat otomatis terkunci bagi user dan kontrol Buka / Tutup akan muncul di sini.
-            </div>
-          ) : (
-            <div className="mt-3 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-slate-50/60 dark:divide-slate-800 dark:border-slate-700 dark:bg-slate-800/30">
-              {pastMonths.map((mKey) => {
-                const isOpenForRole = unlockedPastSet.has(mKey);
-                const openRolesCount = orderedRoles.filter((r) =>
-                  (roleConfigs[r.id]?.unlockedPastMonths || []).includes(mKey)
-                ).length;
-                const allRolesOpen = openRolesCount === orderedRoles.length;
+          <div className="mt-3 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-slate-50/60 dark:divide-slate-800 dark:border-slate-700 dark:bg-slate-800/30">
+            {manageablePeriodMonths.map((mKey) => {
+              const isOpenForRole = isPeriodOpen(config, mKey, today);
+              const openRolesCount = orderedRoles.filter((r) =>
+                isPeriodOpen(roleConfigs[r.id], mKey, today)
+              ).length;
+              const allRolesOpen = openRolesCount === orderedRoles.length;
+              const isCurrent = mKey === activeCalMonth;
+              const isPast = mKey < activeCalMonth;
 
-                return (
-                  <div
-                    key={mKey}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums dark:text-slate-100">
-                        {fmtMonth(`${mKey}-01`)}
+              return (
+                <div
+                  key={mKey}
+                  className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 ${
+                    isCurrent ? 'bg-blue-50/40 dark:bg-blue-950/20' : ''
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums dark:text-slate-100">
+                      {fmtMonth(`${mKey}-01`)}
+                    </span>
+                    {isCurrent && (
+                      <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-800 dark:bg-blue-950 dark:text-blue-300">
+                        Bulan Berjalan
                       </span>
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
-                          isOpenForRole
-                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300'
-                            : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
-                        }`}
-                      >
-                        {isOpenForRole ? (
-                          <LockOpen className="h-3 w-3" />
-                        ) : (
-                          <Lock className="h-3 w-3" />
-                        )}
-                        <span>
-                          {isOpenForRole
-                            ? `Terbuka (${config.label})`
-                            : `Tertutup (${config.label})`}
-                        </span>
+                    )}
+                    {isPast && (
+                      <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                        Periode Lalu
                       </span>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {openRolesCount}/{orderedRoles.length} role terbuka
+                    )}
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                        isOpenForRole
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/60 dark:text-red-300'
+                      }`}
+                    >
+                      {isOpenForRole ? (
+                        <LockOpen className="h-3 w-3" />
+                      ) : (
+                        <Lock className="h-3 w-3" />
+                      )}
+                      <span>
+                        {isOpenForRole
+                          ? `Open Period (${config.label})`
+                          : `Close Period (${config.label})`}
                       </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleTogglePastMonthSingle(mKey, !isOpenForRole)}
-                        className={`inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
-                          isOpenForRole
-                            ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
-                            : 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-900/60'
-                        }`}
-                      >
-                        {isOpenForRole ? (
-                          <Lock className="h-3.5 w-3.5" />
-                        ) : (
-                          <LockOpen className="h-3.5 w-3.5" />
-                        )}
-                        <span>
-                          {isOpenForRole
-                            ? `Tutup ${config.label}`
-                            : `Buka ${config.label}`}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleTogglePastMonthAll(mKey, !allRolesOpen)}
-                        className={`inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
-                          allRolesOpen
-                            ? 'border border-slate-300 bg-slate-200/80 text-slate-800 hover:bg-slate-300/80 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100 dark:hover:bg-slate-600'
-                            : 'bg-blue-700 text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500'
-                        }`}
-                      >
-                        {allRolesOpen ? (
-                          <Lock className="h-3.5 w-3.5" />
-                        ) : (
-                          <LockOpen className="h-3.5 w-3.5" />
-                        )}
-                        <span>{allRolesOpen ? 'Tutup Semua Role' : 'Buka Semua Role'}</span>
-                      </button>
-                    </div>
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {openRolesCount}/{orderedRoles.length} role open
+                    </span>
                   </div>
-                );
-              })}
-            </div>
-          )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleTogglePeriodSingle(mKey, !isOpenForRole)}
+                      className={`inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                        isOpenForRole
+                          ? 'border-red-200 bg-white text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:bg-slate-800 dark:text-red-300 dark:hover:bg-red-950/40'
+                          : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/60'
+                      }`}
+                    >
+                      {isOpenForRole ? (
+                        <Lock className="h-3.5 w-3.5" />
+                      ) : (
+                        <LockOpen className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {isOpenForRole
+                          ? `Close Period (${config.label})`
+                          : `Open Period (${config.label})`}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleTogglePeriodAll(mKey, !allRolesOpen)}
+                      className={`inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                        allRolesOpen
+                          ? 'border border-slate-300 bg-slate-200/80 text-slate-800 hover:bg-slate-300/80 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100 dark:hover:bg-slate-600'
+                          : 'bg-blue-700 text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500'
+                      }`}
+                    >
+                      {allRolesOpen ? (
+                        <Lock className="h-3.5 w-3.5" />
+                      ) : (
+                        <LockOpen className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {allRolesOpen ? 'Close Period Semua Role' : 'Open Period Semua Role'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </section>
       )}

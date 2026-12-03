@@ -31,6 +31,7 @@ import {
   getRoleRefPrefix,
   getSelectableMonths,
   isAccountLeaveApprover,
+  isPeriodOpen,
   isValidRecordPrefix,
   mergeApprovedLeavesIntoDayAdjustments,
   todayIso,
@@ -107,6 +108,11 @@ export function useAuthAndRoleData() {
     () => (unlockedPastMonthsKey ? unlockedPastMonthsKey.split(',') : []),
     [unlockedPastMonthsKey]
   );
+  const closedMonthsKey = (activeConfig.closedMonths || []).join(',');
+  const stableClosedMonths = useMemo(
+    () => (closedMonthsKey ? closedMonthsKey.split(',') : []),
+    [closedMonthsKey]
+  );
 
   const selectableMonths = useMemo(
     () =>
@@ -117,6 +123,7 @@ export function useAuthAndRoleData() {
         {
           isAdmin: isAdminAccount,
           unlockedPastMonths: stableUnlockedPastMonths,
+          closedMonths: stableClosedMonths,
         }
       ),
     [
@@ -125,6 +132,7 @@ export function useAuthAndRoleData() {
       maxAdminOpenMonth,
       activeConfig.openUntilMonth,
       stableUnlockedPastMonths,
+      stableClosedMonths,
     ]
   );
 
@@ -207,6 +215,14 @@ export function useAuthAndRoleData() {
                 name: prevOwner?.name || (accSnap.exists() ? accSnap.data().name : displayName),
                 role: 'admin',
                 picName: typeof prevOwner?.picName === 'string' ? prevOwner.picName : '',
+                ...(typeof prevOwner?.photoDataUrl === 'string' &&
+                prevOwner.photoDataUrl.startsWith('data:image/')
+                  ? { photoDataUrl: prevOwner.photoDataUrl }
+                  : accSnap.exists() &&
+                      typeof accSnap.data().photoDataUrl === 'string' &&
+                      accSnap.data().photoDataUrl.startsWith('data:image/')
+                    ? { photoDataUrl: accSnap.data().photoDataUrl }
+                    : {}),
                 active: true,
               },
             },
@@ -361,6 +377,9 @@ export function useAuthAndRoleData() {
               ...(isValidRecordPrefix(data.refPrefix)
                 ? { refPrefix: data.refPrefix.trim().toUpperCase() as RecordPrefix }
                 : {}),
+              ...(typeof data.photoDataUrl === 'string' && data.photoDataUrl.startsWith('data:image/')
+                ? { photoDataUrl: data.photoDataUrl }
+                : {}),
               active: isBootstrappedOwner ? true : Boolean(data.active),
             };
 
@@ -487,16 +506,20 @@ export function useAuthAndRoleData() {
   const canAccessMonthForWrite = useCallback(
     (monthKey: string) => {
       if (isAdminAccount) return true;
-      const cur = currentMonthKey(todayIso());
-      if (monthKey >= cur) return true;
-      return (activeConfig.unlockedPastMonths || []).includes(monthKey);
+      return isPeriodOpen(activeConfig, monthKey, todayIso());
     },
-    [isAdminAccount, activeConfig.unlockedPastMonths]
+    [isAdminAccount, activeConfig]
+  );
+
+  const isActivePeriodOpen = useMemo(
+    () => isPeriodOpen(activeConfig, resolvedActiveMonth, todayIso()),
+    [activeConfig, resolvedActiveMonth]
   );
 
   const {
     updateEntry,
     saveOutletDayEntries,
+    saveMultipleOutletDayEntries,
     clearEntryForDay,
     saveVisitDay,
     saveManualVisitReturnTime,
@@ -520,10 +543,12 @@ export function useAuthAndRoleData() {
     saveLeaveApprovalFlow,
     saveOpenUntilMonthAllRoles,
     togglePastMonthAllRoles,
+    togglePeriodStatusAllRoles,
     saveDayAdjustmentAllRoles,
     saveDayAdjustmentsBatch,
     deleteDayAdjustmentAllRoles,
     saveAccount,
+    updateAccountProfilePhoto,
     deleteAccount,
     importWorkspaceData,
     resetRoleWorkspace,
@@ -599,7 +624,10 @@ export function useAuthAndRoleData() {
     signOutUser,
     updateEntry,
     saveOutletDayEntries,
+    saveMultipleOutletDayEntries,
     clearEntryForDay,
+    isActivePeriodOpen,
+    canAccessMonthForWrite,
     updateVisit,
     saveVisitDay,
     saveManualVisitReturnTime,
@@ -610,10 +638,12 @@ export function useAuthAndRoleData() {
     saveLeaveApprovalFlow,
     saveOpenUntilMonthAllRoles,
     togglePastMonthAllRoles,
+    togglePeriodStatusAllRoles,
     saveDayAdjustmentAllRoles,
     saveDayAdjustmentsBatch,
     deleteDayAdjustmentAllRoles,
     saveAccount,
+    updateAccountProfilePhoto,
     deleteAccount,
     importWorkspaceData,
     resetRoleWorkspace,

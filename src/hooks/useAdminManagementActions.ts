@@ -54,6 +54,7 @@ import {
   todayIso,
 } from '../utils/outletLogic';
 import { createResetPasswordRecord } from '../utils/resetPasswordCrypto';
+import { isValidProfilePhotoDataUrl } from '../utils/profilePhoto';
 
 export function parseUnlockedPastMonths(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
@@ -64,6 +65,17 @@ export function parseUnlockedPastMonths(raw: unknown): string[] {
   )
     .sort()
     .slice(0, 24);
+}
+
+export function parseClosedMonths(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw.filter((m): m is string => typeof m === 'string' && /^\d{4}-\d{2}$/.test(m))
+    )
+  )
+    .sort()
+    .slice(0, 36);
 }
 
 interface UseAdminManagementActionsParams {
@@ -90,8 +102,10 @@ export function useAdminManagementActions({
         ? nextConfig.openUntilMonth
         : undefined;
     const curMonth = currentMonthKey(todayIso());
+    const validClosedMonths = parseClosedMonths(nextConfig.closedMonths);
+    const closedSet = new Set(validClosedMonths);
     const validUnlockedPast = parseUnlockedPastMonths(nextConfig.unlockedPastMonths).filter(
-      (m) => m < curMonth
+      (m) => m < curMonth && !closedSet.has(m)
     );
     const validDayAdjustments = parseDayAdjustments(nextConfig.dayAdjustments).map((adj) => ({
       ...adj,
@@ -132,6 +146,7 @@ export function useAdminManagementActions({
         ndays: Math.max(1, Math.min(60, Math.round(nextConfig.ndays))),
         ...(validOpenMonth ? { openUntilMonth: validOpenMonth } : {}),
         ...(validUnlockedPast.length > 0 ? { unlockedPastMonths: validUnlockedPast } : {}),
+        ...(validClosedMonths.length > 0 ? { closedMonths: validClosedMonths } : {}),
         ...(validDayAdjustments.length > 0 ? { dayAdjustments: validDayAdjustments } : {}),
         ...(boundedMasterOutlets.length > 0 ? { masterOutlets: boundedMasterOutlets } : {}),
         tasks: cleanTasks,
@@ -202,6 +217,7 @@ export function useAdminManagementActions({
           ndays: templateBase.ndays,
           openUntilMonth: templateBase.openUntilMonth,
           unlockedPastMonths: templateBase.unlockedPastMonths,
+          closedMonths: templateBase.closedMonths,
           masterOutlets: sharedMasterOutlets,
         },
       });
@@ -363,13 +379,49 @@ export function useAdminManagementActions({
       for (const rId of roleIds) {
         const currentCfg = roleConfigs[rId] || DEFAULT_ROLE_CONFIGS[rId];
         if (!currentCfg) continue;
-        const prevList = currentCfg.unlockedPastMonths || [];
-        const nextList = open
-          ? Array.from(new Set([...prevList, monthKey])).sort()
-          : prevList.filter((m) => m !== monthKey);
+        const prevUnlocked = currentCfg.unlockedPastMonths || [];
+        const prevClosed = currentCfg.closedMonths || [];
+        const nextUnlocked = open
+          ? Array.from(new Set([...prevUnlocked, monthKey])).sort()
+          : prevUnlocked.filter((m) => m !== monthKey);
+        const nextClosed = open
+          ? prevClosed.filter((m) => m !== monthKey)
+          : Array.from(new Set([...prevClosed, monthKey])).sort();
         await saveRoleConfig(rId, {
           ...currentCfg,
-          unlockedPastMonths: nextList,
+          unlockedPastMonths: nextUnlocked,
+          closedMonths: nextClosed,
+        });
+      }
+    },
+    [currentAccount?.role, roleConfigs, saveRoleConfig]
+  );
+
+  const togglePeriodStatusAllRoles = useCallback(
+    async (monthKey: string, open: boolean) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid || currentAccount?.role !== 'admin') return;
+      if (!/^\d{4}-\d{2}$/.test(monthKey)) return;
+      const curMonth = currentMonthKey(todayIso());
+      const roleIds = getOrderedRoleIds(roleConfigs);
+      for (const rId of roleIds) {
+        const currentCfg = roleConfigs[rId] || DEFAULT_ROLE_CONFIGS[rId];
+        if (!currentCfg) continue;
+        const prevUnlocked = currentCfg.unlockedPastMonths || [];
+        const prevClosed = currentCfg.closedMonths || [];
+        const nextClosed = open
+          ? prevClosed.filter((m) => m !== monthKey)
+          : Array.from(new Set([...prevClosed, monthKey])).sort();
+        const nextUnlocked =
+          monthKey < curMonth
+            ? open
+              ? Array.from(new Set([...prevUnlocked, monthKey])).sort()
+              : prevUnlocked.filter((m) => m !== monthKey)
+            : prevUnlocked.filter((m) => m !== monthKey);
+        await saveRoleConfig(rId, {
+          ...currentCfg,
+          unlockedPastMonths: nextUnlocked,
+          closedMonths: nextClosed,
         });
       }
     },
@@ -456,6 +508,7 @@ export function useAdminManagementActions({
       role: AccountRole;
       picName: string;
       refPrefix?: RecordPrefix;
+      photoDataUrl?: string | null;
       active: boolean;
     }) => {
       const uid = auth.currentUser?.uid;
@@ -481,12 +534,30 @@ export function useAdminManagementActions({
             ? input.refPrefix.trim().toUpperCase()
             : undefined;
 
+        const existingPhoto =
+          typeof existingData?.photoDataUrl === 'string' &&
+          isValidProfilePhotoDataUrl(existingData.photoDataUrl)
+            ? existingData.photoDataUrl
+            : '';
+        let resolvedPhoto: string | undefined;
+        if (input.photoDataUrl === undefined) {
+          resolvedPhoto = existingPhoto || undefined;
+        } else if (input.photoDataUrl === null || input.photoDataUrl === '') {
+          resolvedPhoto = undefined;
+        } else {
+          if (!isValidProfilePhotoDataUrl(input.photoDataUrl)) {
+            throw new Error('Format foto profil tidak valid atau melebihi batas ukuran.');
+          }
+          resolvedPhoto = input.photoDataUrl;
+        }
+
         if (existingSnap.exists()) {
           await updateDoc(accRef, {
             name: cleanName,
             role: effectiveRole,
             picName: cleanPic,
             refPrefix: validRefPrefix ? validRefPrefix : deleteField(),
+            photoDataUrl: resolvedPhoto ? resolvedPhoto : deleteField(),
             active: effectiveActive,
             updatedAt: serverTimestamp(),
           });
@@ -497,6 +568,7 @@ export function useAdminManagementActions({
             role: effectiveRole,
             picName: cleanPic,
             ...(validRefPrefix ? { refPrefix: validRefPrefix } : {}),
+            ...(resolvedPhoto ? { photoDataUrl: resolvedPhoto } : {}),
             active: effectiveActive,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -517,6 +589,7 @@ export function useAdminManagementActions({
               role: effectiveRole,
               picName: cleanPic,
               ...(validRefPrefix ? { refPrefix: validRefPrefix } : {}),
+              ...(resolvedPhoto ? { photoDataUrl: resolvedPhoto } : {}),
               active: effectiveActive,
             },
           },
@@ -554,6 +627,58 @@ export function useAdminManagementActions({
       }
     },
     [roleConfigs, saveRoleConfig]
+  );
+
+  const updateAccountProfilePhoto = useCallback(
+    async (targetEmail: string, photoDataUrl: string | null) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid || currentAccount?.role !== 'admin') {
+        throw new Error('Hanya Admin yang dapat mengubah foto profil.');
+      }
+      const cleanEmail = targetEmail.trim().toLowerCase();
+      if (!cleanEmail) {
+        throw new Error('Email akun tidak valid.');
+      }
+      const cleanPhoto = photoDataUrl ? photoDataUrl.trim() : '';
+      if (cleanPhoto && !isValidProfilePhotoDataUrl(cleanPhoto)) {
+        throw new Error('Format foto profil tidak valid atau ukuran terlalu besar.');
+      }
+      const accId = emailToAccountId(cleanEmail);
+      const accPath = `accounts/${accId}`;
+      const accRef = doc(db, 'accounts', accId);
+      try {
+        await updateDoc(accRef, {
+          photoDataUrl: cleanPhoto ? cleanPhoto : deleteField(),
+          updatedAt: serverTimestamp(),
+        });
+
+        const regRef = doc(db, 'adminRegistry', 'accounts');
+        const regSnap = await getDoc(regRef);
+        if (regSnap.exists()) {
+          const prevMap = (regSnap.data().accounts || {}) as Record<string, Record<string, unknown>>;
+          const prevEntry = prevMap[accId];
+          if (prevEntry) {
+            const nextEntry: Record<string, unknown> = { ...prevEntry };
+            if (cleanPhoto) {
+              nextEntry.photoDataUrl = cleanPhoto;
+            } else {
+              delete nextEntry.photoDataUrl;
+            }
+            await setDoc(regRef, {
+              accounts: {
+                ...prevMap,
+                [accId]: nextEntry,
+              },
+              updatedAt: serverTimestamp(),
+              updatedBy: uid,
+            });
+          }
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, accPath);
+      }
+    },
+    [currentAccount?.role]
   );
 
   const deleteAccount = useCallback(async (accountId: string) => {
@@ -1010,10 +1135,12 @@ export function useAdminManagementActions({
     saveLeaveApprovalFlow,
     saveOpenUntilMonthAllRoles,
     togglePastMonthAllRoles,
+    togglePeriodStatusAllRoles,
     saveDayAdjustmentAllRoles,
     saveDayAdjustmentsBatch,
     deleteDayAdjustmentAllRoles,
     saveAccount,
+    updateAccountProfilePhoto,
     deleteAccount,
     importWorkspaceData,
     resetRoleWorkspace,

@@ -65,7 +65,7 @@ import {
   sanitizeTaskDefinitions,
   shiftMonthKey,
 } from '../utils/outletLogic';
-import { parseUnlockedPastMonths } from './useAdminManagementActions';
+import { parseClosedMonths, parseUnlockedPastMonths } from './useAdminManagementActions';
 import type { AuthStatus } from './useAuthAndRoleData';
 
 export type WorkspaceSlice = Pick<OutletStoreState, 'ent' | 'visit'>;
@@ -180,6 +180,7 @@ export function useWorkspaceListeners({
       syncOutletsByPicForAdmin: boolean
     ): RoleConfig => {
       const unlockedPastMonths = parseUnlockedPastMonths(d.unlockedPastMonths);
+      const closedMonths = parseClosedMonths(d.closedMonths);
       const parsedOutlets = Array.isArray(d.outlets) ? d.outlets : [];
       const parsedOutletsByPic = parseOutletsByPic(d.outletsByPic);
       const parsedMasterOutlets = parseMasterOutlets(d.masterOutlets);
@@ -211,6 +212,7 @@ export function useWorkspaceListeners({
           ? { openUntilMonth: d.openUntilMonth }
           : {}),
         ...(unlockedPastMonths.length > 0 ? { unlockedPastMonths } : {}),
+        ...(closedMonths.length > 0 ? { closedMonths } : {}),
         tasks: sanitizeTaskDefinitions(d.tasks),
         outlets: parsedOutlets,
         ...(parsedMasterOutlets.length > 0 ? { masterOutlets: parsedMasterOutlets } : {}),
@@ -986,6 +988,9 @@ export function useWorkspaceListeners({
               picName: String(val.picName || ''),
               ...(isValidRecordPrefix(val.refPrefix)
                 ? { refPrefix: val.refPrefix.trim().toUpperCase() as RecordPrefix }
+                : {}),
+              ...(typeof val.photoDataUrl === 'string' && val.photoDataUrl.startsWith('data:image/')
+                ? { photoDataUrl: val.photoDataUrl }
                 : {}),
               active: Boolean(val.active),
             }))

@@ -1,4 +1,11 @@
-import { CheckCircle2, ImageDown, SlidersHorizontal } from 'lucide-react';
+import {
+  CheckCircle2,
+  CircleDashed,
+  ImageDown,
+  Lock,
+  Plus,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { useState } from 'react';
 import {
   AccountProfile,
@@ -15,21 +22,25 @@ import {
   fmtDateLong,
   fmtMonth,
   fmtWeek,
+  formatPicTitle,
   getActiveTasksForDay,
   getPeopleMap,
   getPersonList,
   getTaskInputType,
   isOutletDayFilled,
+  isPeriodOpen,
   isSunday,
   nearestWorkingDay,
   resolveAccountPic,
   resolveAuthorizedRecordPrefix,
   todayIso,
-  yesterdayIso,
 } from '../utils/outletLogic';
 import { ExportResultPhotoModal } from './ExportResultPhotoModal';
 import { SavedRecordsSection } from './SavedRecordsSection';
-import { InputHarianDailyModal } from './inputHarian/InputHarianDailyModal';
+import {
+  InputHarianDailyModal,
+  OutletDailySection,
+} from './inputHarian/InputHarianDailyModal';
 
 interface DraftEntry {
   d: string;
@@ -61,6 +72,13 @@ interface InputHarianViewProps {
     outlet: string,
     day: string,
     changes: Record<string, { d: string; n: string; cleared?: boolean }>
+  ) => Promise<void>;
+  onSaveMultipleOutletDays?: (
+    day: string,
+    outletBatches: Array<{
+      outlet: string;
+      changes: Record<string, { d: string; n: string; cleared?: boolean }>;
+    }>
   ) => Promise<void>;
   onCreateSavedRecord: (input: {
     date: string;
@@ -104,6 +122,7 @@ export function InputHarianView({
   onChangeOutlet,
   onChangeDay,
   onSaveOutletDay,
+  onSaveMultipleOutletDays,
   onCreateSavedRecord,
   onUpdateSavedRecord,
   onDeleteSavedRecord,
@@ -133,8 +152,6 @@ export function InputHarianView({
 
   const canManageRecords = account.role === 'admin' || account.role === 'accounting';
   const today = todayIso();
-  const yesterday = yesterdayIso();
-  const defaultDay = nearestWorkingDay(days, yesterday);
   const personList = getPersonList(config.outlets);
   const peopleMap = getPeopleMap(config.outlets);
 
@@ -156,78 +173,108 @@ export function InputHarianView({
   const prevDay = dayIndex > 0 ? days[dayIndex - 1] : null;
   const nextDay = dayIndex >= 0 && dayIndex < days.length - 1 ? days[dayIndex + 1] : null;
 
-  const dayKey = `${activeOutlet}|${selectedDay}`;
-  const currentDraftMap = drafts[dayKey] || {};
+  const selectedDayIsSunday = isSunday(selectedDay);
+  const selectedDayIsFuture = selectedDay > today;
+  const selectedDayPeriodOpen = isPeriodOpen(config, selectedDay.slice(0, 7), today);
+  const ownPic = resolveAccountPic(account, config.outlets);
+  const isPicOwner = isAdmin || canAccountEditPic(account, config.outlets, activePerson);
 
-  const activeDayTasks = hasDailySetup
-    ? getActiveTasksForDay(config.tasks, selectedDay, store, activeOutlet)
-    : [];
+  const outletSections: OutletDailySection[] = hasDailySetup
+    ? outletsForPerson.map((outlet) => {
+        const key = `${outlet}|${selectedDay}`;
+        const draftMap = drafts[key] || {};
+        const activeDayTasks = getActiveTasksForDay(config.tasks, selectedDay, store, outlet);
+        const calculatedTasks = activeDayTasks.map((t) => {
+          const calc = calcTask(store, days, config.tasks, outlet, selectedDay, t.key, today);
+          const draft = draftMap[t.key];
+          const displayD = draft ? draft.d : calc.d;
+          const displayN = draft ? draft.n : calc.n;
+          const isDirty = Boolean(
+            draft &&
+              (draft.d !== calc.d || draft.n !== calc.n || (draft.cleared && calc.own))
+          );
+          return {
+            def: t,
+            calc,
+            displayD,
+            displayN,
+            isDirty,
+          };
+        });
 
-  const calculatedTasks = hasDailySetup
-    ? activeDayTasks.map((t) => {
-        const calc = calcTask(store, days, config.tasks, activeOutlet, selectedDay, t.key, today);
-        const draft = currentDraftMap[t.key];
-        const displayD = draft ? draft.d : calc.d;
-        const displayN = draft ? draft.n : calc.n;
-        const isDirty = Boolean(
-          draft &&
-            (draft.d !== calc.d ||
-              draft.n !== calc.n ||
-              (draft.cleared && calc.own))
-        );
+        const dirtyEntries: Record<string, { d: string; n: string; cleared?: boolean }> = {};
+        for (const item of calculatedTasks) {
+          const draft = draftMap[item.def.key];
+          if (item.isDirty && draft) {
+            dirtyEntries[item.def.key] = {
+              d: draft.d,
+              n: draft.n.slice(0, 100),
+              cleared: draft.cleared,
+            };
+          }
+        }
+
+        const missingTaskLabels = calculatedTasks
+          .filter((item) => !item.displayD.trim())
+          .map((item) => item.def.label);
+        const pendingCount = calculatedTasks.filter((item) => item.calc.pend).length;
+        const updateCount = calculatedTasks.length - pendingCount;
+        const isFilled = isOutletDayFilled(store, config.tasks, outlet, selectedDay);
+        const canEdit = isPicOwner
+          ? canEditOutletDay(
+              store,
+              config.tasks,
+              days,
+              outlet,
+              selectedDay,
+              today,
+              isAdmin,
+              selectedDayPeriodOpen
+            )
+          : false;
+
         return {
-          def: t,
-          calc,
-          draft,
-          displayD,
-          displayN,
-          isDirty,
+          outlet,
+          isFilled,
+          canEdit,
+          calculatedTasks,
+          dirtyEntries,
+          hasUnsavedChanges: Object.keys(dirtyEntries).length > 0,
+          missingTaskLabels,
+          updateCount,
+          pendingCount,
         };
       })
     : [];
 
-  const dirtyEntries: Record<string, { d: string; n: string; cleared?: boolean }> = {};
-  for (const item of calculatedTasks) {
-    if (item.isDirty && item.draft) {
-      dirtyEntries[item.def.key] = {
-        d: item.draft.d,
-        n: item.draft.n.slice(0, 100),
-        cleared: item.draft.cleared,
-      };
-    }
-  }
-  const hasUnsavedChanges = Object.keys(dirtyEntries).length > 0;
-  const missingTaskLabels = calculatedTasks
-    .filter((item) => !item.displayD.trim())
-    .map((item) => item.def.label);
-  const hasMissingTasks = missingTaskLabels.length > 0;
-
-  const pendingCount = calculatedTasks.filter((item) => item.calc.pend).length;
-  const updateCount = calculatedTasks.length - pendingCount;
-
-  const selectedDayIsSunday = isSunday(selectedDay);
-  const selectedDayIsFuture = selectedDay > today;
-  const selectedDayAlreadyFilled =
-    hasDailySetup && activeOutlet
-      ? isOutletDayFilled(store, config.tasks, activeOutlet, selectedDay)
-      : false;
-  const ownPic = resolveAccountPic(account, config.outlets);
-  const isPicOwner = isAdmin || canAccountEditPic(account, config.outlets, activePerson);
-  const canEditDay =
-    hasDailySetup && activeOutlet && isPicOwner
-      ? canEditOutletDay(store, config.tasks, days, activeOutlet, selectedDay, today, isAdmin)
-      : false;
+  // Status summary for today (or nearest working day in active month) shown on the main Input Harian screen
+  const statusDisplayDay = days.includes(today)
+    ? today
+    : days.length > 0
+      ? nearestWorkingDay(days, today)
+      : selectedDay;
+  const statusDisplayPeriodOpen = isPeriodOpen(config, statusDisplayDay.slice(0, 7), today);
+  const todayOutletStatuses = hasDailySetup
+    ? outletsForPerson.map((outlet) => ({
+        outlet,
+        isFilled: isOutletDayFilled(store, config.tasks, outlet, statusDisplayDay),
+      }))
+    : [];
+  const todayFilledCount = todayOutletStatuses.filter((o) => o.isFilled).length;
+  const todayUnfilledCount = todayOutletStatuses.length - todayFilledCount;
 
   const setTaskDraft = (
+    outlet: string,
     taskKey: string,
     baseD: string,
     baseN: string,
     patch: Partial<DraftEntry>
   ) => {
+    const targetDayKey = `${outlet}|${selectedDay}`;
     setSavedNotice(null);
     setSaveError(null);
     setDrafts((prev) => {
-      const existingMap = prev[dayKey] || {};
+      const existingMap = prev[targetDayKey] || {};
       const current = existingMap[taskKey] || { d: baseD, n: baseN };
       const nextItem: DraftEntry = {
         ...current,
@@ -236,7 +283,7 @@ export function InputHarianView({
       };
       return {
         ...prev,
-        [dayKey]: {
+        [targetDayKey]: {
           ...existingMap,
           [taskKey]: nextItem,
         },
@@ -244,15 +291,16 @@ export function InputHarianView({
     });
   };
 
-  const clearTaskDraft = (taskKey: string, hasOwnSaved: boolean) => {
+  const clearTaskDraft = (outlet: string, taskKey: string, hasOwnSaved: boolean) => {
+    const targetDayKey = `${outlet}|${selectedDay}`;
     setSavedNotice(null);
     setSaveError(null);
     setDrafts((prev) => {
-      const existingMap = prev[dayKey] || {};
+      const existingMap = prev[targetDayKey] || {};
       if (hasOwnSaved) {
         return {
           ...prev,
-          [dayKey]: {
+          [targetDayKey]: {
             ...existingMap,
             [taskKey]: { d: '', n: '', cleared: true },
           },
@@ -262,19 +310,26 @@ export function InputHarianView({
       delete nextMap[taskKey];
       return {
         ...prev,
-        [dayKey]: nextMap,
+        [targetDayKey]: nextMap,
       };
     });
   };
 
   const handleSaveDay = async () => {
-    if (!canEditDay || !hasUnsavedChanges || saving) return;
-    if (hasMissingTasks) {
+    const dirtySections = outletSections.filter((s) => s.canEdit && s.hasUnsavedChanges);
+    if (dirtySections.length === 0 || saving) return;
+
+    const sectionsWithMissing = dirtySections.filter((s) => s.missingTaskLabels.length > 0);
+    if (sectionsWithMissing.length > 0) {
+      const detail = sectionsWithMissing
+        .map((s) => `${s.outlet} (${s.missingTaskLabels.join(', ')})`)
+        .join('; ');
       setSaveError(
-        `Tidak dapat menyimpan: masih ada ${missingTaskLabels.length} item tugas yang terlewat / kosong (${missingTaskLabels.join(', ')}). Lengkapi semua item terlebih dahulu sebelum menyimpan.`
+        `Tidak dapat menyimpan: masih ada item tugas yang terlewat / kosong pada ${detail}. Lengkapi semua item terlebih dahulu sebelum menyimpan.`
       );
       return;
     }
+
     setSaving(true);
     setSaveError(null);
     setSavedNotice(null);
@@ -299,8 +354,11 @@ export function InputHarianView({
         if (!isAdmin && ownPic) {
           const picKey = ownPic.toUpperCase();
           const syncedOutlets = config.outletsByPic?.[picKey];
-          if (!config.outletsByPic || !syncedOutlets || !syncedOutlets.includes(activeOutlet)) {
-            return `Gagal menyimpan ${stage}: izin outlet ${activeOutlet} untuk PIC ${picKey} belum tersinkronisasi di server. Minta Admin membuka aplikasi sebentar agar konfigurasi PIC & Outlet tersinkronisasi.`;
+          const missingOutlet = dirtySections.find(
+            (s) => !syncedOutlets || !syncedOutlets.includes(s.outlet)
+          );
+          if (!config.outletsByPic || missingOutlet) {
+            return `Gagal menyimpan ${stage}: izin outlet ${missingOutlet?.outlet || activeOutlet} untuk PIC ${picKey} belum tersinkronisasi di server. Minta Admin membuka aplikasi sebentar agar konfigurasi PIC & Outlet tersinkronisasi.`;
           }
         }
         return errPath
@@ -313,7 +371,19 @@ export function InputHarianView({
     };
 
     try {
-      await onSaveOutletDay(activeOutlet, selectedDay, dirtyEntries);
+      if (onSaveMultipleOutletDays) {
+        await onSaveMultipleOutletDays(
+          selectedDay,
+          dirtySections.map((s) => ({
+            outlet: s.outlet,
+            changes: s.dirtyEntries,
+          }))
+        );
+      } else {
+        for (const s of dirtySections) {
+          await onSaveOutletDay(s.outlet, selectedDay, s.dirtyEntries);
+        }
+      }
     } catch (err) {
       setSaveError(formatSaveError(err, 'Data Harian'));
       setSaving(false);
@@ -322,86 +392,99 @@ export function InputHarianView({
 
     setDrafts((prev) => {
       const next = { ...prev };
-      delete next[dayKey];
+      for (const s of dirtySections) {
+        delete next[`${s.outlet}|${selectedDay}`];
+      }
       return next;
     });
 
     try {
-      let generatedOrKeptCode: string | null = null;
       const { department } = resolveAuthorizedRecordPrefix(account, activeRoleId, roleConfigs);
-      const summaryItems: string[] = [];
-      const noteLines: string[] = [];
-      for (const item of calculatedTasks) {
-        const dVal = (item.isDirty && item.draft ? item.draft.d : item.calc.d).trim();
-        const nVal = (item.isDirty && item.draft ? item.draft.n : item.calc.n).trim();
-        const label = item.def.shortLabel || item.def.label;
-        const inputType = getTaskInputType(item.def);
-        const dateFormatted = dVal
-          ? inputType === 'month'
-            ? fmtMonth(dVal)
-            : inputType === 'week'
-              ? fmtWeek(dVal)
-              : fmtDate(dVal)
-          : 'Kosong';
-        summaryItems.push(`${label}: ${dateFormatted}`);
-        noteLines.push(
-          nVal ? `${item.def.label}: ${dateFormatted} (${nVal})` : `${item.def.label}: ${dateFormatted}`
-        );
+      const savedCodes: string[] = [];
+
+      for (const section of dirtySections) {
+        const summaryItems: string[] = [];
+        const noteLines: string[] = [];
+        for (const item of section.calculatedTasks) {
+          const dVal = item.displayD.trim();
+          const nVal = item.displayN.trim();
+          const label = item.def.shortLabel || item.def.label;
+          const inputType = getTaskInputType(item.def);
+          const dateFormatted = dVal
+            ? inputType === 'month'
+              ? fmtMonth(dVal)
+              : inputType === 'week'
+                ? fmtWeek(dVal)
+                : fmtDate(dVal)
+            : 'Kosong';
+          summaryItems.push(`${label}: ${dateFormatted}`);
+          noteLines.push(
+            nVal
+              ? `${item.def.label}: ${dateFormatted} (${nVal})`
+              : `${item.def.label}: ${dateFormatted}`
+          );
+        }
+        const summary = `[INPUT HARIAN] ${summaryItems.join(' · ')}`.toUpperCase().slice(0, 200);
+        const notes = noteLines.join('\n').toUpperCase().slice(0, 1000);
+
+        const matchingEditingRecord =
+          editingRecord &&
+          editingRecord.department === department &&
+          editingRecord.date === selectedDay &&
+          editingRecord.outlet.toUpperCase() === section.outlet.toUpperCase()
+            ? editingRecord
+            : null;
+
+        const existingDailyRecord =
+          matchingEditingRecord ||
+          savedRecords.find(
+            (r) =>
+              r.department === department &&
+              r.date === selectedDay &&
+              r.outlet.toUpperCase() === section.outlet.toUpperCase() &&
+              r.summary.toUpperCase().startsWith('[INPUT HARIAN]') &&
+              (canManageRecords ||
+                (isPicOwner && selectedDay === today) ||
+                (currentUserUid
+                  ? r.createdBy === currentUserUid
+                  : r.createdByEmail.toLowerCase() === account.email.toLowerCase()))
+          );
+
+        if (existingDailyRecord) {
+          await onUpdateSavedRecord(existingDailyRecord.id, {
+            date: selectedDay,
+            pic: activePerson,
+            outlet: section.outlet,
+            summary,
+            notes,
+          });
+          savedCodes.push(existingDailyRecord.refCode);
+        } else {
+          const createdCode = await onCreateSavedRecord({
+            date: selectedDay,
+            pic: activePerson,
+            outlet: section.outlet,
+            summary,
+            notes,
+          });
+          if (createdCode) savedCodes.push(createdCode);
+        }
       }
-      const summary = `[INPUT HARIAN] ${summaryItems.join(' · ')}`.toUpperCase().slice(0, 200);
-      const notes = noteLines.join('\n').toUpperCase().slice(0, 1000);
 
-      const matchingEditingRecord =
-        editingRecord &&
-        editingRecord.department === department &&
-        editingRecord.date === selectedDay &&
-        editingRecord.outlet.toUpperCase() === activeOutlet.toUpperCase()
-          ? editingRecord
-          : null;
-
-      const existingDailyRecord =
-        matchingEditingRecord ||
-        savedRecords.find(
-          (r) =>
-            r.department === department &&
-            r.date === selectedDay &&
-            r.outlet.toUpperCase() === activeOutlet.toUpperCase() &&
-            r.summary.toUpperCase().startsWith('[INPUT HARIAN]') &&
-            (canManageRecords ||
-              (isPicOwner && selectedDay === today) ||
-              (currentUserUid
-                ? r.createdBy === currentUserUid
-                : r.createdByEmail.toLowerCase() === account.email.toLowerCase()))
-        );
-
-      if (existingDailyRecord) {
-        await onUpdateSavedRecord(existingDailyRecord.id, {
-          date: selectedDay,
-          pic: activePerson,
-          outlet: activeOutlet,
-          summary,
-          notes,
-        });
-        generatedOrKeptCode = existingDailyRecord.refCode;
-      } else {
-        generatedOrKeptCode = await onCreateSavedRecord({
-          date: selectedDay,
-          pic: activePerson,
-          outlet: activeOutlet,
-          summary,
-          notes,
-        });
-      }
-
+      const outletNames = dirtySections.map((s) => s.outlet).join(', ');
       setExportPhotoContext({
         person: activePerson,
-        outlet: activeOutlet,
+        outlet: dirtySections[0].outlet,
         day: selectedDay,
       });
       setSavedNotice(
-        generatedOrKeptCode
-          ? `Data ${activeOutlet} (${fmtDateLong(selectedDay)}) tersimpan · Kode Referensi: ${generatedOrKeptCode}.`
-          : `Data ${activeOutlet} (${fmtDateLong(selectedDay)}) tersimpan.`
+        dirtySections.length > 1
+          ? savedCodes.length > 0
+            ? `Data ${dirtySections.length} outlet (${outletNames}) tanggal ${fmtDateLong(selectedDay)} tersimpan · Kode Referensi: ${savedCodes.join(', ')}.`
+            : `Data ${dirtySections.length} outlet (${outletNames}) tanggal ${fmtDateLong(selectedDay)} tersimpan.`
+          : savedCodes[0]
+            ? `Data ${outletNames} (${fmtDateLong(selectedDay)}) tersimpan · Kode Referensi: ${savedCodes[0]}.`
+            : `Data ${outletNames} (${fmtDateLong(selectedDay)}) tersimpan.`
       );
       setDailyModalOpen(false);
       onClearEditingRecord?.();
@@ -457,6 +540,89 @@ export function InputHarianView({
         </div>
       )}
 
+      {/* Today's Outlet Input Status Overview */}
+      {hasDailySetup && todayOutletStatuses.length > 0 && (
+        <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Status Input Outlet · {formatPicTitle(activePerson)}
+                </h2>
+                <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                  {fmtDateLong(statusDisplayDay)}
+                  {statusDisplayDay === today ? ' (Hari Ini)' : ''}
+                </span>
+                {!statusDisplayPeriodOpen && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700 dark:border-red-900 dark:bg-red-950/60 dark:text-red-300">
+                    <Lock className="h-3 w-3" />
+                    <span>Close Period</span>
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                {todayFilledCount}/{todayOutletStatuses.length} outlet sudah diinput
+                {todayUnfilledCount > 0
+                  ? ` · ${todayUnfilledCount} outlet belum diinput`
+                  : ' · Semua outlet sudah diinput'}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSavedNotice(null);
+                setSaveError(null);
+                onClearEditingRecord?.();
+                if (days.includes(statusDisplayDay)) {
+                  onChangeDay(statusDisplayDay);
+                }
+                setDailyModalOpen(true);
+              }}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {todayOutletStatuses.length > 1 ? 'Input Semua Outlet' : 'Input Harian'}
+              </span>
+            </button>
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-2">
+            {todayOutletStatuses.map((item) => (
+              <button
+                key={item.outlet}
+                type="button"
+                onClick={() => {
+                  setSavedNotice(null);
+                  setSaveError(null);
+                  onClearEditingRecord?.();
+                  onChangeOutlet(item.outlet);
+                  if (days.includes(statusDisplayDay)) {
+                    onChangeDay(statusDisplayDay);
+                  }
+                  setDailyModalOpen(true);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  item.isFilled
+                    ? 'border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100/70 dark:border-emerald-900/70 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/60'
+                    : 'border-amber-200 bg-amber-50/70 text-amber-800 hover:bg-amber-100/70 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-950/60'
+                }`}
+              >
+                {item.isFilled ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <CircleDashed className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span className="font-semibold">{item.outlet}</span>
+                <span className="opacity-60">·</span>
+                <span>{item.isFilled ? 'Sudah Diinput' : 'Belum Diinput'}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       <SavedRecordsSection
         account={account}
         activeRoleId={activeRoleId}
@@ -480,6 +646,8 @@ export function InputHarianView({
           }
           if (isAdmin) return true;
           if (record.department !== activeRoleId) return false;
+          const periodOpen = isPeriodOpen(targetCfg, record.date.slice(0, 7), today);
+          if (!periodOpen) return false;
           const matchedOutlet = targetCfg.outlets.find(
             (o) => o.code.trim().toUpperCase() === record.outlet.trim().toUpperCase()
           );
@@ -494,7 +662,8 @@ export function InputHarianView({
             matchedOutlet?.code || record.outlet,
             record.date,
             today,
-            false
+            false,
+            periodOpen
           );
         }}
         onOpenExportPhoto={
@@ -574,7 +743,6 @@ export function InputHarianView({
             store={store}
             days={days}
             today={today}
-            defaultDay={defaultDay}
             selectedDay={selectedDay}
             prevDay={prevDay}
             nextDay={nextDay}
@@ -586,15 +754,10 @@ export function InputHarianView({
             ownPic={ownPic}
             isAdmin={isAdmin}
             isPicOwner={isPicOwner}
-            canEditDay={canEditDay}
+            selectedDayPeriodOpen={selectedDayPeriodOpen}
             selectedDayIsSunday={selectedDayIsSunday}
             selectedDayIsFuture={selectedDayIsFuture}
-            selectedDayAlreadyFilled={selectedDayAlreadyFilled}
-            hasUnsavedChanges={hasUnsavedChanges}
-            missingTaskLabels={missingTaskLabels}
-            updateCount={updateCount}
-            pendingCount={pendingCount}
-            calculatedTasks={calculatedTasks}
+            outletSections={outletSections}
             onClose={() => {
               setDailyModalOpen(false);
               onClearEditingRecord?.();

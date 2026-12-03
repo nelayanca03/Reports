@@ -14,8 +14,10 @@ import {
   getOrderedOperationalRoles,
   getRoleDisplayLabel,
   getRoleRefPrefix,
+  getSelectableMonths,
   getVisitEntries,
   isBuiltInRoleId,
+  isPeriodOpen,
   isValidRecordPrefix,
   isValidRoleId,
   mergeWorkspaceStates,
@@ -225,7 +227,7 @@ describe('workspace helpers: PIC, visits, records, and locking', () => {
     assert.equal(filtered[0]?.refCode, 'SA26110001');
   });
 
-  it('merges monthly workspace slices and enforces strict today-only day locking for non-admins', () => {
+  it('merges monthly workspace slices and enforces backdate-only-unfilled & today-only-edit rules with Open/Close Period', () => {
     const merged = mergeWorkspaceStates(
       { ent: { NKPM: { '2026-11-19|ham': { d: '2026-11-18', n: '', ts: 't1' } } }, visit: {} },
       { ent: { NKPM: { '2026-11-25|ham': { d: '2026-11-24', n: '', ts: 't2' } } }, visit: {} }
@@ -233,14 +235,50 @@ describe('workspace helpers: PIC, visits, records, and locking', () => {
     const store: OutletStoreState = { ...merged, start: '2026-11-01' };
     const days = ['2026-11-19', '2026-11-24', '2026-11-25'];
 
-    // Non-admin can only edit today (2026-11-25); past filled (2026-11-19), past unfilled (2026-11-24), and future days are locked
-    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-19', '2026-11-25', false), false);
-    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-24', '2026-11-25', false), false);
-    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-25', '2026-11-25', false), true);
-    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-26', '2026-11-25', false), false);
-    // Admin can edit any past or today date
-    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-19', '2026-11-25', true), true);
-    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-24', '2026-11-25', true), true);
+    // Open period:
+    // - Already filled past day (2026-11-19) -> locked for non-admin edit
+    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-19', '2026-11-25', false, true), false);
+    // - Unfilled past day (2026-11-24) -> allowed for non-admin backdate input during open period
+    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-24', '2026-11-25', false, true), true);
+    // - Today (2026-11-25) -> allowed even if already filled (same-day edit allowed)
+    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-25', '2026-11-25', false, true), true);
+    // - Future day (2026-11-26) -> locked
+    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-26', '2026-11-25', false, true), false);
+
+    // Closed period:
+    // - Non-admin cannot input or edit even today or unfilled past days
+    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-25', '2026-11-25', false, false), false);
+    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-24', '2026-11-25', false, false), false);
+
+    // Admin can edit any past or today date regardless of open/close period
+    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-19', '2026-11-25', true, false), true);
+    assert.equal(canEditOutletDay(store, TASKS, days, 'NKPM', '2026-11-24', '2026-11-25', true, false), true);
+
+    // Open Period & Close Period helpers
+    const cfgOpen = {
+      ...DEFAULT_ROLE_CONFIGS.stock_accounting,
+      unlockedPastMonths: ['2026-10'],
+      closedMonths: [] as string[],
+    };
+    assert.equal(isPeriodOpen(cfgOpen, '2026-11', '2026-11-25'), true);
+    assert.equal(isPeriodOpen(cfgOpen, '2026-10', '2026-11-25'), true);
+    assert.equal(isPeriodOpen(cfgOpen, '2026-09', '2026-11-25'), false);
+
+    const cfgClosed = {
+      ...cfgOpen,
+      closedMonths: ['2026-11', '2026-12'],
+    };
+    assert.equal(isPeriodOpen(cfgClosed, '2026-11', '2026-11-25'), false);
+    assert.equal(isPeriodOpen(cfgClosed, '2026-12', '2026-11-25'), false);
+
+    const monthsForUser = getSelectableMonths('2026-12-15', [], undefined, {
+      isAdmin: false,
+      unlockedPastMonths: ['2026-11'],
+      closedMonths: ['2027-01'],
+    });
+    assert.equal(monthsForUser.includes('2026-11'), true);
+    assert.equal(monthsForUser.includes('2026-12'), true);
+    assert.equal(monthsForUser.includes('2027-01'), false);
   });
 
   it('supports adding custom operational roles with custom reference prefixes end-to-end', () => {

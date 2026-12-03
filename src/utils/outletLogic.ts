@@ -189,7 +189,10 @@ export function createDefaultCustomRoleConfig(params: {
   roleId: OperationalRoleId;
   label: string;
   refPrefix: RecordPrefix;
-  baseConfig?: Pick<RoleConfig, 'start' | 'ndays' | 'openUntilMonth' | 'unlockedPastMonths' | 'masterOutlets'>;
+  baseConfig?: Pick<
+    RoleConfig,
+    'start' | 'ndays' | 'openUntilMonth' | 'unlockedPastMonths' | 'closedMonths' | 'masterOutlets'
+  >;
 }): RoleConfig {
   return {
     roleId: params.roleId,
@@ -202,6 +205,9 @@ export function createDefaultCustomRoleConfig(params: {
       : {}),
     ...(params.baseConfig?.unlockedPastMonths?.length
       ? { unlockedPastMonths: [...params.baseConfig.unlockedPastMonths] }
+      : {}),
+    ...(params.baseConfig?.closedMonths?.length
+      ? { closedMonths: [...params.baseConfig.closedMonths] }
       : {}),
     tasks: [],
     outlets: [],
@@ -918,6 +924,63 @@ export function getPastMonths(today: string = todayIso()): string[] {
   return result;
 }
 
+export function isPeriodOpen(
+  config: Pick<RoleConfig, 'openUntilMonth' | 'unlockedPastMonths' | 'closedMonths'> | undefined,
+  monthKey: string,
+  today: string = todayIso()
+): boolean {
+  if (!/^\d{4}-\d{2}$/.test(monthKey)) return false;
+  const closedSet = new Set(
+    (config?.closedMonths || []).filter((m) => /^\d{4}-\d{2}$/.test(m))
+  );
+  if (closedSet.has(monthKey)) return false;
+
+  const cur = currentMonthKey(today);
+  if (monthKey === cur) return true;
+  if (monthKey < cur) {
+    return Boolean(config?.unlockedPastMonths?.includes(monthKey));
+  }
+  const autoMax = shiftMonthKey(cur > MIN_WORKSPACE_MONTH ? cur : MIN_WORKSPACE_MONTH, 1);
+  const customMax =
+    config?.openUntilMonth && /^\d{4}-\d{2}$/.test(config.openUntilMonth)
+      ? config.openUntilMonth
+      : '';
+  const maxMonth = customMax && customMax > autoMax ? customMax : autoMax;
+  return monthKey <= maxMonth;
+}
+
+export function getManageablePeriodMonths(
+  today: string = todayIso(),
+  openUntilMonth?: string,
+  extraMonths: string[] = []
+): string[] {
+  const cur = currentMonthKey(today);
+  const startMonth = cur < MIN_WORKSPACE_MONTH ? cur : MIN_WORKSPACE_MONTH;
+  const autoMax = shiftMonthKey(cur > MIN_WORKSPACE_MONTH ? cur : MIN_WORKSPACE_MONTH, 1);
+  const capMax = shiftMonthKey(startMonth, 48);
+  const customMax =
+    openUntilMonth && /^\d{4}-\d{2}$/.test(openUntilMonth)
+      ? openUntilMonth > capMax
+        ? capMax
+        : openUntilMonth
+      : '';
+  const maxMonth = customMax && customMax > autoMax ? customMax : autoMax;
+
+  const set = new Set<string>();
+  let cursor = startMonth;
+  let safety = 0;
+  while (cursor <= maxMonth && safety < 60) {
+    set.add(cursor);
+    cursor = shiftMonthKey(cursor, 1);
+    safety++;
+  }
+  for (const m of extraMonths) {
+    if (/^\d{4}-\d{2}$/.test(m)) set.add(m);
+  }
+  if (/^\d{4}-\d{2}$/.test(cur)) set.add(cur);
+  return Array.from(set).sort();
+}
+
 export function getSelectableMonths(
   today: string = todayIso(),
   extraMonths: string[] = [],
@@ -925,13 +988,17 @@ export function getSelectableMonths(
   options?: {
     isAdmin?: boolean;
     unlockedPastMonths?: string[];
+    closedMonths?: string[];
   }
 ): string[] {
   const cur = currentMonthKey(today);
   const isAdmin = options?.isAdmin ?? true;
+  const closedSet = new Set(
+    (options?.closedMonths || []).filter((m) => /^\d{4}-\d{2}$/.test(m))
+  );
   const unlockedPast = new Set(
     (options?.unlockedPastMonths || []).filter(
-      (m) => /^\d{4}-\d{2}$/.test(m) && m < cur
+      (m) => /^\d{4}-\d{2}$/.test(m) && m < cur && !closedSet.has(m)
     )
   );
 
@@ -950,7 +1017,12 @@ export function getSelectableMonths(
   let cursor = startMonth;
   let safety = 0;
   while (cursor <= maxMonth && safety < 60) {
-    if (cursor >= cur || isAdmin || unlockedPast.has(cursor)) {
+    if (
+      isAdmin ||
+      cursor === cur ||
+      (cursor > cur && !closedSet.has(cursor)) ||
+      (cursor < cur && unlockedPast.has(cursor))
+    ) {
       set.add(cursor);
     }
     cursor = shiftMonthKey(cursor, 1);
@@ -958,12 +1030,18 @@ export function getSelectableMonths(
   }
 
   for (const m of extraMonths) {
-    if (/^\d{4}-\d{2}$/.test(m) && (m >= cur || isAdmin || unlockedPast.has(m))) {
+    if (
+      /^\d{4}-\d{2}$/.test(m) &&
+      (isAdmin ||
+        m === cur ||
+        (m > cur && !closedSet.has(m)) ||
+        (m < cur && unlockedPast.has(m)))
+    ) {
       set.add(m);
     }
   }
 
-  // Current calendar month must always remain open
+  // Keep current calendar month selectable (read-only if closed) so selector is never empty
   if (/^\d{4}-\d{2}$/.test(cur)) {
     set.add(cur);
   }
@@ -1254,19 +1332,24 @@ export function isOutletDayFilled(
 }
 
 export function canEditOutletDay(
-  _state: OutletStoreState,
-  _tasks: TaskDefinition[],
+  state: OutletStoreState,
+  tasks: TaskDefinition[],
   days: string[],
-  _outlet: string,
+  outlet: string,
   day: string,
   today: string = todayIso(),
-  isAdmin: boolean = false
+  isAdmin: boolean = false,
+  periodOpen: boolean = true
 ): boolean {
   if (!day || !days.includes(day)) return false;
   if (isSunday(day)) return false;
   if (day > today) return false;
   if (isAdmin) return true;
-  return day === today;
+  if (!periodOpen) return false;
+  if (day === today) return true;
+  // Backdate input is allowed during an active (open) period only if the outlet/day
+  // has not been inputted yet; already-saved entries from previous days cannot be edited.
+  return !isOutletDayFilled(state, tasks, outlet, day);
 }
 
 export function getEntry(

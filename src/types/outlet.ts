@@ -57,6 +57,7 @@ export interface RoleConfig {
   ndays: number;
   openUntilMonth?: string;
   unlockedPastMonths?: string[];
+  closedMonths?: string[];
   tasks: TaskDefinition[];
   outlets: OutletAssignment[];
   masterOutlets?: string[];
@@ -71,6 +72,7 @@ export interface AccountProfile {
   role: AccountRole;
   picName: string;
   refPrefix?: RecordPrefix;
+  photoDataUrl?: string;
   active: boolean;
 }
 

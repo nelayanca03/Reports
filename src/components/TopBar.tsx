@@ -1,13 +1,16 @@
-import { CalendarDays, Download, HardDrive, Menu, Moon, Sun } from 'lucide-react';
-import { AppView, FirebaseStorageStats } from '../types/outlet';
+import { CalendarDays, Download, HardDrive, Lock, Menu, Moon, Sun } from 'lucide-react';
+import { AccountProfile, AppView, FirebaseStorageStats } from '../types/outlet';
 import { fmtMonth, formatStorageBytes } from '../utils/outletLogic';
+import { getProfileInitials } from '../utils/profilePhoto';
 
 interface TopBarProps {
+  account?: AccountProfile;
   activeView: AppView;
   roleLabel: string;
   isAdmin: boolean;
   activeMonth: string;
   selectableMonths: string[];
+  isActivePeriodOpen?: boolean;
   onChangeMonth: (monthKey: string) => void;
   firebaseStorage: FirebaseStorageStats | null;
   theme: 'light' | 'dark';
@@ -30,11 +33,13 @@ const VIEW_TITLES: Record<AppView, string> = {
 };
 
 export function TopBar({
+  account,
   activeView,
   roleLabel,
   isAdmin,
   activeMonth,
   selectableMonths,
+  isActivePeriodOpen = true,
   onChangeMonth,
   firebaseStorage,
   theme,
@@ -59,6 +64,25 @@ export function TopBar({
         >
           <Menu className="h-5 w-5" />
         </button>
+
+        {account && (
+          <div className="shrink-0 lg:hidden">
+            {account.photoDataUrl ? (
+              <img
+                src={account.photoDataUrl}
+                alt={`Foto profil ${account.name}`}
+                className="h-8 w-8 rounded-full border border-slate-200 object-cover dark:border-slate-700"
+              />
+            ) : (
+              <div
+                aria-hidden="true"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-blue-200 bg-blue-50 text-[11px] font-bold text-blue-700 dark:border-blue-900 dark:bg-blue-950/70 dark:text-blue-300"
+              >
+                {getProfileInitials(account.name, account.email)}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="flex min-w-0 items-center gap-2 text-sm">
           <span className="hidden text-slate-400 sm:inline dark:text-slate-500">
@@ -99,6 +123,15 @@ export function TopBar({
                 </option>
               ))}
             </select>
+            {!isActivePeriodOpen && (
+              <span
+                title="Periode bulan ini sedang ditutup (Close Period) oleh Admin"
+                className="inline-flex items-center gap-1 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700 dark:bg-red-950/70 dark:text-red-300"
+              >
+                <Lock className="h-2.5 w-2.5" />
+                <span>Closed</span>
+              </span>
+            )}
           </div>
         )}
 

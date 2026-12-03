@@ -71,6 +71,11 @@ export function useWorkspaceEntryActions({
         );
       }
       const today = todayIso();
+      const monthKey = currentMonthKey(day);
+      const periodOpen = canAccessMonthForWrite(monthKey);
+      if (!periodOpen) {
+        throw new Error('Periode bulan ini sedang ditutup (Close Period) oleh Admin.');
+      }
       if (
         !canEditOutletDay(
           workspaceData,
@@ -79,14 +84,15 @@ export function useWorkspaceEntryActions({
           outlet,
           day,
           today,
-          isAdminAccount
+          isAdminAccount,
+          periodOpen
         )
       ) {
-        throw new Error('Tanggal atau outlet ini terkunci dan tidak dapat diubah.');
-      }
-      const monthKey = currentMonthKey(day);
-      if (!canAccessMonthForWrite(monthKey)) {
-        throw new Error('Akses bulan ini sudah ditutup oleh Admin.');
+        throw new Error(
+          day < today
+            ? 'Data tanggal sebelumnya yang sudah tersimpan tidak dapat diedit lagi. Edit hanya diperbolehkan pada hari ini saja.'
+            : 'Tanggal atau outlet ini terkunci dan tidak dapat diubah.'
+        );
       }
 
       const taskDef = activeConfig.tasks.find((t) => t.key === taskKey);
@@ -225,6 +231,11 @@ export function useWorkspaceEntryActions({
         );
       }
       const today = todayIso();
+      const monthKey = currentMonthKey(day);
+      const periodOpen = canAccessMonthForWrite(monthKey);
+      if (!periodOpen) {
+        throw new Error('Periode bulan ini sedang ditutup (Close Period) oleh Admin.');
+      }
       if (
         !canEditOutletDay(
           workspaceData,
@@ -233,18 +244,18 @@ export function useWorkspaceEntryActions({
           outlet,
           day,
           today,
-          isAdminAccount
+          isAdminAccount,
+          periodOpen
         )
       ) {
-        throw new Error('Tanggal atau outlet ini terkunci dan tidak dapat diubah.');
+        throw new Error(
+          day < today
+            ? 'Data tanggal sebelumnya yang sudah tersimpan tidak dapat diedit lagi. Edit hanya diperbolehkan pada hari ini saja.'
+            : 'Tanggal atau outlet ini terkunci dan tidak dapat diubah.'
+        );
       }
       const entries = Object.entries(changes);
       if (entries.length === 0) return;
-
-      const monthKey = currentMonthKey(day);
-      if (!canAccessMonthForWrite(monthKey)) {
-        throw new Error('Akses bulan ini sudah ditutup oleh Admin.');
-      }
 
       const curMonth = currentMonthKey(today);
       const curWeekMonday = weekStartIso(today);
@@ -425,6 +436,262 @@ export function useWorkspaceEntryActions({
     ]
   );
 
+  const saveMultipleOutletDayEntries = useCallback(
+    async (
+      day: string,
+      outletBatches: Array<{
+        outlet: string;
+        changes: Record<string, { d: string; n: string; cleared?: boolean }>;
+      }>
+    ) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid) {
+        throw new Error('Sesi login tidak aktif. Silakan masuk ulang.');
+      }
+      const nonEmptyBatches = outletBatches.filter(
+        (b) => b.outlet && Object.keys(b.changes).length > 0
+      );
+      if (nonEmptyBatches.length === 0) return;
+
+      const today = todayIso();
+      const monthKey = currentMonthKey(day);
+      const periodOpen = canAccessMonthForWrite(monthKey);
+      if (!periodOpen) {
+        throw new Error('Periode bulan ini sedang ditutup (Close Period) oleh Admin.');
+      }
+
+      const curMonth = currentMonthKey(today);
+      const curWeekMonday = weekStartIso(today);
+      const nowIso = new Date().toISOString();
+
+      type LogItemPayload = {
+        actionType: 'input_harian';
+        pic: string;
+        outlet: string;
+        day: string;
+        details: string;
+        itemCount: number;
+        clientTs: string;
+        taskKey: string;
+        prevDate: string;
+        newDate: string;
+        prevNote: string;
+        newNote: string;
+        action: InputLogItemAction;
+      };
+      const perItemLogs: LogItemPayload[] = [];
+
+      for (const batch of nonEmptyBatches) {
+        const outletOwner = activeConfig.outlets.find((o) => o.code === batch.outlet)?.person || '';
+        if (!canAccountEditPic(currentAccount, activeConfig.outlets, outletOwner)) {
+          throw new Error(
+            `Akses ditolak: Anda hanya dapat menginput tugas untuk outlet milik PIC Anda sendiri (bukan milik ${outletOwner || 'PIC lain'}).`
+          );
+        }
+        if (
+          !canEditOutletDay(
+            workspaceData,
+            activeConfig.tasks,
+            days,
+            batch.outlet,
+            day,
+            today,
+            isAdminAccount,
+            periodOpen
+          )
+        ) {
+          throw new Error(
+            day < today
+              ? `Outlet ${batch.outlet} pada tanggal sebelumnya sudah tersimpan dan tidak dapat diedit lagi.`
+              : `Outlet ${batch.outlet} terkunci dan tidak dapat diubah.`
+          );
+        }
+
+        for (const [taskKey, item] of Object.entries(batch.changes)) {
+          const cleanDate = (item.d || '').trim();
+          const taskDef = activeConfig.tasks.find((t) => t.key === taskKey);
+          const inputType = getTaskInputType(taskDef);
+          if (!item.cleared && cleanDate) {
+            if (inputType === 'month') {
+              if (!/^\d{4}-\d{2}/.test(cleanDate) || cleanDate.slice(0, 7) > curMonth) {
+                throw new Error(
+                  `Bulan update pada ${batch.outlet} — ${taskDef?.label || taskKey} tidak boleh melebihi bulan berjalan.`
+                );
+              }
+            } else if (inputType === 'week') {
+              if (
+                !/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) ||
+                weekStartIso(cleanDate) > curWeekMonday
+              ) {
+                throw new Error(
+                  `Minggu update pada ${batch.outlet} — ${taskDef?.label || taskKey} tidak boleh melebihi minggu berjalan.`
+                );
+              }
+            } else if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) || cleanDate > today) {
+              throw new Error(
+                `Tanggal update pada ${batch.outlet} — ${taskDef?.label || taskKey} tidak boleh melebihi tanggal hari ini.`
+              );
+            }
+          }
+
+          const label = taskDef?.shortLabel || taskDef?.label || taskKey;
+          const ownPrev = workspaceData.ent[batch.outlet]?.[`${day}|${taskKey}`];
+          const prevDate = (ownPrev?.d || '').slice(0, 20);
+          const prevNote = (ownPrev?.n || '').slice(0, 100);
+          const cleanNote = (item.n || '').trim().toUpperCase().slice(0, 100);
+          const isCleared = Boolean(item.cleared || (!cleanDate && !cleanNote));
+          const action: InputLogItemAction = isCleared
+            ? 'clear'
+            : ownPrev && (ownPrev.d || ownPrev.n)
+              ? 'edit'
+              : 'set';
+
+          let itemDetail: string;
+          if (isCleared) {
+            itemDetail = `${label}: Dikosongkan`;
+          } else {
+            const datePart = cleanDate
+              ? inputType === 'month'
+                ? fmtMonth(cleanDate)
+                : inputType === 'week'
+                  ? fmtWeek(cleanDate)
+                  : fmtDateLong(cleanDate)
+              : '-';
+            itemDetail = cleanNote
+              ? `${label}: ${datePart} (${cleanNote})`
+              : `${label}: ${datePart}`;
+          }
+
+          perItemLogs.push({
+            actionType: 'input_harian',
+            pic: outletOwner,
+            outlet: batch.outlet,
+            day,
+            details: itemDetail,
+            itemCount: 1,
+            clientTs: nowIso,
+            taskKey,
+            prevDate,
+            newDate: isCleared ? '' : cleanDate.slice(0, 20),
+            prevNote,
+            newNote: isCleared ? '' : cleanNote,
+            action,
+          });
+        }
+      }
+
+      const docId = `${effectiveRoleId}_${monthKey}`;
+      const path = `roleMonthlyWorkspaces/${docId}`;
+      const wsRef = doc(db, 'roleMonthlyWorkspaces', docId);
+      const email = (auth.currentUser?.email || currentAccount?.email || '').trim().toLowerCase();
+
+      try {
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(wsRef);
+          if (!snap.exists()) {
+            const initialEnt: Record<string, Record<string, EntryItem>> = {};
+            for (const batch of nonEmptyBatches) {
+              const outletMap: Record<string, EntryItem> = {};
+              for (const [taskKey, item] of Object.entries(batch.changes)) {
+                const cleanDate = (item.d || '').trim();
+                const cleanNote = (item.n || '').toUpperCase().slice(0, 100);
+                if (!item.cleared && (cleanDate || cleanNote)) {
+                  outletMap[`${day}|${taskKey}`] = {
+                    d: cleanDate,
+                    n: cleanNote,
+                    ts: nowIso,
+                    ...(isAdminAccount ? { byAdmin: true } : {}),
+                  };
+                }
+              }
+              if (Object.keys(outletMap).length > 0) {
+                initialEnt[batch.outlet] = outletMap;
+              }
+            }
+            tx.set(wsRef, {
+              roleId: effectiveRoleId,
+              monthKey,
+              ent: initialEnt,
+              visit: {},
+              updatedAt: serverTimestamp(),
+              updatedBy: uid,
+            });
+          } else {
+            const updateArgs: unknown[] = [];
+            for (const batch of nonEmptyBatches) {
+              for (const [taskKey, item] of Object.entries(batch.changes)) {
+                const cleanDate = (item.d || '').trim();
+                const cleanNote = (item.n || '').toUpperCase().slice(0, 100);
+                if (item.cleared || (!cleanDate && !cleanNote)) {
+                  updateArgs.push(
+                    new FieldPath('ent', batch.outlet, `${day}|${taskKey}`),
+                    deleteField()
+                  );
+                } else {
+                  updateArgs.push(new FieldPath('ent', batch.outlet, `${day}|${taskKey}`), {
+                    d: cleanDate,
+                    n: cleanNote,
+                    ts: nowIso,
+                    ...(isAdminAccount ? { byAdmin: true } : {}),
+                  });
+                }
+              }
+            }
+            updateArgs.push('updatedAt', serverTimestamp(), 'updatedBy', uid);
+            tx.update(
+              wsRef,
+              ...(updateArgs as [FieldPath | string, unknown, ...unknown[]])
+            );
+          }
+        });
+
+        if (email && currentAccount) {
+          const baseTs = Date.now();
+          void Promise.all(
+            perItemLogs.map((params, idx) => {
+              const logId = `${baseTs}_${idx}_${Math.random().toString(36).slice(2, 8)}`;
+              return setDoc(doc(db, 'inputLogs', logId), {
+                uid,
+                userEmail: email.slice(0, 120),
+                userName: (currentAccount.name || email).slice(0, 80),
+                userRole: currentAccount.role,
+                roleId: effectiveRoleId,
+                roleLabel: (activeConfig.label || effectiveRoleId).slice(0, 60),
+                actionType: params.actionType,
+                pic: params.pic.slice(0, 60),
+                outlet: params.outlet.slice(0, 120),
+                day: params.day.slice(0, 10),
+                details: params.details.slice(0, 600),
+                itemCount: Math.max(1, Math.min(50, Math.round(params.itemCount))),
+                clientTs: params.clientTs.slice(0, 40),
+                taskKey: params.taskKey.slice(0, 40),
+                prevDate: params.prevDate.slice(0, 20),
+                newDate: params.newDate.slice(0, 20),
+                prevNote: params.prevNote.slice(0, 100),
+                newNote: params.newNote.slice(0, 100),
+                action: params.action,
+                createdAt: serverTimestamp(),
+              });
+            })
+          ).catch(() => {});
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [
+      currentAccount,
+      effectiveRoleId,
+      isAdminAccount,
+      workspaceData,
+      activeConfig.label,
+      activeConfig.tasks,
+      activeConfig.outlets,
+      days,
+      canAccessMonthForWrite,
+    ]
+  );
+
   const clearEntryForDay = useCallback(
     async (outlet: string, day: string, taskKey: string) => {
       const uid = auth.currentUser?.uid;
@@ -437,6 +704,12 @@ export function useWorkspaceEntryActions({
           'Akses ditolak: Anda hanya dapat mengubah data untuk outlet milik PIC Anda sendiri.'
         );
       }
+      const today = todayIso();
+      const monthKey = currentMonthKey(day);
+      const periodOpen = canAccessMonthForWrite(monthKey);
+      if (!periodOpen) {
+        throw new Error('Periode bulan ini sedang ditutup (Close Period) oleh Admin.');
+      }
       if (
         !canEditOutletDay(
           workspaceData,
@@ -444,15 +717,12 @@ export function useWorkspaceEntryActions({
           days,
           outlet,
           day,
-          todayIso(),
-          isAdminAccount
+          today,
+          isAdminAccount,
+          periodOpen
         )
       ) {
         throw new Error('Tanggal atau outlet ini terkunci dan tidak dapat dikosongkan.');
-      }
-      const monthKey = currentMonthKey(day);
-      if (!canAccessMonthForWrite(monthKey)) {
-        throw new Error('Akses bulan ini sudah ditutup oleh Admin.');
       }
       const docId = `${effectiveRoleId}_${monthKey}`;
       const path = `roleMonthlyWorkspaces/${docId}`;
@@ -782,6 +1052,7 @@ export function useWorkspaceEntryActions({
   return {
     updateEntry,
     saveOutletDayEntries,
+    saveMultipleOutletDayEntries,
     clearEntryForDay,
     saveVisitDay,
     saveManualVisitReturnTime,

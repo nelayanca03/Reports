@@ -101,6 +101,8 @@ export default function App() {
     activeMonth,
     setActiveMonth,
     selectableMonths,
+    isActivePeriodOpen,
+    canAccessMonthForWrite,
     rawRoleConfigs,
     roleConfigs,
     activeConfig,
@@ -123,6 +125,7 @@ export default function App() {
     signInWithGoogle,
     signOutUser,
     saveOutletDayEntries,
+    saveMultipleOutletDayEntries,
     saveVisitDay,
     saveManualVisitReturnTime,
     saveRoleConfig,
@@ -132,10 +135,12 @@ export default function App() {
     saveLeaveApprovalFlow,
     saveOpenUntilMonthAllRoles,
     togglePastMonthAllRoles,
+    togglePeriodStatusAllRoles,
     saveDayAdjustmentAllRoles,
     saveDayAdjustmentsBatch,
     deleteDayAdjustmentAllRoles,
     saveAccount,
+    updateAccountProfilePhoto,
     deleteAccount,
     importWorkspaceData,
     resetRoleWorkspace,
@@ -451,6 +456,7 @@ export default function App() {
       const today = todayIso();
       if (targetRole !== activeRoleId) return;
       if (record.date !== today || isSunday(record.date)) return;
+      if (!canAccessMonthForWrite(record.date.slice(0, 7))) return;
       if (!canAccountEditPic(currentAccount, targetOutlets, matchedPic)) return;
     }
 
@@ -586,16 +592,23 @@ export default function App() {
         pendingLeaveCount={pendingLeaveApprovalCount}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
+        onUpdateOwnPhoto={
+          isAdmin
+            ? (photoDataUrl) => updateAccountProfilePhoto(currentAccount.email, photoDataUrl)
+            : undefined
+        }
         onSignOut={signOutUser}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
+          account={currentAccount}
           activeView={safeActiveView}
           roleLabel={activeConfig.label}
           isAdmin={isAdmin}
           activeMonth={activeMonth}
           selectableMonths={selectableMonths}
+          isActivePeriodOpen={isActivePeriodOpen}
           onChangeMonth={setActiveMonth}
           firebaseStorage={firebaseStorage}
           theme={theme}
@@ -699,6 +712,7 @@ export default function App() {
                 onChangeOutlet={setSelectedOutlet}
                 onChangeDay={setSelectedDay}
                 onSaveOutletDay={saveOutletDayEntries}
+                onSaveMultipleOutletDays={saveMultipleOutletDayEntries}
                 onCreateSavedRecord={createSavedRecord}
                 onUpdateSavedRecord={updateSavedRecord}
                 onDeleteSavedRecord={deleteSavedRecord}
@@ -785,6 +799,7 @@ export default function App() {
                   onSaveLeaveApprovalFlow={saveLeaveApprovalFlow}
                   onSaveOpenUntilMonthAllRoles={saveOpenUntilMonthAllRoles}
                   onTogglePastMonthAllRoles={togglePastMonthAllRoles}
+                  onTogglePeriodStatusAllRoles={togglePeriodStatusAllRoles}
                   onSaveDayAdjustmentAllRoles={saveDayAdjustmentAllRoles}
                   onSaveDayAdjustmentsBatch={saveDayAdjustmentsBatch}
                   onDeleteDayAdjustmentAllRoles={deleteDayAdjustmentAllRoles}

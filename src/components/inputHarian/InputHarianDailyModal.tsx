@@ -1,4 +1,18 @@
-import { AlertTriangle, ChevronLeft, ChevronRight, ImageDown, Lock, Save, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  CalendarCheck,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  CircleDashed,
+  ImageDown,
+  Info,
+  Layers,
+  Lock,
+  Save,
+  X,
+} from 'lucide-react';
+import { useState } from 'react';
 import {
   AccountProfile,
   CalculatedTask,
@@ -7,12 +21,12 @@ import {
   TaskDefinition,
 } from '../../types/outlet';
 import {
-  calcTask,
   canEditOutletDay,
   fmtDateLong,
   fmtDateWeekdayLong,
+  fmtMonth,
   formatPicTitle,
-  getActiveTasksForDay,
+  isPeriodOpen,
 } from '../../utils/outletLogic';
 import { InputHarianTaskRow } from './InputHarianTaskRow';
 
@@ -22,6 +36,18 @@ export interface CalculatedTaskRowItem {
   displayD: string;
   displayN: string;
   isDirty: boolean;
+}
+
+export interface OutletDailySection {
+  outlet: string;
+  isFilled: boolean;
+  canEdit: boolean;
+  calculatedTasks: CalculatedTaskRowItem[];
+  dirtyEntries: Record<string, { d: string; n: string; cleared?: boolean }>;
+  hasUnsavedChanges: boolean;
+  missingTaskLabels: string[];
+  updateCount: number;
+  pendingCount: number;
 }
 
 interface InputHarianDailyModalProps {
@@ -34,7 +60,6 @@ interface InputHarianDailyModalProps {
   store: OutletStoreState;
   days: string[];
   today: string;
-  defaultDay: string;
   selectedDay: string;
   prevDay: string | null;
   nextDay: string | null;
@@ -46,15 +71,10 @@ interface InputHarianDailyModalProps {
   ownPic: string | null;
   isAdmin: boolean;
   isPicOwner: boolean;
-  canEditDay: boolean;
+  selectedDayPeriodOpen: boolean;
   selectedDayIsSunday: boolean;
   selectedDayIsFuture: boolean;
-  selectedDayAlreadyFilled: boolean;
-  hasUnsavedChanges: boolean;
-  missingTaskLabels: string[];
-  updateCount: number;
-  pendingCount: number;
-  calculatedTasks: CalculatedTaskRowItem[];
+  outletSections: OutletDailySection[];
   onClose: () => void;
   onChangeDay: (day: string) => void;
   onChangePerson: (person: string) => void;
@@ -62,12 +82,13 @@ interface InputHarianDailyModalProps {
   onOpenExportPhoto: () => void;
   onSaveDay: () => Promise<void>;
   onSetTaskDraft: (
+    outlet: string,
     taskKey: string,
     baseD: string,
     baseN: string,
     patch: { d?: string; n?: string; cleared?: boolean }
   ) => void;
-  onClearTaskDraft: (taskKey: string, hasOwnSaved: boolean) => void;
+  onClearTaskDraft: (outlet: string, taskKey: string, hasOwnSaved: boolean) => void;
   onClearNotices: () => void;
 }
 
@@ -81,7 +102,6 @@ export function InputHarianDailyModal({
   store,
   days,
   today,
-  defaultDay,
   selectedDay,
   prevDay,
   nextDay,
@@ -93,15 +113,10 @@ export function InputHarianDailyModal({
   ownPic,
   isAdmin,
   isPicOwner,
-  canEditDay,
+  selectedDayPeriodOpen,
   selectedDayIsSunday,
   selectedDayIsFuture,
-  selectedDayAlreadyFilled,
-  hasUnsavedChanges,
-  missingTaskLabels,
-  updateCount,
-  pendingCount,
-  calculatedTasks,
+  outletSections,
   onClose,
   onChangeDay,
   onChangePerson,
@@ -112,8 +127,60 @@ export function InputHarianDailyModal({
   onClearTaskDraft,
   onClearNotices,
 }: InputHarianDailyModalProps) {
+  const [outletViewMode, setOutletViewMode] = useState<'all' | 'single'>('all');
+  const [prevOpen, setPrevOpen] = useState(false);
+  const [prevEditingRef, setPrevEditingRef] = useState<string | null>(editingRecordRefCode);
+
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      setOutletViewMode(editingRecordRefCode || outletsForPerson.length <= 1 ? 'single' : 'all');
+    }
+  }
+  if (editingRecordRefCode !== prevEditingRef) {
+    setPrevEditingRef(editingRecordRefCode);
+    if (editingRecordRefCode) {
+      setOutletViewMode('single');
+    }
+  }
+
   if (!open) return null;
-  const hasMissingTasks = missingTaskLabels.length > 0;
+
+  const hasMultipleOutlets = outletsForPerson.length > 1;
+  const effectiveViewMode: 'all' | 'single' = hasMultipleOutlets ? outletViewMode : 'single';
+
+  const filledCount = outletSections.filter((s) => s.isFilled).length;
+  const unfilledCount = outletSections.length - filledCount;
+  const editableSections = outletSections.filter((s) => s.canEdit);
+  const anyOutletCanEdit = editableSections.length > 0;
+
+  const dirtySections = outletSections.filter((s) => s.canEdit && s.hasUnsavedChanges);
+  const dirtySectionsWithMissing = dirtySections.filter((s) => s.missingTaskLabels.length > 0);
+  const readyToSaveSections = dirtySections.filter((s) => s.missingTaskLabels.length === 0);
+  const canSubmitSave =
+    dirtySections.length > 0 && dirtySectionsWithMissing.length === 0 && !saving;
+
+  const visibleSections =
+    effectiveViewMode === 'all'
+      ? outletSections
+      : outletSections.filter((s) => s.outlet === activeOutlet).length > 0
+        ? outletSections.filter((s) => s.outlet === activeOutlet)
+        : outletSections.slice(0, 1);
+
+  const canJumpToToday =
+    days.includes(today) &&
+    selectedDay !== today &&
+    (isAdmin || isPeriodOpen(config, today.slice(0, 7), today));
+
+  const saveButtonLabel = saving
+    ? 'Menyimpan...'
+    : editingRecordRefCode
+      ? 'Simpan Perubahan'
+      : dirtySections.length > 1
+        ? `Save Semua (${dirtySections.length} Outlet)`
+        : dirtySections.length === 1
+          ? `Save (${dirtySections[0].outlet})`
+          : 'Save';
 
   return (
     <div
@@ -127,6 +194,7 @@ export function InputHarianDailyModal({
         className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50 shadow-xl dark:border-slate-800 dark:bg-slate-950"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900">
           <div>
             <h2
@@ -144,7 +212,10 @@ export function InputHarianDailyModal({
                   {' · '}
                 </>
               ) : null}
-              {activeOutlet} · {formatPicTitle(activePerson)} · {fmtDateWeekdayLong(selectedDay)}
+              {effectiveViewMode === 'all'
+                ? `Semua Outlet (${outletsForPerson.length})`
+                : activeOutlet}{' '}
+              · {formatPicTitle(activePerson)} · {fmtDateWeekdayLong(selectedDay)}
             </p>
           </div>
           <button
@@ -158,7 +229,9 @@ export function InputHarianDailyModal({
           </button>
         </div>
 
-        <div className="space-y-4 overflow-y-auto p-4 sm:p-5">
+        {/* Body */}
+        <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+          {/* PIC Lock Banner */}
           {!isPicOwner && (
             <div
               role="status"
@@ -193,7 +266,32 @@ export function InputHarianDailyModal({
             </div>
           )}
 
-          {isPicOwner && !canEditDay && (
+          {/* Close Period Lock Banner */}
+          {isPicOwner && !isAdmin && !selectedDayPeriodOpen && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-200"
+            >
+              <div className="flex items-start gap-2.5">
+                <Lock className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+                <div>
+                  <span className="font-semibold">
+                    Close Period — Periode {fmtMonth(selectedDay)} Ditutup
+                  </span>
+                  <span className="mx-1.5 opacity-50" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-xs sm:text-sm">
+                    Input dan edit data oleh user non-admin dikunci selama periode berstatus Close
+                    Period. Hubungi Admin untuk membuka periode (Open Period) di menu Master.
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Sunday / Future / All-Filled Past Day Lock Banner */}
+          {isPicOwner && selectedDayPeriodOpen && !anyOutletCanEdit && (
             <div
               role="status"
               className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300"
@@ -206,9 +304,7 @@ export function InputHarianDailyModal({
                       ? `Hari Minggu — Libur Input (${fmtDateLong(selectedDay)})`
                       : selectedDayIsFuture
                         ? `Akses Ditutup (${fmtDateLong(selectedDay)})`
-                        : selectedDayAlreadyFilled
-                          ? `Sudah Terisi (${fmtDateLong(selectedDay)})`
-                          : `Tanggal Lampau Terkunci (${fmtDateLong(selectedDay)})`}
+                        : `Sudah Diinput & Terkunci untuk Edit (${fmtDateLong(selectedDay)})`}
                   </span>
                   <span className="mx-1.5 text-slate-400 dark:text-slate-600" aria-hidden="true">
                     ·
@@ -218,47 +314,100 @@ export function InputHarianDailyModal({
                       ? 'Tidak ada input harian pada hari Minggu dan hari Minggu tidak masuk ke kalkulasi keterlambatan maupun rata-rata.'
                       : selectedDayIsFuture
                         ? 'Tanggal H+1 dari hari ini dan seterusnya tetap dikunci.'
-                        : selectedDayAlreadyFilled
-                          ? `Data ${activeOutlet} untuk tanggal ini sudah terisi sebelumnya sehingga dikunci.`
-                          : 'Penginputan user hanya dibuka pada tanggal hari ini. Hubungi Admin jika perlu mengisi tanggal lampau.'}
+                        : `Semua outlet ${activePerson} pada tanggal ini sudah terisi. Edit data hanya diperbolehkan pada hari ini (${fmtDateLong(today)}); data hari kemarin dan sebelumnya tidak dapat diedit lagi.`}
                   </span>
                 </div>
               </div>
-              {defaultDay !== selectedDay &&
-                canEditOutletDay(
-                  store,
-                  config.tasks,
-                  days,
-                  activeOutlet,
-                  defaultDay,
-                  today,
-                  isAdmin
-                ) && (
-                  <button
-                    type="button"
-                    onClick={() => onChangeDay(defaultDay)}
-                    className="min-h-[36px] shrink-0 whitespace-nowrap rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
-                  >
-                    Buka {fmtDateLong(defaultDay)}
-                  </button>
-                )}
+              {canJumpToToday && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearNotices();
+                    onChangeDay(today);
+                  }}
+                  className="min-h-[36px] shrink-0 whitespace-nowrap rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+                >
+                  Buka Hari Ini ({fmtDateLong(today)})
+                </button>
+              )}
             </div>
           )}
 
+          {/* Backdate Info Banner (Open Period, past date, at least 1 outlet unfilled & editable) */}
+          {isPicOwner &&
+            !isAdmin &&
+            selectedDayPeriodOpen &&
+            !selectedDayIsSunday &&
+            selectedDay < today &&
+            anyOutletCanEdit && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/80 px-4 py-3 text-xs text-blue-900 sm:text-sm dark:border-blue-900/70 dark:bg-blue-950/35 dark:text-blue-200"
+              >
+                <div className="flex items-start gap-2.5">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
+                  <div>
+                    <span className="font-semibold">Input Mundur (Periode Aktif)</span>
+                    <span className="mx-1.5 opacity-50" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="text-xs sm:text-sm">
+                      Anda dapat menginput mundur outlet yang belum terisi pada{' '}
+                      {fmtDateLong(selectedDay)} selama periode berstatus Open Period. Outlet yang
+                      sudah terisi sebelumnya tetap terkunci karena edit hanya diperbolehkan pada
+                      hari ini ({fmtDateLong(today)}).
+                    </span>
+                  </div>
+                </div>
+                {canJumpToToday && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearNotices();
+                      onChangeDay(today);
+                    }}
+                    className="min-h-[34px] shrink-0 whitespace-nowrap rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-700 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-900/60"
+                  >
+                    Ke Hari Ini
+                  </button>
+                )}
+              </div>
+            )}
+
+          {/* Controls & Outlet Status Section */}
           <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div>
-                <label
-                  htmlFor="select-day"
-                  className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400"
-                >
-                  Tanggal Kerja
-                </label>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="select-day"
+                    className="block text-xs font-medium text-slate-500 dark:text-slate-400"
+                  >
+                    Tanggal Kerja
+                  </label>
+                  {canJumpToToday && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearNotices();
+                        onChangeDay(today);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                    >
+                      <CalendarCheck className="h-3 w-3" />
+                      <span>Hari Ini ({fmtDateLong(today)})</span>
+                    </button>
+                  )}
+                </div>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     disabled={!prevDay}
-                    onClick={() => prevDay && onChangeDay(prevDay)}
+                    onClick={() => {
+                      if (!prevDay) return;
+                      onClearNotices();
+                      onChangeDay(prevDay);
+                    }}
                     aria-label="Hari kerja sebelumnya"
                     className="flex h-[42px] w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                   >
@@ -272,20 +421,24 @@ export function InputHarianDailyModal({
                       onChangeDay(e.target.value);
                     }}
                     className={`min-h-[42px] min-w-0 flex-1 rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-blue-600 focus:outline-none ${
-                      canEditDay
+                      anyOutletCanEdit
                         ? 'border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
                         : 'border-slate-200 bg-slate-100 text-slate-400 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-500'
                     }`}
                   >
                     {days.map((d) => {
-                      const isAccessible = canEditOutletDay(
-                        store,
-                        config.tasks,
-                        days,
-                        activeOutlet,
-                        d,
-                        today,
-                        isAdmin
+                      const dayPeriodOpen = isPeriodOpen(config, d.slice(0, 7), today);
+                      const isAccessible = outletsForPerson.some((o) =>
+                        canEditOutletDay(
+                          store,
+                          config.tasks,
+                          days,
+                          o,
+                          d,
+                          today,
+                          isAdmin,
+                          dayPeriodOpen
+                        )
                       );
                       return (
                         <option
@@ -298,6 +451,7 @@ export function InputHarianDailyModal({
                           }
                         >
                           {fmtDateLong(d)}
+                          {d === today ? ' (Hari Ini)' : ''}
                         </option>
                       );
                     })}
@@ -305,7 +459,11 @@ export function InputHarianDailyModal({
                   <button
                     type="button"
                     disabled={!nextDay}
-                    onClick={() => nextDay && onChangeDay(nextDay)}
+                    onClick={() => {
+                      if (!nextDay) return;
+                      onClearNotices();
+                      onChangeDay(nextDay);
+                    }}
                     aria-label="Hari kerja berikutnya"
                     className="flex h-[42px] w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                   >
@@ -339,111 +497,176 @@ export function InputHarianDailyModal({
               </div>
             </div>
 
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 pt-4 dark:border-slate-800">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {outletsForPerson.map((o) => {
-                  const activeDayTasks = getActiveTasksForDay(config.tasks, selectedDay, store, o);
-                  const oPend = activeDayTasks.filter(
-                    (t) => calcTask(store, days, config.tasks, o, selectedDay, t.key, today).pend
-                  ).length;
-                  const isActive = o === activeOutlet;
-                  return (
+            {/* Outlet Status Overview + Switcher + Save Actions */}
+            <div className="mt-4 space-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    Status Outlet ({fmtDateLong(selectedDay)}):
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>
+                      {filledCount}/{outletSections.length} Sudah Diinput
+                    </span>
+                  </span>
+                  {unfilledCount > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-300">
+                      <CircleDashed className="h-3.5 w-3.5" />
+                      <span>{unfilledCount} Belum Diinput</span>
+                    </span>
+                  )}
+                  {readyToSaveSections.length > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 font-semibold text-blue-700 dark:border-blue-900 dark:bg-blue-950/60 dark:text-blue-300">
+                      <span>{readyToSaveSections.length} Siap Disimpan</span>
+                    </span>
+                  )}
+                </div>
+                {hasMultipleOutlets && (
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Anda dapat langsung mengisi semua outlet sekaligus lalu klik{' '}
+                    <span className="font-semibold">Save</span> satu kali.
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {hasMultipleOutlets && (
                     <button
-                      key={o}
                       type="button"
                       onClick={() => {
                         onClearNotices();
-                        onChangeOutlet(o);
+                        setOutletViewMode('all');
                       }}
-                      className={`flex min-h-[40px] items-center gap-2 whitespace-nowrap rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors ${
-                        isActive
+                      className={`inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                        effectiveViewMode === 'all'
                           ? 'border-blue-700 bg-blue-700 text-white dark:border-blue-600 dark:bg-blue-600'
                           : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:bg-slate-800'
                       }`}
                     >
-                      <span className="font-semibold">{o}</span>
-                      <span
-                        aria-hidden="true"
-                        className={isActive ? 'text-blue-200' : 'text-slate-300 dark:text-slate-600'}
-                      >
-                        ·
-                      </span>
-                      <span
-                        className={`font-mono tabular-nums ${
-                          isActive
-                            ? 'text-blue-100'
-                            : oPend > 0
-                              ? 'text-red-600 dark:text-red-400'
-                              : 'text-emerald-700 dark:text-emerald-400'
+                      <Layers className="h-3.5 w-3.5 shrink-0" />
+                      <span>Semua Outlet ({outletsForPerson.length})</span>
+                    </button>
+                  )}
+
+                  {outletSections.map((sec) => {
+                    const isFocused =
+                      effectiveViewMode === 'single' && sec.outlet === activeOutlet;
+                    const statusLabel = sec.hasUnsavedChanges
+                      ? sec.missingTaskLabels.length > 0
+                        ? `Draft (${sec.missingTaskLabels.length} kosong)`
+                        : 'Siap Save'
+                      : sec.isFilled
+                        ? 'Sudah Diinput'
+                        : 'Belum Diinput';
+
+                    return (
+                      <button
+                        key={sec.outlet}
+                        type="button"
+                        onClick={() => {
+                          onClearNotices();
+                          onChangeOutlet(sec.outlet);
+                          setOutletViewMode('single');
+                        }}
+                        className={`flex min-h-[40px] items-center gap-2 whitespace-nowrap rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                          isFocused
+                            ? 'border-blue-700 bg-blue-700 text-white dark:border-blue-600 dark:bg-blue-600'
+                            : sec.hasUnsavedChanges && sec.missingTaskLabels.length === 0
+                              ? 'border-blue-300 bg-blue-50/80 text-blue-900 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200 dark:hover:bg-blue-950/70'
+                              : sec.isFilled
+                                ? 'border-emerald-200 bg-emerald-50/60 text-slate-800 hover:bg-emerald-50 dark:border-emerald-900/70 dark:bg-emerald-950/25 dark:text-slate-200 dark:hover:bg-emerald-950/45'
+                                : 'border-amber-200 bg-amber-50/60 text-slate-800 hover:bg-amber-50 dark:border-amber-900/70 dark:bg-amber-950/25 dark:text-slate-200 dark:hover:bg-amber-950/45'
                         }`}
                       >
-                        {oPend > 0 ? `${oPend} pending` : 'Lengkap'}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                        <span className="font-semibold">{sec.outlet}</span>
+                        <span
+                          aria-hidden="true"
+                          className={
+                            isFocused ? 'text-blue-200' : 'text-slate-300 dark:text-slate-600'
+                          }
+                        >
+                          ·
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
+                            isFocused
+                              ? 'text-blue-100'
+                              : sec.hasUnsavedChanges
+                                ? sec.missingTaskLabels.length > 0
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-blue-700 dark:text-blue-400'
+                                : sec.isFilled
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-amber-700 dark:text-amber-400'
+                          }`}
+                        >
+                          {sec.isFilled && !sec.hasUnsavedChanges ? (
+                            <CheckCircle2 className="h-3 w-3 shrink-0" />
+                          ) : !sec.hasUnsavedChanges ? (
+                            <CircleDashed className="h-3 w-3 shrink-0" />
+                          ) : null}
+                          <span>{statusLabel}</span>
+                          {!sec.canEdit && isPicOwner && !isAdmin && (
+                            <Lock className="h-3 w-3 shrink-0 opacity-75" />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
 
-              <div className="flex shrink-0 items-center gap-2.5">
-                {hasUnsavedChanges && canEditDay && (
-                  <span
-                    className={`text-xs font-medium ${
-                      hasMissingTasks
-                        ? 'text-amber-700 dark:text-amber-400'
-                        : 'text-blue-700 dark:text-blue-400'
-                    }`}
+                <div className="flex shrink-0 items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={onOpenExportPhoto}
+                    className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
-                    {hasMissingTasks
-                      ? `${missingTaskLabels.length} item kosong`
-                      : 'Belum disimpan'}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={onOpenExportPhoto}
-                  className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                >
-                  <ImageDown className="h-4 w-4 shrink-0" />
-                  <span>Ekspor Foto</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!canEditDay || !hasUnsavedChanges || hasMissingTasks || saving}
-                  title={
-                    hasMissingTasks
-                      ? 'Lengkapi semua item yang masih kosong terlebih dahulu sebelum menyimpan'
-                      : undefined
-                  }
-                  onClick={onSaveDay}
-                  className="inline-flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:bg-blue-600 dark:hover:bg-blue-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
-                >
-                  <Save className="h-4 w-4 shrink-0" />
-                  <span>{saving ? 'Menyimpan...' : editingRecordRefCode ? 'Simpan Perubahan' : 'Save'}</span>
-                </button>
+                    <ImageDown className="h-4 w-4 shrink-0" />
+                    <span>Ekspor Foto</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canSubmitSave}
+                    title={
+                      dirtySectionsWithMissing.length > 0
+                        ? 'Lengkapi semua item yang masih kosong pada outlet yang diinput sebelum menyimpan'
+                        : undefined
+                    }
+                    onClick={onSaveDay}
+                    className="inline-flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:bg-blue-600 dark:hover:bg-blue-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+                  >
+                    <Save className="h-4 w-4 shrink-0" />
+                    <span>{saveButtonLabel}</span>
+                  </button>
+                </div>
               </div>
             </div>
 
-            {canEditDay && hasMissingTasks && (
+            {/* Global missing-items alert for outlets with unsaved edits */}
+            {dirtySectionsWithMissing.length > 0 && (
               <div
                 role="alert"
-                className={`mt-3 flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
-                  hasUnsavedChanges
-                    ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/45 dark:text-amber-200'
-                    : 'border-amber-200 bg-amber-50/70 text-amber-800 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-300'
-                }`}
+                className="mt-3 flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/45 dark:text-amber-200"
               >
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
                 <div>
                   <span className="font-semibold">
-                    {hasUnsavedChanges
-                      ? `Tidak dapat Save — masih ada ${missingTaskLabels.length} item yang terlewat / kosong:`
-                      : `${missingTaskLabels.length} item tugas masih kosong:`}
+                    Tidak dapat Save — masih ada item yang kosong pada outlet yang diubah:
                   </span>{' '}
-                  <span className="font-semibold underline decoration-amber-400/80 underline-offset-2">
-                    {missingTaskLabels.join(', ')}
-                  </span>
-                  . Silakan input seluruh item yang kosong terlebih dahulu agar tombol{' '}
-                  <span className="font-semibold">Save</span> dapat digunakan.
+                  {dirtySectionsWithMissing.map((s, idx) => (
+                    <span key={s.outlet}>
+                      {idx > 0 ? '; ' : ''}
+                      <span className="font-semibold">{s.outlet}</span> (
+                      <span className="underline decoration-amber-400/80 underline-offset-2">
+                        {s.missingTaskLabels.join(', ')}
+                      </span>
+                      )
+                    </span>
+                  ))}
+                  . Lengkapi item kosong tersebut agar tombol <span className="font-semibold">Save</span>{' '}
+                  dapat digunakan.
                 </div>
               </div>
             )}
@@ -458,103 +681,209 @@ export function InputHarianDailyModal({
             )}
           </section>
 
-          <section
-            className={`rounded-xl border border-slate-200 dark:border-slate-800 ${
-              canEditDay ? 'bg-white dark:bg-slate-900' : 'bg-slate-50/90 dark:bg-slate-900/70'
-            }`}
-          >
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-              <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  {activeOutlet}
-                </h2>
-                <p className="mt-0.5 text-xs font-medium text-slate-600 dark:text-slate-300">
-                  {formatPicTitle(activePerson)} ({config.label})
-                </p>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  {fmtDateWeekdayLong(selectedDay)}
-                </p>
-              </div>
-              <div className="flex items-center gap-3 text-xs font-medium tabular-nums">
-                <span className="text-emerald-700 dark:text-emerald-400">{updateCount} update</span>
-                <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                  ·
-                </span>
-                <span
-                  className={
-                    pendingCount > 0
-                      ? 'text-red-600 dark:text-red-400'
-                      : 'text-slate-500 dark:text-slate-400'
-                  }
-                >
-                  {pendingCount} pending
-                </span>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table
-                className={`w-full border-collapse text-left text-sm ${
-                  isAdmin ? 'min-w-[960px]' : 'min-w-[860px]'
+          {/* Outlet Cards (All stacked or Single focused) */}
+          {visibleSections.map((section) => {
+            const sectionHasMissing = section.missingTaskLabels.length > 0;
+            return (
+              <section
+                key={section.outlet}
+                className={`rounded-xl border dark:border-slate-800 ${
+                  section.hasUnsavedChanges && !sectionHasMissing
+                    ? 'border-blue-300 bg-white dark:border-blue-800 dark:bg-slate-900'
+                    : section.canEdit
+                      ? 'border-slate-200 bg-white dark:bg-slate-900'
+                      : 'border-slate-200 bg-slate-50/90 dark:bg-slate-900/70'
                 }`}
               >
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
-                    <th className="px-5 py-3">Item</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Pengisian Update</th>
-                    <th className="px-4 py-3">Sumber</th>
-                    {isAdmin && <th className="px-4 py-3">Rumus</th>}
-                    {isAdmin && <th className="px-4 py-3 text-right">+/-</th>}
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-5 py-3">Keterangan</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {calculatedTasks.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={isAdmin ? 7 : 5}
-                        className="px-5 py-8 text-center text-sm text-slate-500 dark:text-slate-400"
-                      >
-                        Tidak ada tugas yang dijadwalkan untuk tanggal {fmtDateLong(selectedDay)}.
-                      </td>
-                    </tr>
-                  ) : (
-                    calculatedTasks.map(({ def, calc, displayD, displayN, isDirty }) => {
-                      const refTaskItem =
-                        def.formulaType === 'ref_task' && def.refTaskKey
-                          ? calculatedTasks.find((item) => item.def.key === def.refTaskKey)
-                          : undefined;
-                      const refDate = refTaskItem?.displayD || calc.rumus || selectedDay;
-                      return (
-                        <InputHarianTaskRow
-                          key={def.key}
-                          def={def}
-                          calc={calc}
-                          displayD={displayD}
-                          displayN={displayN}
-                          isDirty={isDirty}
-                          canEditDay={canEditDay}
-                          isAdmin={isAdmin}
-                          days={days}
-                          selectedDay={selectedDay}
-                          today={today}
-                          refDate={refDate}
-                          onSetDraft={onSetTaskDraft}
-                          onClearDraft={onClearTaskDraft}
-                        />
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                        {section.outlet}
+                      </h3>
+                      {section.hasUnsavedChanges ? (
+                        sectionHasMissing ? (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                            <AlertTriangle className="h-3 w-3" />
+                            <span>Draft · {section.missingTaskLabels.length} item kosong</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+                            <span>Siap Disimpan</span>
+                          </span>
+                        )
+                      ) : section.isFilled ? (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300">
+                          <CheckCircle2 className="h-3 w-3" />
+                          <span>Sudah Diinput</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-300">
+                          <CircleDashed className="h-3 w-3" />
+                          <span>Belum Diinput</span>
+                        </span>
+                      )}
 
-            <div className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-              Tekan tombol Save di sebelah kanan baris outlet untuk menyimpan perubahan dan menghasilkan/memperbarui kode referensi otomatis. Semua item tugas wajib diisi (tidak boleh kosong) sebelum dapat disimpan
-              {isAdmin ? '; nilai +/- negatif menandakan status PENDING.' : '.'}
-            </div>
-          </section>
+                      {!section.canEdit && isPicOwner && !isAdmin && (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
+                          <Lock className="h-3 w-3" />
+                          <span>
+                            {!selectedDayPeriodOpen
+                              ? 'Close Period'
+                              : section.isFilled && selectedDay < today
+                                ? 'Terkunci (Edit Hanya Hari Ini)'
+                                : 'Terkunci'}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                      {formatPicTitle(activePerson)} ({config.label}) ·{' '}
+                      <span className="font-normal text-slate-500 dark:text-slate-400">
+                        {fmtDateWeekdayLong(selectedDay)}
+                      </span>
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-3 text-xs font-medium tabular-nums">
+                    <span className="text-emerald-700 dark:text-emerald-400">
+                      {section.updateCount} update
+                    </span>
+                    <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                      ·
+                    </span>
+                    <span
+                      className={
+                        section.pendingCount > 0
+                          ? 'text-red-600 dark:text-red-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }
+                    >
+                      {section.pendingCount} pending
+                    </span>
+                  </div>
+                </div>
+
+                {section.canEdit && sectionHasMissing && (
+                  <div className="border-b border-amber-200/80 bg-amber-50/70 px-5 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                    <span className="font-semibold">
+                      {section.missingTaskLabels.length} item masih kosong di {section.outlet}:
+                    </span>{' '}
+                    {section.missingTaskLabels.join(', ')}
+                  </div>
+                )}
+
+                <div className="overflow-x-auto">
+                  <table
+                    className={`w-full border-collapse text-left text-sm ${
+                      isAdmin ? 'min-w-[960px]' : 'min-w-[860px]'
+                    }`}
+                  >
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
+                        <th className="px-5 py-3">Item</th>
+                        <th className="px-4 py-3 whitespace-nowrap">Pengisian Update</th>
+                        <th className="px-4 py-3">Sumber</th>
+                        {isAdmin && <th className="px-4 py-3">Rumus</th>}
+                        {isAdmin && <th className="px-4 py-3 text-right">+/-</th>}
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-5 py-3">Keterangan</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {section.calculatedTasks.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={isAdmin ? 7 : 5}
+                            className="px-5 py-8 text-center text-sm text-slate-500 dark:text-slate-400"
+                          >
+                            Tidak ada tugas yang dijadwalkan untuk tanggal{' '}
+                            {fmtDateLong(selectedDay)}.
+                          </td>
+                        </tr>
+                      ) : (
+                        section.calculatedTasks.map(({ def, calc, displayD, displayN, isDirty }) => {
+                          const refTaskItem =
+                            def.formulaType === 'ref_task' && def.refTaskKey
+                              ? section.calculatedTasks.find(
+                                  (item) => item.def.key === def.refTaskKey
+                                )
+                              : undefined;
+                          const refDate = refTaskItem?.displayD || calc.rumus || selectedDay;
+                          return (
+                            <InputHarianTaskRow
+                              key={`${section.outlet}-${def.key}`}
+                              def={def}
+                              calc={calc}
+                              displayD={displayD}
+                              displayN={displayN}
+                              isDirty={isDirty}
+                              canEditDay={section.canEdit}
+                              isAdmin={isAdmin}
+                              days={days}
+                              selectedDay={selectedDay}
+                              today={today}
+                              refDate={refDate}
+                              onSetDraft={(taskKey, baseD, baseN, patch) =>
+                                onSetTaskDraft(section.outlet, taskKey, baseD, baseN, patch)
+                              }
+                              onClearDraft={(taskKey, hasOwnSaved) =>
+                                onClearTaskDraft(section.outlet, taskKey, hasOwnSaved)
+                              }
+                            />
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            );
+          })}
+        </div>
+
+        {/* Sticky Footer Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-5 py-3.5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            {dirtySectionsWithMissing.length > 0 ? (
+              <span className="font-medium text-amber-700 dark:text-amber-400">
+                Lengkapi item kosong pada {dirtySectionsWithMissing.map((s) => s.outlet).join(', ')}{' '}
+                sebelum menyimpan.
+              </span>
+            ) : readyToSaveSections.length > 0 ? (
+              <span className="font-medium text-blue-700 dark:text-blue-400">
+                Siap disimpan ({readyToSaveSections.length} outlet):{' '}
+                <span className="font-semibold">
+                  {readyToSaveSections.map((s) => s.outlet).join(', ')}
+                </span>
+              </span>
+            ) : (
+              <span>
+                Semua item pada outlet yang diinput wajib diisi sebelum Save
+                {isAdmin ? '; nilai +/- negatif menandakan status PENDING.' : '.'}
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={onClose}
+              className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+            >
+              Tutup
+            </button>
+            <button
+              type="button"
+              disabled={!canSubmitSave}
+              onClick={onSaveDay}
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-blue-700 px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:bg-blue-600 dark:hover:bg-blue-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+            >
+              <Save className="h-3.5 w-3.5 shrink-0" />
+              <span>{saveButtonLabel}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
