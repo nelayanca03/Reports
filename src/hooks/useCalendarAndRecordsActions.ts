@@ -1,12 +1,15 @@
 import {
-  FieldPath,
   arrayUnion,
+  collection,
   deleteDoc,
   doc,
+  getDocs,
+  query,
   runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { useCallback } from 'react';
@@ -59,6 +62,37 @@ interface UseCalendarAndRecordsActionsParams {
   roleConfigs?: Record<OperationalRoleId, RoleConfig>;
   calendarEvents: CalendarEvent[];
   leaveApprovalFlow?: LeaveApprovalFlowConfig | null;
+}
+
+function buildAssignResponseDocId(
+  eventId: string,
+  picUpper: string,
+  occurrenceDate?: string
+): string {
+  const safePic =
+    picUpper
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 40) || 'PIC';
+  const base = `${eventId.trim()}__${safePic}`;
+  return occurrenceDate ? `${base}__${occurrenceDate.trim()}` : base;
+}
+
+async function deleteAssignResponsesForEvent(eventId: string): Promise<void> {
+  const cleanId = eventId.trim();
+  if (!cleanId) return;
+  const snap = await getDocs(
+    query(collection(db, 'calendarAssignResponses'), where('eventId', '==', cleanId))
+  );
+  if (snap.empty) return;
+  const docs = snap.docs;
+  for (let i = 0; i < docs.length; i += 400) {
+    const batch = writeBatch(db);
+    docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  }
 }
 
 export function useCalendarAndRecordsActions({
@@ -396,6 +430,11 @@ export function useCalendarAndRecordsActions({
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, evtPath);
       }
+      try {
+        await deleteAssignResponsesForEvent(eventId);
+      } catch {
+        // Best-effort cleanup of per-PIC assign responses
+      }
     },
     [currentAccount, calendarEvents]
   );
@@ -555,6 +594,35 @@ export function useCalendarAndRecordsActions({
           ? (input.cancelReason || '').trim().toUpperCase().slice(0, 200)
           : '';
       const effectiveReturnTime = input.assignStatus === 'cancelled' ? '' : cleanReturnTime;
+      const myEmail = (auth.currentUser?.email || currentAccount.email || '').trim().toLowerCase();
+      const assignedRoleForResponse: OperationalRoleId =
+        evt?.assignedDivision || evt?.assignedRole || 'stock_accounting';
+
+      const writeDedicatedAssignResponse = async (
+        picUpper: string,
+        responseKey: string,
+        occurrenceDate: string,
+        docId: string
+      ) => {
+        const respPath = `calendarAssignResponses/${docId}`;
+        try {
+          await setDoc(doc(db, 'calendarAssignResponses', docId), {
+            eventId: cleanId,
+            responseKey,
+            picUpper,
+            occurrenceDate,
+            assignedRole: assignedRoleForResponse,
+            status: input.assignStatus,
+            returnTime: effectiveReturnTime,
+            cancelReason: cleanCancelReason,
+            updatedAt: serverTimestamp(),
+            updatedBy: uid,
+            updatedByEmail: myEmail,
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, respPath);
+        }
+      };
 
       try {
         if (isDivisionAssign) {
@@ -574,44 +642,21 @@ export function useCalendarAndRecordsActions({
               globalPayload.picResponses = {};
             }
             await updateDoc(doc(db, 'calendarEvents', cleanId), globalPayload);
+            if (input.assignStatus === 'assigned' && input.forceGlobal) {
+              await deleteAssignResponsesForEvent(cleanId);
+            }
           } else {
             if (!resolvedPic) {
               throw new Error('Nama PIC pada akun Anda belum diatur.');
             }
-            const entry = {
-              status: input.assignStatus,
-              returnTime: effectiveReturnTime,
-              cancelReason: cleanCancelReason,
-            };
+            const occDate = targetOccDate || evt?.date || todayIso();
             if (isRecurring && targetOccDate) {
               const responseKey = `${resolvedPic}|${targetOccDate}`;
-              const latestKey = `${resolvedPic}|LATEST`;
-              const dismissToken = `${uid}|${targetOccDate}`;
-              await updateDoc(
-                doc(db, 'calendarEvents', cleanId),
-                new FieldPath('picResponses', responseKey),
-                entry,
-                new FieldPath('picResponses', latestKey),
-                { ...entry, occurrenceDate: targetOccDate },
-                'dismissedBy',
-                arrayUnion(dismissToken),
-                'updatedAt',
-                serverTimestamp(),
-                'updatedBy',
-                uid
-              );
+              const docId = buildAssignResponseDocId(cleanId, resolvedPic, targetOccDate);
+              await writeDedicatedAssignResponse(resolvedPic, responseKey, targetOccDate, docId);
             } else {
-              await updateDoc(
-                doc(db, 'calendarEvents', cleanId),
-                new FieldPath('picResponses', resolvedPic),
-                entry,
-                'dismissedBy',
-                arrayUnion(uid),
-                'updatedAt',
-                serverTimestamp(),
-                'updatedBy',
-                uid
-              );
+              const docId = buildAssignResponseDocId(cleanId, resolvedPic);
+              await writeDedicatedAssignResponse(resolvedPic, resolvedPic, occDate, docId);
             }
           }
           return;
@@ -627,26 +672,8 @@ export function useCalendarAndRecordsActions({
             .toUpperCase();
           if (picForRec) {
             const responseKey = `${picForRec}|${targetOccDate}`;
-            const latestKey = `${picForRec}|LATEST`;
-            const dismissToken = `${uid}|${targetOccDate}`;
-            const entry = {
-              status: input.assignStatus,
-              returnTime: effectiveReturnTime,
-              cancelReason: cleanCancelReason,
-            };
-            await updateDoc(
-              doc(db, 'calendarEvents', cleanId),
-              new FieldPath('picResponses', responseKey),
-              entry,
-              new FieldPath('picResponses', latestKey),
-              { ...entry, occurrenceDate: targetOccDate },
-              'dismissedBy',
-              arrayUnion(dismissToken),
-              'updatedAt',
-              serverTimestamp(),
-              'updatedBy',
-              uid
-            );
+            const docId = buildAssignResponseDocId(cleanId, picForRec, targetOccDate);
+            await writeDedicatedAssignResponse(picForRec, responseKey, targetOccDate, docId);
             return;
           }
         }
@@ -666,6 +693,9 @@ export function useCalendarAndRecordsActions({
           }
         }
         await updateDoc(doc(db, 'calendarEvents', cleanId), payload);
+        if (input.notificationDismissed === false && input.forceGlobal) {
+          await deleteAssignResponsesForEvent(cleanId);
+        }
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, evtPath);
       }

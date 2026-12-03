@@ -22,6 +22,7 @@ import {
   CalendarBannerMedia,
   CalendarEvent,
   CalendarEventType,
+  CalendarPicResponse,
   FirebaseStorageStats,
   InputLogEntry,
   LeaveApprovalFlowConfig,
@@ -146,11 +147,15 @@ export function useWorkspaceListeners({
   const [managedAccounts, setManagedAccounts] = useState<AccountProfile[]>([]);
   const [resetSecurity, setResetSecurity] = useState<AdminResetSecurityRecord | null>(null);
   const [inputLogs, setInputLogs] = useState<InputLogEntry[]>([]);
-  const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
+  const [rawCalendarEvents, setRawCalendarEvents] = useState<CalendarEvent[]>([]);
+  const [assignResponsesByEvent, setAssignResponsesByEvent] = useState<
+    Record<string, Record<string, CalendarPicResponse>>
+  >({});
   const [personalReminders, setPersonalReminders] = useState<PersonalReminder[]>([]);
   const [calendarBanners, setCalendarBanners] = useState<CalendarBannerMedia[]>([]);
   const [savedRecords, setSavedRecords] = useState<SavedRecord[]>([]);
   const [leaveApprovalFlow, setLeaveApprovalFlow] = useState<LeaveApprovalFlowConfig | null>(null);
+  const [appLogoDataUrl, setAppLogoDataUrl] = useState<string>('');
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
   const [adminWorkspaceBytes, setAdminWorkspaceBytes] = useState<Record<string, number>>({});
   const [adminLegacySlices, setAdminLegacySlices] = useState<
@@ -449,7 +454,7 @@ export function useWorkspaceListeners({
         onSnapshot(
           eventsQuery,
           (snap) => {
-            setCalendarEvents(sortCalendarEvents(snap.docs.map(mapCalendarDoc)));
+            setRawCalendarEvents(sortCalendarEvents(snap.docs.map(mapCalendarDoc)));
           },
           (error) => handleFirestoreError(error, OperationType.LIST, 'calendarEvents')
         )
@@ -478,7 +483,7 @@ export function useWorkspaceListeners({
             merged.set(id, evt);
           }
         }
-        setCalendarEvents(sortCalendarEvents(Array.from(merged.values())));
+        setRawCalendarEvents(sortCalendarEvents(Array.from(merged.values())));
       };
 
       const attachBucketQuery = (
@@ -533,6 +538,102 @@ export function useWorkspaceListeners({
           collection(db, 'calendarEvents'),
           where('visibleTo', 'array-contains', currentAccount.role)
         )
+      );
+    }
+
+    // Listen to dedicated /calendarAssignResponses (per-PIC & per-occurrence responses)
+    interface ParsedAssignResponseDoc {
+      eventId: string;
+      responseKey: string;
+      entry: CalendarPicResponse;
+    }
+    const parseAssignResponseDoc = (
+      raw: Record<string, unknown>
+    ): ParsedAssignResponseDoc | null => {
+      const eventId = typeof raw.eventId === 'string' ? raw.eventId.trim() : '';
+      const responseKey =
+        typeof raw.responseKey === 'string' ? raw.responseKey.trim().toUpperCase() : '';
+      if (!eventId || !responseKey) return null;
+      const status: CalendarAssignStatus =
+        raw.status === 'completed' || raw.status === 'cancelled' ? raw.status : 'assigned';
+      return {
+        eventId,
+        responseKey,
+        entry: {
+          status,
+          returnTime: typeof raw.returnTime === 'string' ? raw.returnTime : '',
+          cancelReason: typeof raw.cancelReason === 'string' ? raw.cancelReason : '',
+        },
+      };
+    };
+    const buildResponsesByEventMap = (
+      docs: Iterable<ParsedAssignResponseDoc>
+    ): Record<string, Record<string, CalendarPicResponse>> => {
+      const grouped: Record<string, Record<string, CalendarPicResponse>> = {};
+      for (const item of docs) {
+        if (!grouped[item.eventId]) grouped[item.eventId] = {};
+        grouped[item.eventId][item.responseKey] = item.entry;
+      }
+      return grouped;
+    };
+
+    if (isAdminViewer) {
+      const responsesQuery = query(collection(db, 'calendarAssignResponses'), limit(2000));
+      unsubs.push(
+        onSnapshot(
+          responsesQuery,
+          (snap) => {
+            const parsed: ParsedAssignResponseDoc[] = [];
+            snap.docs.forEach((docSnap) => {
+              const item = parseAssignResponseDoc(docSnap.data() as Record<string, unknown>);
+              if (item) parsed.push(item);
+            });
+            setAssignResponsesByEvent(buildResponsesByEventMap(parsed));
+          },
+          (error) => handleFirestoreError(error, OperationType.LIST, 'calendarAssignResponses')
+        )
+      );
+    } else {
+      type RespBucketKey = 'pic' | 'role';
+      const respBuckets: Record<RespBucketKey, Map<string, ParsedAssignResponseDoc>> = {
+        pic: new Map(),
+        role: new Map(),
+      };
+      const flushMergedResponses = () => {
+        const merged = new Map<string, ParsedAssignResponseDoc>();
+        for (const map of [respBuckets.pic, respBuckets.role]) {
+          for (const [id, item] of map.entries()) {
+            merged.set(id, item);
+          }
+        }
+        setAssignResponsesByEvent(buildResponsesByEventMap(merged.values()));
+      };
+      const attachRespBucket = (bucketKey: RespBucketKey, q: ReturnType<typeof query>) => {
+        unsubs.push(
+          onSnapshot(
+            q,
+            (snap) => {
+              const nextMap = new Map<string, ParsedAssignResponseDoc>();
+              snap.docs.forEach((docSnap) => {
+                const item = parseAssignResponseDoc(docSnap.data() as Record<string, unknown>);
+                if (item) nextMap.set(docSnap.id, item);
+              });
+              respBuckets[bucketKey] = nextMap;
+              flushMergedResponses();
+            },
+            (error) => handleFirestoreError(error, OperationType.LIST, 'calendarAssignResponses')
+          )
+        );
+      };
+      if (myPicUpper) {
+        attachRespBucket(
+          'pic',
+          query(collection(db, 'calendarAssignResponses'), where('picUpper', '==', myPicUpper))
+        );
+      }
+      attachRespBucket(
+        'role',
+        query(collection(db, 'calendarAssignResponses'), where('assignedRole', '==', currentAccount.role))
       );
     }
 
@@ -745,6 +846,25 @@ export function useWorkspaceListeners({
         });
       },
       (error) => handleFirestoreError(error, OperationType.GET, flowPath)
+    );
+    return () => unsub();
+  }, [authStatus, currentAccount]);
+
+  // Listen to appSettings/branding (shared website logo visible to all users)
+  useEffect(() => {
+    if (authStatus !== 'ready' || !currentAccount) return;
+    const brandingPath = 'appSettings/branding';
+    const unsub = onSnapshot(
+      doc(db, 'appSettings', 'branding'),
+      (snap) => {
+        if (!snap.exists()) {
+          setAppLogoDataUrl('');
+          return;
+        }
+        const d = snap.data();
+        setAppLogoDataUrl(typeof d.logoDataUrl === 'string' ? d.logoDataUrl : '');
+      },
+      (error) => handleFirestoreError(error, OperationType.GET, brandingPath)
     );
     return () => unsub();
   }, [authStatus, currentAccount]);
@@ -1118,6 +1238,21 @@ export function useWorkspaceListeners({
 
   const days = useMemo(() => buildMonthWorkingDays(activeMonth), [activeMonth]);
 
+  const calendarEvents = useMemo<CalendarEvent[]>(() => {
+    if (Object.keys(assignResponsesByEvent).length === 0) return rawCalendarEvents;
+    return rawCalendarEvents.map((evt) => {
+      const external = assignResponsesByEvent[evt.id];
+      if (!external) return evt;
+      return {
+        ...evt,
+        picResponses: {
+          ...(evt.picResponses || {}),
+          ...external,
+        },
+      };
+    });
+  }, [rawCalendarEvents, assignResponsesByEvent]);
+
   const workspaceData: OutletStoreState = useMemo(() => {
     const prevMonth = shiftMonthKey(activeMonth, -1);
     const merged = mergeWorkspaceStates(
@@ -1224,9 +1359,19 @@ export function useWorkspaceListeners({
       totalDocs += effectiveLogCount;
     }
 
-    for (const evt of calendarEvents) {
+    for (const evt of rawCalendarEvents) {
       usedBytes += estimateFirestoreDocBytes(`calendarEvents/${evt.id}`, evt);
       totalDocs += 1;
+    }
+
+    for (const [eventId, respMap] of Object.entries(assignResponsesByEvent)) {
+      for (const [respKey, entry] of Object.entries(respMap)) {
+        usedBytes += estimateFirestoreDocBytes(
+          `calendarAssignResponses/${eventId}__${respKey}`,
+          { eventId, responseKey: respKey, ...entry }
+        );
+        totalDocs += 1;
+      }
     }
 
     for (const rem of personalReminders) {
@@ -1246,6 +1391,11 @@ export function useWorkspaceListeners({
 
     if (leaveApprovalFlow) {
       usedBytes += estimateFirestoreDocBytes('appSettings/leaveApprovalFlow', leaveApprovalFlow);
+      totalDocs += 1;
+    }
+
+    if (appLogoDataUrl) {
+      usedBytes += estimateFirestoreDocBytes('appSettings/branding', { logoDataUrl: appLogoDataUrl });
       totalDocs += 1;
     }
 
@@ -1273,11 +1423,13 @@ export function useWorkspaceListeners({
     managedAccounts,
     inputLogs,
     totalInputLogCount,
-    calendarEvents,
+    rawCalendarEvents,
+    assignResponsesByEvent,
     personalReminders,
     calendarBanners,
     savedRecords,
     leaveApprovalFlow,
+    appLogoDataUrl,
     leaveRequests,
   ]);
 
@@ -1293,6 +1445,7 @@ export function useWorkspaceListeners({
     calendarBanners,
     savedRecords,
     leaveApprovalFlow,
+    appLogoDataUrl,
     leaveRequests,
     firebaseStorage,
   };

@@ -350,6 +350,43 @@ export function useAdminManagementActions({
     [currentAccount]
   );
 
+  const saveAppLogo = useCallback(
+    async (logoDataUrl: string | null) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid || currentAccount?.role !== 'admin') return;
+      const cleanLogo =
+        typeof logoDataUrl === 'string' &&
+        logoDataUrl.length >= 22 &&
+        logoDataUrl.length <= 150_000 &&
+        /^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(logoDataUrl)
+          ? logoDataUrl
+          : '';
+      const updatedByName =
+        ((currentAccount.name || '').trim() || currentAccount.email || 'ADMIN')
+          .toUpperCase()
+          .slice(0, 80);
+      const path = 'appSettings/branding';
+      const ref = doc(db, 'appSettings', 'branding');
+      try {
+        const snap = await getDoc(ref);
+        const payload = {
+          logoDataUrl: cleanLogo,
+          updatedAt: serverTimestamp(),
+          updatedBy: uid,
+          updatedByName,
+        };
+        if (snap.exists()) {
+          await updateDoc(ref, payload);
+        } else {
+          await setDoc(ref, payload);
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+    },
+    [currentAccount]
+  );
+
   const saveOpenUntilMonthAllRoles = useCallback(
     async (openUntilMonth?: string) => {
       const uid = auth.currentUser?.uid;
@@ -1133,6 +1170,7 @@ export function useAdminManagementActions({
     deleteCustomRole,
     saveMasterOutletsAllRoles,
     saveLeaveApprovalFlow,
+    saveAppLogo,
     saveOpenUntilMonthAllRoles,
     togglePastMonthAllRoles,
     togglePeriodStatusAllRoles,

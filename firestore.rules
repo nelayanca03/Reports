@@ -925,26 +925,6 @@ service cloud.firestore {
         );
     }
 
-    function isValidPicResponseEntry(entry) {
-      return entry is map
-        && entry.keys().hasAll(['status', 'returnTime', 'cancelReason'])
-        && entry.keys().hasOnly(['status', 'returnTime', 'cancelReason'])
-        && entry.status is string && entry.status in ['assigned', 'completed', 'cancelled']
-        && isValidCalendarReturnTime(entry.returnTime)
-        && entry.cancelReason is string && entry.cancelReason.size() <= 200;
-    }
-
-    function isValidLatestPicResponseEntry(entry) {
-      return entry is map
-        && entry.keys().hasAll(['status', 'returnTime', 'cancelReason', 'occurrenceDate'])
-        && entry.keys().hasOnly(['status', 'returnTime', 'cancelReason', 'occurrenceDate'])
-        && entry.status is string && entry.status in ['assigned', 'completed', 'cancelled']
-        && isValidCalendarReturnTime(entry.returnTime)
-        && entry.cancelReason is string && entry.cancelReason.size() <= 200
-        && entry.occurrenceDate is string
-        && entry.occurrenceDate.size() == 10
-        && entry.occurrenceDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
-    }
 
     function isValidDismissedByAppend(prevData, nextData) {
       let prevList = ('dismissedBy' in prevData && prevData.dismissedBy is list) ? prevData.dismissedBy : [];
@@ -1166,58 +1146,14 @@ service cloud.firestore {
       return isNotFutureAssignReturnTimeForDate(prevData, prevData.date, status, returnTime);
     }
 
-    function isValidRecurringPicResponseEntries(prevData, nextData, picKey, latestKey, latest) {
-      let occDate = latest.occurrenceDate;
-      let occKey = picKey + '|' + occDate;
-      return occDate >= prevData.date
-        && (latest.status != 'completed' || occDate <= currentWibDateKey())
-        && occKey in nextData.picResponses
-        && isValidPicResponseEntry(nextData.picResponses[occKey])
-        && nextData.picResponses[occKey].status in ['completed', 'cancelled']
-        && nextData.picResponses[occKey].status == latest.status
-        && nextData.picResponses[occKey].returnTime == latest.returnTime
-        && isNotFutureAssignReturnTimeForDate(prevData, occDate, latest.status, latest.returnTime);
-    }
-
-    function isValidSingleOrRecurringPicResponseUpdate(prevData, nextData, picKey) {
-      let latestKey = picKey + '|LATEST';
-      return picKey != ''
-        && 'picResponses' in nextData
-        && nextData.picResponses is map
-        && nextData.picResponses.size() <= 120
-        && (
-          (
-            picKey in nextData.picResponses
-            && isValidPicResponseEntry(nextData.picResponses[picKey])
-            && nextData.picResponses[picKey].status in ['completed', 'cancelled']
-            && isNotFutureAssignReturnTime(prevData, nextData.picResponses[picKey].status, nextData.picResponses[picKey].returnTime)
-          )
-          || (
-            latestKey in nextData.picResponses
-            && isValidLatestPicResponseEntry(nextData.picResponses[latestKey])
-            && isValidRecurringPicResponseEntries(prevData, nextData, picKey, latestKey, nextData.picResponses[latestKey])
-          )
-        );
-    }
-
-    function assignedPicKeyFromEvent(prevData, fallbackPic) {
-      return ('assignedPicUpper' in prevData && prevData.assignedPicUpper is string && prevData.assignedPicUpper.size() > 0)
-        ? prevData.assignedPicUpper
-        : fallbackPic;
-    }
-
     function canAccountUpdateCalendarEvent(acc, prevData, nextData) {
-      let myPic = accountPicFromData(acc);
-      let targetPic = ('assignScope' in prevData && prevData.assignScope == 'division')
-        ? myPic
-        : assignedPicKeyFromEvent(prevData, myPic);
       let changedKeys = nextData.diff(prevData).affectedKeys();
       let isTargetMember = isAccountAssignedPic(acc, prevData) || isAccountDivisionMember(acc, prevData);
       return isTargetMember
         && (!('assignStatus' in prevData) || prevData.assignStatus != 'cancelled')
         && changedKeys.hasOnly([
           'assignStatus', 'returnTime', 'cancelReason', 'notificationDismissed',
-          'dismissedBy', 'picResponses', 'updatedAt', 'updatedBy'
+          'dismissedBy', 'updatedAt', 'updatedBy'
         ])
         && isValidAssignResponseFields(nextData)
         && (!changedKeys.hasAny(['notificationDismissed']) || nextData.notificationDismissed == true)
@@ -1229,25 +1165,24 @@ service cloud.firestore {
             && nextData.assignStatus in ['completed', 'cancelled']
             && isNotFutureAssignReturnTime(prevData, nextData.assignStatus, nextData.returnTime)
           )
-        )
-        && (
-          !changedKeys.hasAny(['picResponses'])
-          || isValidSingleOrRecurringPicResponseUpdate(prevData, nextData, targetPic)
         );
     }
 
     function canUpdateCalendarEvent(prevData, nextData) {
       let path = accountDocPath();
       let changedKeys = nextData.diff(prevData).affectedKeys();
+      let hasAcc = exists(path);
       return (
         (
           isBootstrappedAdmin()
-          || (isVerifiedUser() && isAccountingManagedAssignData(prevData) && isAccountingManagedAssignData(nextData))
-          || isAdmin()
+          || (isAccountingManagedAssignData(prevData) && isAccountingManagedAssignData(nextData))
+          || (hasAcc && isAccountActive(get(path).data)
+            ? normalizedRoleFromAcc(get(path).data) == 'admin'
+            : (hasActiveAccountInRegistry() && normalizedRoleFromAcc(registryAccountData()) == 'admin'))
         )
         && canAdminUpdateCalendarEvent(prevData, nextData, changedKeys)
       )
-      || (exists(path) && canAccountUpdateCalendarEvent(get(path).data, prevData, nextData));
+      || (hasAcc && canAccountUpdateCalendarEvent(get(path).data, prevData, nextData));
     }
 
     function canAccountManageCalendarEvent(acc, data) {
@@ -1293,6 +1228,121 @@ service cloud.firestore {
         && incoming().updatedBy == request.auth.uid
         && canUpdateCalendarEvent(existing(), incoming());
       allow delete: if isVerifiedUser() && isValidId(eventId) && canDeleteCalendarEvent(existing());
+    }
+
+    function isValidAssignResponseDocId(id) {
+      return id is string && id.size() >= 5 && id.size() <= 200 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCalendarAssignResponse(data) {
+      return data.keys().hasAll([
+          'eventId', 'responseKey', 'picUpper', 'occurrenceDate', 'assignedRole',
+          'status', 'returnTime', 'cancelReason', 'updatedAt', 'updatedBy', 'updatedByEmail'
+        ])
+        && data.keys().hasOnly([
+          'eventId', 'responseKey', 'picUpper', 'occurrenceDate', 'assignedRole',
+          'status', 'returnTime', 'cancelReason', 'updatedAt', 'updatedBy', 'updatedByEmail'
+        ])
+        && isValidId(data.eventId)
+        && data.responseKey is string && data.responseKey.size() >= 1 && data.responseKey.size() <= 80
+        && data.picUpper is string && data.picUpper.size() >= 1 && data.picUpper.size() <= 60
+        && data.occurrenceDate is string && data.occurrenceDate.size() == 10 && data.occurrenceDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isOperationalRole(data.assignedRole)
+        && data.status is string && data.status in ['assigned', 'completed', 'cancelled']
+        && isValidCalendarReturnTime(data.returnTime)
+        && data.cancelReason is string && data.cancelReason.size() <= 200
+        && (data.responseKey == data.picUpper || data.responseKey == (data.picUpper + '|' + data.occurrenceDate))
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedByEmail is string && data.updatedByEmail.size() >= 5 && data.updatedByEmail.size() <= 120;
+    }
+
+    function canAccountViewAssignResponse(acc, data) {
+      let picUpper = accountPicFromData(acc);
+      let accRole = normalizedRoleFromAcc(acc);
+      return isAccountActive(acc) && (
+        accRole in ['admin', 'accounting']
+        || (isOperationalRole(accRole) && !(accRole in ['stock_accounting', 'gl']))
+        || (picUpper != '' && data.picUpper == picUpper)
+        || (isOperationalRole(accRole) && data.assignedRole == accRole)
+      );
+    }
+
+    function canViewAssignResponse(data) {
+      let path = accountDocPath();
+      return isBootstrappedAdmin()
+        || (exists(path) && canAccountViewAssignResponse(get(path).data, data))
+        || (hasActiveAccountInRegistry() && canAccountViewAssignResponse(registryAccountData(), data));
+    }
+
+    function canAccountWriteAssignResponse(acc, parentEvt, nextData, prevExists, prevStatus) {
+      let accRole = normalizedRoleFromAcc(acc);
+      let myPic = accountPicFromData(acc);
+      let expectedPic = ('assignScope' in parentEvt && parentEvt.assignScope == 'division')
+        ? myPic
+        : (('assignedPicUpper' in parentEvt && parentEvt.assignedPicUpper is string && parentEvt.assignedPicUpper.size() > 0)
+          ? parentEvt.assignedPicUpper
+          : myPic);
+      let isManager = accRole == 'admin'
+        || (
+          isAccountingManagedAssignData(parentEvt)
+          && (accRole == 'accounting' || (isOperationalRole(accRole) && !(accRole in ['stock_accounting', 'gl'])))
+        );
+      return isAccountActive(acc) && (
+        isManager
+        || (
+          (isAccountAssignedPic(acc, parentEvt) || isAccountDivisionMember(acc, parentEvt))
+          && (!('assignStatus' in parentEvt) || parentEvt.assignStatus != 'cancelled')
+          && (!prevExists || prevStatus == 'assigned')
+          && expectedPic != ''
+          && nextData.picUpper == expectedPic
+          && nextData.status in ['completed', 'cancelled']
+          && nextData.occurrenceDate >= parentEvt.date
+          && (nextData.status != 'completed' || nextData.occurrenceDate <= currentWibDateKey())
+          && isNotFutureAssignReturnTimeForDate(parentEvt, nextData.occurrenceDate, nextData.status, nextData.returnTime)
+        )
+      );
+    }
+
+    function canWriteCalendarAssignResponse(nextData, prevExists, prevStatus) {
+      let evtPath = /databases/$(database)/documents/calendarEvents/$(nextData.eventId);
+      let accPath = accountDocPath();
+      let hasAcc = exists(accPath);
+      return exists(evtPath) && (
+        isBootstrappedAdmin()
+        || (
+          (hasAcc || hasActiveAccountInRegistry())
+          && canAccountWriteAssignResponse(
+            hasAcc ? get(accPath).data : registryAccountData(),
+            get(evtPath).data,
+            nextData,
+            prevExists,
+            prevStatus
+          )
+        )
+      );
+    }
+
+    match /calendarAssignResponses/{responseId} {
+      allow get: if isVerifiedUser() && isValidAssignResponseDocId(responseId) && canViewAssignResponse(existing());
+      allow list: if isVerifiedUser() && canViewAssignResponse(resource.data);
+      allow create: if isVerifiedUser()
+        && isValidAssignResponseDocId(responseId)
+        && isValidCalendarAssignResponse(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedByEmail == request.auth.token.email.lower()
+        && canWriteCalendarAssignResponse(incoming(), false, '');
+      allow update: if isVerifiedUser()
+        && isValidAssignResponseDocId(responseId)
+        && isValidCalendarAssignResponse(incoming())
+        && incoming().eventId == existing().eventId
+        && incoming().responseKey == existing().responseKey
+        && incoming().picUpper == existing().picUpper
+        && incoming().occurrenceDate == existing().occurrenceDate
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedByEmail == request.auth.token.email.lower()
+        && canWriteCalendarAssignResponse(incoming(), true, existing().status);
+      allow delete: if isVerifiedUser() && isValidAssignResponseDocId(responseId) && isAccountingOrAdmin();
     }
 
     function isValidPersonalReminder(data) {
@@ -1613,24 +1663,55 @@ service cloud.firestore {
       );
     }
 
+    function isValidAppBranding(data) {
+      return data.keys().hasAll(['logoDataUrl', 'updatedAt', 'updatedBy', 'updatedByName'])
+        && data.keys().hasOnly(['logoDataUrl', 'updatedAt', 'updatedBy', 'updatedByName'])
+        && data.logoDataUrl is string
+        && (
+          data.logoDataUrl == ''
+          || (
+            data.logoDataUrl.size() >= 22
+            && data.logoDataUrl.size() <= 150000
+            && data.logoDataUrl[0:32].matches('^data:image/(png|jpeg|jpg|webp|gif);base64,.*')
+          )
+        )
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 80;
+    }
+
     match /appSettings/{settingId} {
       allow get: if isVerifiedUser()
-        && settingId == 'leaveApprovalFlow'
-        && hasActiveAccount();
+        && settingId in ['leaveApprovalFlow', 'branding']
+        && (hasActiveAccount() || isBootstrappedAdmin());
       allow list: if false;
       allow create: if isVerifiedUser()
-        && settingId == 'leaveApprovalFlow'
         && isAdmin()
-        && isValidLeaveApprovalFlow(incoming())
-        && incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser()
-        && settingId == 'leaveApprovalFlow'
-        && isAdmin()
-        && isValidLeaveApprovalFlow(incoming())
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'approverEmails', 'approverNames', 'updatedAt', 'updatedBy', 'updatedByName'
-        ]);
+        && (
+          (settingId == 'leaveApprovalFlow' && isValidLeaveApprovalFlow(incoming()))
+          || (settingId == 'branding' && isValidAppBranding(incoming()))
+        );
+      allow update: if isVerifiedUser()
+        && isAdmin()
+        && incoming().updatedAt == request.time
+        && (
+          (
+            settingId == 'leaveApprovalFlow'
+            && isValidLeaveApprovalFlow(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'approverEmails', 'approverNames', 'updatedAt', 'updatedBy', 'updatedByName'
+            ])
+          )
+          || (
+            settingId == 'branding'
+            && isValidAppBranding(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'logoDataUrl', 'updatedAt', 'updatedBy', 'updatedByName'
+            ])
+          )
+        );
       allow delete: if false;
     }
 

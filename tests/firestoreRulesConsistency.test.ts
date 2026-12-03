@@ -162,6 +162,7 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
       ['isValidRoleMonthlyWorkspace', 'RoleMonthlyWorkspace'],
       ['isValidInputLog', 'InputLog'],
       ['isValidCalendarEvent', 'CalendarEvent'],
+      ['isValidCalendarAssignResponse', 'CalendarAssignResponse'],
       ['isValidPersonalReminder', 'PersonalReminder'],
       ['isValidRecordCounter', 'RecordCounter'],
       ['isValidSavedRecord', 'SavedRecord'],
@@ -327,6 +328,26 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
       manageCreateCalls,
       1,
       'canCreateCalendarEvent must inline canAccountManageCalendarEvent only once'
+    );
+
+    assert.match(
+      rulesText,
+      /match \/calendarAssignResponses\/\{responseId\}/,
+      'Expected dedicated /calendarAssignResponses/{responseId} match block'
+    );
+    assert.ok(
+      !rulesText.includes('function isValidSingleOrRecurringPicResponseUpdate('),
+      'Embedded picResponses update validator should be removed from calendarEvents rules'
+    );
+    const canWriteRespFn = rulesText.slice(
+      rulesText.indexOf('function canWriteCalendarAssignResponse('),
+      rulesText.indexOf('match /calendarAssignResponses/{responseId}')
+    );
+    const writeRespCalls = (canWriteRespFn.match(/canAccountWriteAssignResponse\(/g) || []).length;
+    assert.equal(
+      writeRespCalls,
+      1,
+      'canWriteCalendarAssignResponse must inline canAccountWriteAssignResponse only once'
     );
   });
 });

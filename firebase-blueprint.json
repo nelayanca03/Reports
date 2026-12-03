@@ -1008,6 +1008,70 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CalendarAssignResponse": {
+      "title": "CalendarAssignResponse",
+      "description": "Dedicated per-PIC and per-occurrence response record for division and recurring calendar assigns",
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "responseKey": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "picUpper": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "occurrenceDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "assignedRole": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "status": {
+          "type": "string",
+          "enum": ["assigned", "completed", "cancelled"]
+        },
+        "returnTime": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "cancelReason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "required": [
+        "eventId",
+        "responseKey",
+        "picUpper",
+        "occurrenceDate",
+        "assignedRole",
+        "status",
+        "returnTime",
+        "cancelReason",
+        "updatedAt",
+        "updatedBy",
+        "updatedByEmail"
+      ]
     }
   },
   "firestore": {
@@ -1039,6 +1103,10 @@
       "schema": { "$ref": "#/entities/CalendarEvent" },
       "description": "Admin-managed PIC calendar assignments visible strictly to Admin and the assigned PIC"
     },
+    "/calendarAssignResponses/{responseId}": {
+      "schema": { "$ref": "#/entities/CalendarAssignResponse" },
+      "description": "Per-PIC and per-occurrence completion/cancellation responses for division and recurring calendar assigns"
+    },
     "/personalReminders/{reminderId}": {
       "schema": { "$ref": "#/entities/PersonalReminder" },
       "description": "Owner-only personal calendar reminders created by any active user"
@@ -1057,7 +1125,7 @@
     },
     "/appSettings/{settingId}": {
       "schema": { "$ref": "#/entities/LeaveApprovalFlow" },
-      "description": "Application settings including leaveApprovalFlow, readable by active accounts and writable only by Admin"
+      "description": "Application settings including leaveApprovalFlow and branding (website logoDataUrl), readable by active accounts and writable only by Admin"
     },
     "/leaveRequests/{requestId}": {
       "schema": { "$ref": "#/entities/LeaveRequest" },

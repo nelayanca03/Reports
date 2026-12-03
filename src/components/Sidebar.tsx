@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  Building2,
   Calendar,
   CalendarCheck,
   CalendarOff,
@@ -26,10 +27,11 @@ import {
   getOrderedOperationalRoles,
   getRoleDisplayLabel,
 } from '../utils/outletLogic';
-import { compressProfilePhotoFile, getProfileInitials } from '../utils/profilePhoto';
+import { compressAppLogoFile } from '../utils/profilePhoto';
 
 interface SidebarProps {
   account: AccountProfile;
+  appLogoDataUrl?: string;
   activeRoleId: OperationalRoleId;
   roleConfigs?: Record<OperationalRoleId, RoleConfig>;
   onChangeRoleId: (roleId: OperationalRoleId) => void;
@@ -41,7 +43,7 @@ interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onSignOut: () => void;
-  onUpdateOwnPhoto?: (photoDataUrl: string | null) => Promise<void>;
+  onUpdateAppLogo?: (logoDataUrl: string | null) => Promise<void>;
 }
 
 const OPERATIONAL_NAV: Array<{
@@ -68,6 +70,7 @@ const ADMIN_NAV: Array<{
 
 export function Sidebar({
   account,
+  appLogoDataUrl = '',
   activeRoleId,
   roleConfigs,
   onChangeRoleId,
@@ -79,41 +82,39 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
   onSignOut,
-  onUpdateOwnPhoto,
+  onUpdateAppLogo,
 }: SidebarProps) {
   const isAdmin = account.role === 'admin';
-  const photoInputRef = useRef<HTMLInputElement | null>(null);
-  const [photoBusy, setPhotoBusy] = useState(false);
-  const [photoError, setPhotoError] = useState<string | null>(null);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const [logoBusy, setLogoBusy] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
 
-  const initials = getProfileInitials(account.name, account.email);
-
-  const handlePhotoFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+  const handleLogoFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !onUpdateOwnPhoto) return;
-    setPhotoError(null);
-    setPhotoBusy(true);
+    if (!file || !onUpdateAppLogo) return;
+    setLogoError(null);
+    setLogoBusy(true);
     try {
-      const compressed = await compressProfilePhotoFile(file);
-      await onUpdateOwnPhoto(compressed);
+      const compressed = await compressAppLogoFile(file);
+      await onUpdateAppLogo(compressed);
     } catch (err) {
-      setPhotoError(err instanceof Error ? err.message : 'Gagal memperbarui foto profil.');
+      setLogoError(err instanceof Error ? err.message : 'Gagal memperbarui logo web.');
     } finally {
-      setPhotoBusy(false);
+      setLogoBusy(false);
     }
   };
 
-  const handleRemoveOwnPhoto = async () => {
-    if (!onUpdateOwnPhoto || !account.photoDataUrl || photoBusy) return;
-    setPhotoError(null);
-    setPhotoBusy(true);
+  const handleRemoveAppLogo = async () => {
+    if (!onUpdateAppLogo || !appLogoDataUrl || logoBusy) return;
+    setLogoError(null);
+    setLogoBusy(true);
     try {
-      await onUpdateOwnPhoto(null);
+      await onUpdateAppLogo(null);
     } catch (err) {
-      setPhotoError(err instanceof Error ? err.message : 'Gagal menghapus foto profil.');
+      setLogoError(err instanceof Error ? err.message : 'Gagal menghapus logo web.');
     } finally {
-      setPhotoBusy(false);
+      setLogoBusy(false);
     }
   };
 
@@ -124,38 +125,38 @@ export function Sidebar({
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
               <div className="relative shrink-0">
-                {account.photoDataUrl ? (
+                {appLogoDataUrl ? (
                   <img
-                    src={account.photoDataUrl}
-                    alt={`Foto profil ${account.name}`}
-                    className="h-10 w-10 rounded-full border border-slate-200 object-cover shadow-xs dark:border-slate-700"
+                    src={appLogoDataUrl}
+                    alt="Logo Update Harian Outlet"
+                    className="h-10 w-10 rounded-lg border border-slate-200 bg-white object-contain p-0.5 shadow-xs dark:border-slate-700 dark:bg-slate-800"
                   />
                 ) : (
                   <div
                     aria-hidden="true"
-                    className="flex h-10 w-10 items-center justify-center rounded-full border border-blue-200 bg-blue-50 text-xs font-bold text-blue-700 dark:border-blue-900 dark:bg-blue-950/70 dark:text-blue-300"
+                    className="flex h-10 w-10 items-center justify-center rounded-lg border border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900 dark:bg-blue-950/70 dark:text-blue-300"
                   >
-                    {initials}
+                    <Building2 className="h-5 w-5" />
                   </div>
                 )}
 
-                {isAdmin && onUpdateOwnPhoto && (
+                {isAdmin && onUpdateAppLogo && (
                   <>
                     <input
-                      ref={photoInputRef}
+                      ref={logoInputRef}
                       type="file"
                       accept="image/png,image/jpeg,image/webp,image/gif"
-                      onChange={handlePhotoFileChange}
+                      onChange={handleLogoFileChange}
                       className="hidden"
-                      aria-label="Unggah foto profil"
+                      aria-label="Unggah logo web"
                     />
                     <button
                       type="button"
-                      disabled={photoBusy}
-                      onClick={() => photoInputRef.current?.click()}
-                      title="Ubah foto profil (Admin)"
-                      aria-label="Ubah foto profil"
-                      className="absolute -right-1 -bottom-1 flex h-5 w-5 items-center justify-center rounded-full border border-white bg-blue-700 text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-50 dark:border-slate-900 dark:bg-blue-600 dark:hover:bg-blue-500"
+                      disabled={logoBusy}
+                      onClick={() => logoInputRef.current?.click()}
+                      title="Ubah logo web (hanya Admin — tampil untuk semua user)"
+                      aria-label="Ubah logo web"
+                      className="absolute -right-1.5 -bottom-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-white bg-blue-700 text-white shadow-xs transition-colors hover:bg-blue-800 disabled:opacity-50 dark:border-slate-900 dark:bg-blue-600 dark:hover:bg-blue-500"
                     >
                       <Camera className="h-2.5 w-2.5" />
                     </button>
@@ -167,21 +168,36 @@ export function Sidebar({
                 <div className="truncate text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100">
                   Update Harian Outlet
                 </div>
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  <span className="truncate font-medium">{account.name}</span>
-                  {isAdmin && onUpdateOwnPhoto && account.photoDataUrl && (
+                {isAdmin && onUpdateAppLogo && (
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                     <button
                       type="button"
-                      disabled={photoBusy}
-                      onClick={handleRemoveOwnPhoto}
-                      title="Hapus foto profil"
-                      aria-label="Hapus foto profil"
-                      className="shrink-0 text-slate-400 transition-colors hover:text-red-600 disabled:opacity-50 dark:hover:text-red-400"
+                      disabled={logoBusy}
+                      onClick={() => logoInputRef.current?.click()}
+                      className="font-medium text-blue-700 hover:underline disabled:opacity-50 dark:text-blue-400"
                     >
-                      <Trash2 className="h-3 w-3" />
+                      {logoBusy ? 'Mengunggah...' : appLogoDataUrl ? 'Ganti Logo' : 'Upload Logo'}
                     </button>
-                  )}
-                </div>
+                    {appLogoDataUrl && (
+                      <>
+                        <span aria-hidden="true" className="opacity-40">
+                          ·
+                        </span>
+                        <button
+                          type="button"
+                          disabled={logoBusy}
+                          onClick={handleRemoveAppLogo}
+                          title="Hapus logo web"
+                          aria-label="Hapus logo web"
+                          className="inline-flex items-center gap-0.5 text-slate-400 transition-colors hover:text-red-600 disabled:opacity-50 dark:hover:text-red-400"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>Hapus</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -194,8 +210,8 @@ export function Sidebar({
               <X className="h-5 w-5" />
             </button>
           </div>
-          {photoError && (
-            <p className="mt-1.5 text-[11px] text-red-600 dark:text-red-400">{photoError}</p>
+          {logoError && (
+            <p className="mt-1.5 text-[11px] text-red-600 dark:text-red-400">{logoError}</p>
           )}
         </div>
 

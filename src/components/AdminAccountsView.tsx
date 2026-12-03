@@ -1,5 +1,5 @@
-import { Camera, CheckCircle2, Edit3, Plus, Trash2, XCircle } from 'lucide-react';
-import { ChangeEvent, FormEvent, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, Edit3, Plus, Trash2, XCircle } from 'lucide-react';
+import { FormEvent, useMemo, useState } from 'react';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../firebase';
 import { AccountProfile, AccountRole, OperationalRoleId, RecordPrefix, RoleConfig } from '../types/outlet';
 import {
@@ -11,7 +11,6 @@ import {
   normalizeRecordPrefix,
   todayIso,
 } from '../utils/outletLogic';
-import { compressProfilePhotoFile, getProfileInitials } from '../utils/profilePhoto';
 import { ConfirmModal } from './ConfirmModal';
 
 interface AdminAccountsViewProps {
@@ -68,16 +67,11 @@ export function AdminAccountsView({
   const [role, setRole] = useState<AccountRole>('stock_accounting');
   const [refPrefix, setRefPrefix] = useState<RecordPrefix>(accPrefix);
   const [customPrefixMode, setCustomPrefixMode] = useState(false);
-  const [photoDataUrl, setPhotoDataUrl] = useState<string>('');
-  const [photoChanged, setPhotoChanged] = useState(false);
-  const [photoBusy, setPhotoBusy] = useState(false);
-  const [photoError, setPhotoError] = useState<string | null>(null);
   const [active, setActive] = useState(true);
   const [editingEmail, setEditingEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<AccountProfile | null>(null);
-  const photoFileRef = useRef<HTMLInputElement | null>(null);
 
   const normalizedRefPrefix = normalizeRecordPrefix(refPrefix);
   const isAccountingPrefixValid = role !== 'accounting' || isValidRecordPrefix(normalizedRefPrefix);
@@ -88,28 +82,8 @@ export function AdminAccountsView({
     setRole('stock_accounting');
     setRefPrefix(accPrefix);
     setCustomPrefixMode(false);
-    setPhotoDataUrl('');
-    setPhotoChanged(false);
-    setPhotoError(null);
     setActive(true);
     setEditingEmail(null);
-  };
-
-  const handlePhotoFileSelected = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setPhotoError(null);
-    setPhotoBusy(true);
-    try {
-      const compressed = await compressProfilePhotoFile(file);
-      setPhotoDataUrl(compressed);
-      setPhotoChanged(true);
-    } catch (err) {
-      setPhotoError(err instanceof Error ? err.message : 'Gagal memproses foto profil.');
-    } finally {
-      setPhotoBusy(false);
-    }
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -135,9 +109,6 @@ export function AdminAccountsView({
         role: effectiveRole,
         picName: effectiveRole === 'admin' ? '' : cleanName,
         ...(effectiveRole === 'accounting' ? { refPrefix: normalizedRefPrefix } : {}),
-        ...(photoChanged || !editingEmail
-          ? { photoDataUrl: photoDataUrl || null }
-          : {}),
         active: cleanEmail === BOOTSTRAPPED_ADMIN_EMAIL ? true : active,
       });
       setFeedback(
@@ -161,9 +132,6 @@ export function AdminAccountsView({
     setRole(acc.role);
     setRefPrefix(resolvedPrefix);
     setCustomPrefixMode(acc.role === 'accounting' && !matchesPreset);
-    setPhotoDataUrl(acc.photoDataUrl || '');
-    setPhotoChanged(false);
-    setPhotoError(null);
     setActive(acc.active);
     setFeedback(null);
   };
@@ -397,79 +365,12 @@ export function AdminAccountsView({
           <div className="flex items-end lg:col-span-2">
             <button
               type="submit"
-              disabled={busy || photoBusy || !email.trim() || !name.trim() || !isAccountingPrefixValid}
+              disabled={busy || !email.trim() || !name.trim() || !isAccountingPrefixValid}
               className="flex min-h-[42px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
             >
               <Plus className="h-4 w-4 shrink-0" />
               <span>{editingEmail ? 'Simpan' : 'Tambah User'}</span>
             </button>
-          </div>
-
-          <div className="sm:col-span-2 lg:col-span-12">
-            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/40">
-              {photoDataUrl ? (
-                <img
-                  src={photoDataUrl}
-                  alt="Preview foto profil"
-                  className="h-11 w-11 shrink-0 rounded-full border border-slate-200 object-cover dark:border-slate-700"
-                />
-              ) : (
-                <div
-                  aria-hidden="true"
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-blue-200 bg-blue-50 text-xs font-bold text-blue-700 dark:border-blue-900 dark:bg-blue-950/70 dark:text-blue-300"
-                >
-                  {getProfileInitials(name, email)}
-                </div>
-              )}
-
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                  Foto Profil User (Tampil di Kiri Atas)
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Hanya Admin yang dapat mengubah foto profil user. Format PNG/JPG/WEBP, otomatis dikompresi persegi.
-                </p>
-                {photoError && (
-                  <p className="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">
-                    {photoError}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  ref={photoFileRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
-                  onChange={handlePhotoFileSelected}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={busy || photoBusy}
-                  onClick={() => photoFileRef.current?.click()}
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                >
-                  <Camera className="h-3.5 w-3.5" />
-                  <span>{photoBusy ? 'Memproses...' : photoDataUrl ? 'Ganti Foto' : 'Pilih Foto'}</span>
-                </button>
-                {photoDataUrl && (
-                  <button
-                    type="button"
-                    disabled={busy || photoBusy}
-                    onClick={() => {
-                      setPhotoDataUrl('');
-                      setPhotoChanged(true);
-                      setPhotoError(null);
-                    }}
-                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:bg-slate-800 dark:text-red-400 dark:hover:bg-red-950/40"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>Hapus Foto</span>
-                  </button>
-                )}
-              </div>
-            </div>
           </div>
         </form>
       </section>
@@ -513,23 +414,7 @@ export function AdminAccountsView({
                       className="transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
                     >
                       <td className="px-5 py-3.5 font-semibold text-slate-900 dark:text-slate-100">
-                        <div className="flex items-center gap-2.5">
-                          {acc.photoDataUrl ? (
-                            <img
-                              src={acc.photoDataUrl}
-                              alt={`Foto profil ${acc.name}`}
-                              className="h-8 w-8 shrink-0 rounded-full border border-slate-200 object-cover dark:border-slate-700"
-                            />
-                          ) : (
-                            <div
-                              aria-hidden="true"
-                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-blue-200 bg-blue-50 text-[11px] font-bold text-blue-700 dark:border-blue-900 dark:bg-blue-950/70 dark:text-blue-300"
-                            >
-                              {getProfileInitials(acc.name, acc.email)}
-                            </div>
-                          )}
-                          <span>{acc.name}</span>
-                        </div>
+                        {acc.name}
                       </td>
                       <td className="px-4 py-3.5 font-mono text-xs text-slate-600 dark:text-slate-300">
                         {acc.email}

@@ -117,6 +117,7 @@ export default function App() {
     calendarBanners,
     savedRecords,
     leaveApprovalFlow,
+    appLogoDataUrl,
     leaveRequests,
     isLeaveApprover,
     firebaseStorage,
@@ -133,6 +134,7 @@ export default function App() {
     deleteCustomRole,
     saveMasterOutletsAllRoles,
     saveLeaveApprovalFlow,
+    saveAppLogo,
     saveOpenUntilMonthAllRoles,
     togglePastMonthAllRoles,
     togglePeriodStatusAllRoles,
@@ -140,7 +142,6 @@ export default function App() {
     saveDayAdjustmentsBatch,
     deleteDayAdjustmentAllRoles,
     saveAccount,
-    updateAccountProfilePhoto,
     deleteAccount,
     importWorkspaceData,
     resetRoleWorkspace,
@@ -577,6 +578,7 @@ export default function App() {
       />
       <Sidebar
         account={currentAccount}
+        appLogoDataUrl={appLogoDataUrl}
         activeRoleId={activeRoleId}
         roleConfigs={roleConfigs}
         onChangeRoleId={(rId) => {
@@ -592,17 +594,13 @@ export default function App() {
         pendingLeaveCount={pendingLeaveApprovalCount}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
-        onUpdateOwnPhoto={
-          isAdmin
-            ? (photoDataUrl) => updateAccountProfilePhoto(currentAccount.email, photoDataUrl)
-            : undefined
-        }
+        onUpdateAppLogo={isAdmin ? saveAppLogo : undefined}
         onSignOut={signOutUser}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
-          account={currentAccount}
+          appLogoDataUrl={appLogoDataUrl}
           activeView={safeActiveView}
           roleLabel={activeConfig.label}
           isAdmin={isAdmin}
