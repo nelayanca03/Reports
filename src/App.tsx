@@ -449,16 +449,19 @@ export default function App() {
     ? leaveRequests.filter((r) => r.status === 'pending').length
     : 0;
   const visitWorkspacesForViewer = isAdmin ? allWorkspaces : { [activeRoleId]: store };
-  const pendingAssignNotifications = sortAssignNotificationItems([
-    ...(isAdmin
-      ? getAdminOverdueReturnTimeNotifications(calendarEvents, roleConfigs, managedAccounts)
-      : getPendingAssignNotificationItems(calendarEvents, currentAccount, firebaseUser?.uid)),
-    ...getPendingManualVisitReturnNotifications(
-      visitWorkspacesForViewer,
-      roleConfigs,
-      currentAccount
-    ),
-  ]);
+  const pendingAssignNotifications = sortAssignNotificationItems(
+    [
+      ...(isAdmin
+        ? getAdminOverdueReturnTimeNotifications(calendarEvents, roleConfigs, managedAccounts)
+        : getPendingAssignNotificationItems(calendarEvents, currentAccount, firebaseUser?.uid)),
+      ...getPendingManualVisitReturnNotifications(
+        visitWorkspacesForViewer,
+        roleConfigs,
+        currentAccount
+      ),
+    ],
+    { isAdmin }
+  );
 
   const handleChangePerson = (person: string) => {
     setSelectedPerson(person);

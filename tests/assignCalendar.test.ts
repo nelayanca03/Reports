@@ -42,6 +42,7 @@ import {
   isAssignUiHiddenForRole,
   mergeAssignsIntoVisitMap,
   resolveAllAssignablePics,
+  sortAssignNotificationItems,
   validateAssignReturnTimeTiming,
 } from '../src/utils/outletLogic';
 
@@ -1088,9 +1089,9 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
       },
     };
 
-    // Peter sees 2 manual visit notifications on 2026-11-26:
-    // 1) Overdue 2026-11-24 (locked: canDismiss = false)
-    // 2) Same-day 2026-11-26 (dismissible during today: canDismiss = true)
+    // Peter sees 2 manual visit notifications on 2026-11-26 sorted closest to today -> oldest:
+    // 1) Same-day 2026-11-26 (0 days from today)
+    // 2) Overdue 2026-11-24 (2 days from today)
     // Completed entry, assign-linked entry, and Habel's entry are excluded.
     const peterNotifs = getPendingManualVisitReturnNotifications(
       { stock_accounting: saStore },
@@ -1100,14 +1101,14 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     );
     assert.equal(peterNotifs.length, 2);
     assert.equal(peterNotifs[0].source, 'manual_visit');
-    assert.equal(peterNotifs[0].occurrenceDate, '2026-11-24');
-    assert.equal(peterNotifs[0].canDismiss, false);
-    assert.equal(peterNotifs[0].manualVisit?.entryId, 'v_past_open');
+    assert.equal(peterNotifs[0].occurrenceDate, '2026-11-26');
+    assert.equal(peterNotifs[0].canDismiss, true);
+    assert.equal(peterNotifs[0].manualVisit?.entryId, 'v_today_open');
 
     assert.equal(peterNotifs[1].source, 'manual_visit');
-    assert.equal(peterNotifs[1].occurrenceDate, '2026-11-26');
-    assert.equal(peterNotifs[1].canDismiss, true);
-    assert.equal(peterNotifs[1].manualVisit?.entryId, 'v_today_open');
+    assert.equal(peterNotifs[1].occurrenceDate, '2026-11-24');
+    assert.equal(peterNotifs[1].canDismiss, false);
+    assert.equal(peterNotifs[1].manualVisit?.entryId, 'v_past_open');
 
     // Admin sees overdue manual visits across PICs (Habel Nov 25 & Peter Nov 24), excluding same-day Nov 26
     const adminNotifs = getPendingManualVisitReturnNotifications(
@@ -1127,6 +1128,108 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
         { date: '2026-11-25', pic: 'HABEL', pendingPics: ['HABEL'] },
         { date: '2026-11-24', pic: 'PETER', pendingPics: ['PETER'] },
       ]
+    );
+  });
+
+  it('sorts user notifications with Isi Jam Pulang on top then closest-to-today to furthest/oldest while keeping Admin sorting unchanged', () => {
+    const today = '2026-12-04';
+    const events: CalendarEvent[] = [
+      makeAssign({
+        id: 'future_far',
+        date: '2026-12-20',
+        startTime: '09:00',
+        createdAtIso: '2026-12-04T12:00:00.000Z',
+      }),
+      makeAssign({
+        id: 'overdue_oldest',
+        date: '2026-11-25',
+        startTime: '09:00',
+        createdAtIso: '2026-12-04T11:00:00.000Z',
+      }),
+      makeAssign({
+        id: 'today_afternoon',
+        date: '2026-12-04',
+        startTime: '14:00',
+        createdAtIso: '2026-12-04T10:00:00.000Z',
+      }),
+      makeAssign({
+        id: 'today_morning',
+        date: '2026-12-04',
+        startTime: '09:00',
+        createdAtIso: '2026-12-01T08:00:00.000Z',
+      }),
+      makeAssign({
+        id: 'overdue_yesterday',
+        date: '2026-12-03',
+        startTime: '10:00',
+        createdAtIso: '2026-12-01T07:00:00.000Z',
+      }),
+      makeAssign({
+        id: 'future_tomorrow',
+        date: '2026-12-05',
+        startTime: '09:00',
+        createdAtIso: '2026-12-02T09:00:00.000Z',
+      }),
+    ];
+
+    const saStore: OutletStoreState = {
+      start: '2026-12-01',
+      ent: {},
+      visit: {
+        'PETER|2026-12-04': {
+          ok: true,
+          outlet: 'DLS',
+          f: '11:00',
+          t: '',
+          n: 'KUNJUNGAN HARI INI',
+          entries: [{ id: 'v_today', outlet: 'DLS', f: '11:00', t: '', n: 'KUNJUNGAN HARI INI' }],
+        },
+      },
+    };
+    const roleConfigsWithOutlets = {
+      ...DEFAULT_ROLE_CONFIGS,
+      stock_accounting: {
+        ...DEFAULT_ROLE_CONFIGS.stock_accounting,
+        outlets: [{ person: 'PETER', code: 'DLS' }],
+      },
+    };
+
+    const userCombined = sortAssignNotificationItems(
+      [
+        ...getPendingAssignNotificationItems(events, peterAcc, 'uid_peter', today),
+        ...getPendingManualVisitReturnNotifications(
+          { stock_accounting: saStore },
+          roleConfigsWithOutlets,
+          peterAcc,
+          today
+        ),
+      ],
+      { todayOverride: today, isAdmin: false }
+    );
+
+    assert.deepEqual(
+      userCombined.map((item) => item.event.id),
+      [
+        // Group 1: Isi Jam Pulang — closest to today (Dec 4 -> Dec 3 -> Nov 25)
+        'manual_visit_stock_accounting_PETER_2026-12-04_v_today',
+        'overdue_yesterday',
+        'overdue_oldest',
+        // Group 2: Penugasan Baru — closest to today (Dec 4 09:00 -> Dec 4 14:00 -> Dec 5 -> Dec 20)
+        'today_morning',
+        'today_afternoon',
+        'future_tomorrow',
+        'future_far',
+      ]
+    );
+
+    // Admin mode preserves existing createdAtIso-based sorting within rank
+    const adminSorted = sortAssignNotificationItems(
+      getAdminOverdueReturnTimeNotifications(events, roleConfigsWithOutlets, [peterAcc], today),
+      { todayOverride: today, isAdmin: true }
+    );
+    assert.deepEqual(
+      adminSorted.map((item) => item.event.id),
+      ['overdue_oldest', 'overdue_yesterday']
     );
   });
 });

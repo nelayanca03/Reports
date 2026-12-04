@@ -99,7 +99,7 @@ export function AssignNotificationBanner({
     ? 'User belum menginput jam pulang · Dapat diperkecil atau ditutup sementara'
     : hasIsiJamPulang
       ? 'Notifikasi isi jam pulang tidak dapat diperkecil atau ditutup sampai Anda mengisi jam pulang'
-      : 'Diurutkan dari terbaru · Dapat ditutup sementara selama tanggal belum terlewat';
+      : 'Diurutkan dari terdekat dengan hari ini · Dapat ditutup sementara selama tanggal belum terlewat';
 
   if (effectiveIsMinimized) {
     return (

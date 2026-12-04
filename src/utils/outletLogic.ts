@@ -3322,24 +3322,68 @@ export interface AssignNotificationItem {
   groupedDivisions?: OperationalRoleId[];
 }
 
+export interface SortAssignNotificationsOptions {
+  todayOverride?: string;
+  isAdmin?: boolean;
+}
+
 export function sortAssignNotificationItems(
-  items: AssignNotificationItem[]
+  items: AssignNotificationItem[],
+  options?: SortAssignNotificationsOptions
 ): AssignNotificationItem[] {
+  if (options?.isAdmin) {
+    return [...items].sort((a, b) => {
+      const rank = (item: AssignNotificationItem) => {
+        if (item.category === 'isi_jam_pulang' && !item.canDismiss) return 0;
+        if (item.category === 'isi_jam_pulang') return 1;
+        return 2;
+      };
+      const catDiff = rank(a) - rank(b);
+      if (catDiff !== 0) return catDiff;
+      const aTime =
+        a.event.createdAtIso || `${a.occurrenceDate}T${a.event.startTime || '00:00'}:00.000Z`;
+      const bTime =
+        b.event.createdAtIso || `${b.occurrenceDate}T${b.event.startTime || '00:00'}:00.000Z`;
+      return (
+        bTime.localeCompare(aTime) ||
+        b.occurrenceDate.localeCompare(a.occurrenceDate) ||
+        b.event.id.localeCompare(a.event.id) ||
+        a.key.localeCompare(b.key)
+      );
+    });
+  }
+
+  const todayWib = options?.todayOverride || todayIso();
+  const getGroupRank = (item: AssignNotificationItem) =>
+    item.category === 'isi_jam_pulang' ? 0 : 1;
+  const getDayDistance = (isoDate: string) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(isoDate)
+      ? Math.abs(diffDays(isoDate, todayWib))
+      : Number.MAX_SAFE_INTEGER;
+
   return [...items].sort((a, b) => {
-    const rank = (item: AssignNotificationItem) => {
-      if (item.category === 'isi_jam_pulang' && !item.canDismiss) return 0;
-      if (item.category === 'isi_jam_pulang') return 1;
-      return 2;
-    };
-    const catDiff = rank(a) - rank(b);
-    if (catDiff !== 0) return catDiff;
-    const aTime =
-      a.event.createdAtIso || `${a.occurrenceDate}T${a.event.startTime || '00:00'}:00.000Z`;
-    const bTime =
-      b.event.createdAtIso || `${b.occurrenceDate}T${b.event.startTime || '00:00'}:00.000Z`;
+    const groupDiff = getGroupRank(a) - getGroupRank(b);
+    if (groupDiff !== 0) return groupDiff;
+
+    const distDiff = getDayDistance(a.occurrenceDate) - getDayDistance(b.occurrenceDate);
+    if (distDiff !== 0) return distDiff;
+
+    if (a.occurrenceDate !== b.occurrenceDate) {
+      return b.occurrenceDate.localeCompare(a.occurrenceDate);
+    }
+
+    const aStart = a.event.startTime || '00:00';
+    const bStart = b.event.startTime || '00:00';
+    const startDiff =
+      a.occurrenceDate < todayWib
+        ? bStart.localeCompare(aStart)
+        : aStart.localeCompare(bStart);
+    if (startDiff !== 0) return startDiff;
+
+    const aCreated = a.event.createdAtIso || `${a.occurrenceDate}T${aStart}:00.000Z`;
+    const bCreated = b.event.createdAtIso || `${b.occurrenceDate}T${bStart}:00.000Z`;
     return (
-      bTime.localeCompare(aTime) ||
-      b.occurrenceDate.localeCompare(a.occurrenceDate) ||
+      bCreated.localeCompare(aCreated) ||
       b.event.id.localeCompare(a.event.id) ||
       a.key.localeCompare(b.key)
     );
@@ -3446,7 +3490,7 @@ export function getPendingAssignNotificationItems(
     }
   }
 
-  return sortAssignNotificationItems(items);
+  return sortAssignNotificationItems(items, { todayOverride: todayWib, isAdmin: false });
 }
 
 export function getPendingManualVisitReturnNotifications(
@@ -3547,7 +3591,7 @@ export function getPendingManualVisitReturnNotifications(
     }
   }
 
-  return sortAssignNotificationItems(items);
+  return sortAssignNotificationItems(items, { todayOverride: todayWib, isAdmin });
 }
 
 export function getAdminOverdueReturnTimeNotifications(
