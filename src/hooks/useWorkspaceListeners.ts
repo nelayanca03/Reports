@@ -4,6 +4,7 @@ import {
   doc,
   getCountFromServer,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -12,12 +13,13 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { OperationType, auth, db, handleFirestoreError } from '../firebase';
 import {
   AccountProfile,
   AccountRole,
   AdminResetSecurityRecord,
+  AppView,
   CalendarAssignStatus,
   CalendarBannerMedia,
   CalendarEvent,
@@ -128,6 +130,7 @@ interface UseWorkspaceListenersParams {
   currentAccount: AccountProfile | null;
   effectiveRoleId: OperationalRoleId;
   activeMonth: string;
+  activeView: AppView;
   selectableMonths: string[];
   roleConfigs: Record<OperationalRoleId, RoleConfig>;
   setRoleConfigs: React.Dispatch<React.SetStateAction<Record<OperationalRoleId, RoleConfig>>>;
@@ -138,6 +141,7 @@ export function useWorkspaceListeners({
   currentAccount,
   effectiveRoleId,
   activeMonth,
+  activeView,
   selectableMonths,
   roleConfigs,
   setRoleConfigs,
@@ -158,7 +162,12 @@ export function useWorkspaceListeners({
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
   const [adminWorkspaceBytes, setAdminWorkspaceBytes] = useState<Record<string, number>>({});
   const [adminMonthlySlices, setAdminMonthlySlices] = useState<Record<string, WorkspaceSlice>>({});
+  const loadedPrevMonthlyDocsRef = useRef<Set<string>>(new Set());
   const loadedAdminMonthlyDocsRef = useRef<Set<string>>(new Set());
+  const loadedBannersRef = useRef<boolean>(false);
+  const loadedRemindersRef = useRef<boolean>(false);
+  const loadedResetSecurityRef = useRef<boolean>(false);
+  const [monthlyRefreshSeq, setMonthlyRefreshSeq] = useState<number>(0);
   const [totalInputLogCount, setTotalInputLogCount] = useState<number>(0);
 
   const roleIdsKey = useMemo(() => getOrderedRoleIds(roleConfigs).join(','), [roleConfigs]);
@@ -167,8 +176,24 @@ export function useWorkspaceListeners({
     [roleIdsKey]
   );
 
-  // Listen to roleConfigs (collection for Admin/Accounting to discover custom roles live; single doc for regular users)
+  // Reset one-time cache refs when user signs out or switches account
+  const currentAccountId = currentAccount?.id || '';
   useEffect(() => {
+    loadedPrevMonthlyDocsRef.current.clear();
+    loadedAdminMonthlyDocsRef.current.clear();
+    loadedBannersRef.current = false;
+    loadedRemindersRef.current = false;
+    loadedResetSecurityRef.current = false;
+  }, [authStatus, currentAccountId]);
+
+  const refreshMonthlySlices = useCallback(() => {
+    loadedPrevMonthlyDocsRef.current.clear();
+    loadedAdminMonthlyDocsRef.current.clear();
+    setMonthlyRefreshSeq((seq) => seq + 1);
+  }, []);
+
+  // Fetch roleConfigs on demand (rarely changes — one-time getDocs/getDoc instead of live onSnapshot)
+  const refreshRoleConfigs = useCallback(async () => {
     if (authStatus !== 'ready' || !currentAccount) return;
 
     const parseRoleConfigDoc = (
@@ -230,99 +255,134 @@ export function useWorkspaceListeners({
 
     if (canListAllRoleConfigs) {
       const syncOutlets = currentAccount.role === 'admin';
-      const unsubAllCfgs = onSnapshot(
-        query(collection(db, 'roleConfigs'), limit(40)),
-        (snap) => {
-          const nextMap: Record<OperationalRoleId, RoleConfig> = { ...DEFAULT_ROLE_CONFIGS };
-          for (const docSnap of snap.docs) {
-            const rId = docSnap.id;
-            if (!isValidRoleId(rId)) continue;
-            nextMap[rId] = parseRoleConfigDoc(
-              rId,
-              docSnap.data() as Record<string, unknown>,
-              syncOutlets
-            );
-          }
-          setRoleConfigs(nextMap);
-        },
-        (error) => handleFirestoreError(error, OperationType.LIST, 'roleConfigs')
-      );
-      return () => {
-        unsubAllCfgs();
-      };
+      try {
+        const snap = await getDocs(query(collection(db, 'roleConfigs'), limit(40)));
+        const nextMap: Record<OperationalRoleId, RoleConfig> = { ...DEFAULT_ROLE_CONFIGS };
+        for (const docSnap of snap.docs) {
+          const rId = docSnap.id;
+          if (!isValidRoleId(rId)) continue;
+          nextMap[rId] = parseRoleConfigDoc(
+            rId,
+            docSnap.data() as Record<string, unknown>,
+            syncOutlets
+          );
+        }
+        setRoleConfigs(nextMap);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.LIST, 'roleConfigs');
+      }
+      return;
     }
 
     const targetRole: OperationalRoleId = currentAccount.role;
     const cfgPath = `roleConfigs/${targetRole}`;
-    const unsubCfg = onSnapshot(
-      doc(db, 'roleConfigs', targetRole),
-      (snap) => {
-        if (snap.exists()) {
-          const parsed = parseRoleConfigDoc(
-            targetRole,
-            snap.data() as Record<string, unknown>,
-            false
-          );
-          setRoleConfigs((prev) => ({ ...prev, [targetRole]: parsed }));
-        } else {
-          const fallback =
-            (isBuiltInRoleId(targetRole) ? DEFAULT_ROLE_CONFIGS[targetRole] : undefined) ||
-            createDefaultCustomRoleConfig({
-              roleId: targetRole,
-              label: getRoleDisplayLabel(targetRole),
-              refPrefix: getRoleRefPrefix(targetRole),
-            });
-          setRoleConfigs((prev) => ({ ...prev, [targetRole]: fallback }));
-        }
-      },
-      (error) => handleFirestoreError(error, OperationType.GET, cfgPath)
-    );
-
-    return () => {
-      unsubCfg();
-    };
+    try {
+      const snap = await getDoc(doc(db, 'roleConfigs', targetRole));
+      if (snap.exists()) {
+        const parsed = parseRoleConfigDoc(
+          targetRole,
+          snap.data() as Record<string, unknown>,
+          false
+        );
+        setRoleConfigs((prev) => ({ ...prev, [targetRole]: parsed }));
+      } else {
+        const fallback =
+          (isBuiltInRoleId(targetRole) ? DEFAULT_ROLE_CONFIGS[targetRole] : undefined) ||
+          createDefaultCustomRoleConfig({
+            roleId: targetRole,
+            label: getRoleDisplayLabel(targetRole),
+            refPrefix: getRoleRefPrefix(targetRole),
+          });
+        setRoleConfigs((prev) => ({ ...prev, [targetRole]: fallback }));
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, cfgPath);
+    }
   }, [authStatus, currentAccount, setRoleConfigs]);
 
-  // Listen to active role monthly workspaces (prevMonth + activeMonth)
+  useEffect(() => {
+    if (authStatus !== 'ready' || !currentAccount) return;
+    void refreshRoleConfigs();
+  }, [authStatus, currentAccount, refreshRoleConfigs]);
+
+  // Listen live to active role's activeMonth only; fetch prevMonth once via getDoc (cached per session)
   useEffect(() => {
     if (authStatus !== 'ready' || !currentAccount) return;
 
+    let cancelled = false;
     const targetRole: OperationalRoleId =
       currentAccount.role === 'admin' ? effectiveRoleId : currentAccount.role;
+    const isAdminViewer = currentAccount.role === 'admin';
     const prevMonth = shiftMonthKey(activeMonth, -1);
 
-    const monthsToListen = prevMonth === activeMonth ? [activeMonth] : [prevMonth, activeMonth];
-    const unsubMonths = monthsToListen.map((mKey) => {
-      const docId = `${targetRole}_${mKey}`;
-      const mPath = `roleMonthlyWorkspaces/${docId}`;
-      return onSnapshot(
-        doc(db, 'roleMonthlyWorkspaces', docId),
-        (snap) => {
-          const nextSlice: WorkspaceSlice = snap.exists()
-            ? {
-                ent: (snap.data().ent as OutletStoreState['ent']) || {},
-                visit: (snap.data().visit as OutletStoreState['visit']) || {},
-              }
-            : EMPTY_SLICE;
-          setMonthlySlices((prev) => ({ ...prev, [docId]: nextSlice }));
-        },
-        (error) => handleFirestoreError(error, OperationType.GET, mPath)
-      );
-    });
+    const activeDocId = `${targetRole}_${activeMonth}`;
+    const activePath = `roleMonthlyWorkspaces/${activeDocId}`;
+    const unsubActive = onSnapshot(
+      doc(db, 'roleMonthlyWorkspaces', activeDocId),
+      (snap) => {
+        const rawData = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+        const nextSlice: WorkspaceSlice = rawData
+          ? {
+              ent: (rawData.ent as OutletStoreState['ent']) || {},
+              visit: (rawData.visit as OutletStoreState['visit']) || {},
+            }
+          : EMPTY_SLICE;
+        setMonthlySlices((prev) => ({ ...prev, [activeDocId]: nextSlice }));
+        if (isAdminViewer) {
+          const bytes = rawData ? estimateFirestoreDocBytes(activePath, rawData) : 0;
+          setAdminWorkspaceBytes((prev) =>
+            prev[activeDocId] === bytes ? prev : { ...prev, [activeDocId]: bytes }
+          );
+          setAdminMonthlySlices((prev) => ({ ...prev, [activeDocId]: nextSlice }));
+        }
+      },
+      (error) => handleFirestoreError(error, OperationType.GET, activePath)
+    );
+
+    if (prevMonth !== activeMonth) {
+      const prevDocId = `${targetRole}_${prevMonth}`;
+      const prevPath = `roleMonthlyWorkspaces/${prevDocId}`;
+      if (!loadedPrevMonthlyDocsRef.current.has(prevDocId)) {
+        void getDoc(doc(db, 'roleMonthlyWorkspaces', prevDocId))
+          .then((snap) => {
+            if (cancelled) return;
+            loadedPrevMonthlyDocsRef.current.add(prevDocId);
+            const rawData = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+            const nextSlice: WorkspaceSlice = rawData
+              ? {
+                  ent: (rawData.ent as OutletStoreState['ent']) || {},
+                  visit: (rawData.visit as OutletStoreState['visit']) || {},
+                }
+              : EMPTY_SLICE;
+            setMonthlySlices((prev) => ({ ...prev, [prevDocId]: nextSlice }));
+            if (isAdminViewer) {
+              loadedAdminMonthlyDocsRef.current.add(prevDocId);
+              const bytes = rawData ? estimateFirestoreDocBytes(prevPath, rawData) : 0;
+              setAdminWorkspaceBytes((prev) =>
+                prev[prevDocId] === bytes ? prev : { ...prev, [prevDocId]: bytes }
+              );
+              setAdminMonthlySlices((prev) => ({ ...prev, [prevDocId]: nextSlice }));
+            }
+          })
+          .catch((error) => {
+            loadedPrevMonthlyDocsRef.current.delete(prevDocId);
+            handleFirestoreError(error, OperationType.GET, prevPath);
+          });
+      }
+    }
 
     return () => {
-      unsubMonths.forEach((u) => u());
+      cancelled = true;
+      unsubActive();
     };
-  }, [authStatus, currentAccount, effectiveRoleId, activeMonth]);
+  }, [authStatus, currentAccount, effectiveRoleId, activeMonth, monthlyRefreshSeq]);
 
-  // Listen to calendarEvents, personalReminders, savedRecords, and calendarMedia
+  // Listen to calendarEvents and calendarAssignResponses
   useEffect(() => {
     if (authStatus !== 'ready' || !currentAccount) return;
 
     const unsubs: Array<() => void> = [];
 
-    const canAccessAllRecords =
-      currentAccount.role === 'admin' || currentAccount.role === 'accounting';
     const isAdminViewer = canAccountManageCalendarAssigns(currentAccount);
     const myPicUpper = getAccountPicUpper(currentAccount);
     const myEmail = (currentAccount.email || auth.currentUser?.email || '').trim().toLowerCase();
@@ -591,116 +651,76 @@ export function useWorkspaceListeners({
       );
     }
 
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authStatus, currentAccount]);
+
+  // Lazy-load personalReminders (self-only, rarely changed — one-time getDocs on calendar view)
+  const refreshPersonalReminders = useCallback(async () => {
+    if (authStatus !== 'ready' || !currentAccount) return;
     const uid = auth.currentUser?.uid;
-    if (uid) {
-      const remindersQuery = query(
-        collection(db, 'personalReminders'),
-        where('createdBy', '==', uid)
+    if (!uid) return;
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'personalReminders'), where('createdBy', '==', uid))
       );
-      unsubs.push(
-        onSnapshot(
-          remindersQuery,
-          (snap) => {
-            const list: PersonalReminder[] = snap.docs
-              .map((docSnap) => {
-                const d = docSnap.data();
-                const createdAtIso =
-                  d.createdAt instanceof Timestamp
-                    ? d.createdAt.toDate().toISOString()
-                    : undefined;
-                const updatedAtIso =
-                  d.updatedAt instanceof Timestamp
-                    ? d.updatedAt.toDate().toISOString()
-                    : undefined;
-                const repeatFreq = normalizeCalendarRecurrenceFreq(d.repeatFreq);
-                const repeatInterval = normalizeCalendarInterval(d.repeatInterval);
-                const repeatUntil =
-                  typeof d.repeatUntil === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.repeatUntil)
-                    ? d.repeatUntil
-                    : '';
-                const repeatWeekdays = normalizeCalendarWeekdays(d.repeatWeekdays);
-                const excludedDates = normalizeExcludedDates(d.excludedDates);
-                return {
-                  id: docSnap.id,
-                  title: String(d.title || ''),
-                  date: String(d.date || ''),
-                  startTime: String(d.startTime || '08:00'),
-                  notes: String(d.notes || ''),
-                  repeatFreq,
-                  repeatInterval,
-                  repeatUntil,
-                  repeatWeekdays,
-                  excludedDates,
-                  createdBy: String(d.createdBy || ''),
-                  updatedBy: String(d.updatedBy || ''),
-                  createdByEmail: String(d.createdByEmail || ''),
-                  createdByName: String(d.createdByName || ''),
-                  createdAtIso,
-                  updatedAtIso,
-                };
-              })
-              .sort(
-                (a, b) =>
-                  a.date.localeCompare(b.date) ||
-                  a.startTime.localeCompare(b.startTime) ||
-                  a.title.localeCompare(b.title)
-              );
-            setPersonalReminders(list);
-          },
-          (error) => handleFirestoreError(error, OperationType.LIST, 'personalReminders')
-        )
-      );
+      loadedRemindersRef.current = true;
+      const list: PersonalReminder[] = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          const createdAtIso =
+            d.createdAt instanceof Timestamp ? d.createdAt.toDate().toISOString() : undefined;
+          const updatedAtIso =
+            d.updatedAt instanceof Timestamp ? d.updatedAt.toDate().toISOString() : undefined;
+          const repeatFreq = normalizeCalendarRecurrenceFreq(d.repeatFreq);
+          const repeatInterval = normalizeCalendarInterval(d.repeatInterval);
+          const repeatUntil =
+            typeof d.repeatUntil === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.repeatUntil)
+              ? d.repeatUntil
+              : '';
+          const repeatWeekdays = normalizeCalendarWeekdays(d.repeatWeekdays);
+          const excludedDates = normalizeExcludedDates(d.excludedDates);
+          return {
+            id: docSnap.id,
+            title: String(d.title || ''),
+            date: String(d.date || ''),
+            startTime: String(d.startTime || '08:00'),
+            notes: String(d.notes || ''),
+            repeatFreq,
+            repeatInterval,
+            repeatUntil,
+            repeatWeekdays,
+            excludedDates,
+            createdBy: String(d.createdBy || ''),
+            updatedBy: String(d.updatedBy || ''),
+            createdByEmail: String(d.createdByEmail || ''),
+            createdByName: String(d.createdByName || ''),
+            createdAtIso,
+            updatedAtIso,
+          };
+        })
+        .sort(
+          (a, b) =>
+            a.date.localeCompare(b.date) ||
+            a.startTime.localeCompare(b.startTime) ||
+            a.title.localeCompare(b.title)
+        );
+      setPersonalReminders(list);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'personalReminders');
     }
+  }, [authStatus, currentAccount]);
 
-    const recordsQuery = canAccessAllRecords
-      ? query(collection(db, 'savedRecords'), orderBy('date', 'desc'), limit(500))
-      : query(collection(db, 'savedRecords'), where('department', '==', currentAccount.role));
+  useEffect(() => {
+    if (authStatus !== 'ready' || !currentAccount) return;
+    if (activeView !== 'calendar' || loadedRemindersRef.current) return;
+    void refreshPersonalReminders();
+  }, [authStatus, currentAccount, activeView, refreshPersonalReminders]);
 
-    unsubs.push(
-      onSnapshot(
-        recordsQuery,
-        (snap) => {
-          const list: SavedRecord[] = snap.docs
-            .map((docSnap) => {
-              const d = docSnap.data();
-              const createdAtIso =
-                d.createdAt instanceof Timestamp
-                  ? d.createdAt.toDate().toISOString()
-                  : undefined;
-              const updatedAtIso =
-                d.updatedAt instanceof Timestamp
-                  ? d.updatedAt.toDate().toISOString()
-                  : undefined;
-              return {
-                id: docSnap.id,
-                refCode: String(d.refCode || docSnap.id),
-                prefix: (isValidRecordPrefix(d.prefix)
-                  ? d.prefix.trim().toUpperCase()
-                  : 'SA') as RecordPrefix,
-                yymm: String(d.yymm || ''),
-                department: (isValidRoleId(d.department)
-                  ? d.department
-                  : 'stock_accounting') as RecordDepartment,
-                date: String(d.date || ''),
-                pic: String(d.pic || ''),
-                outlet: String(d.outlet || ''),
-                summary: String(d.summary || ''),
-                notes: String(d.notes || ''),
-                createdBy: String(d.createdBy || ''),
-                updatedBy: String(d.updatedBy || ''),
-                createdByEmail: String(d.createdByEmail || ''),
-                createdByName: String(d.createdByName || ''),
-                createdAtIso,
-                updatedAtIso,
-              };
-            })
-            .sort((a, b) => b.date.localeCompare(a.date) || b.refCode.localeCompare(a.refCode));
-          setSavedRecords(list);
-        },
-        (error) => handleFirestoreError(error, OperationType.LIST, 'savedRecords')
-      )
-    );
-
+  // Lazy-load calendarMedia banners (rarely changed — one-time getDocs on calendar view)
+  const refreshCalendarBanners = useCallback(async () => {
+    if (authStatus !== 'ready' || !currentAccount) return;
     const mediaQuery =
       currentAccount.role === 'admin'
         ? query(collection(db, 'calendarMedia'), limit(30))
@@ -709,119 +729,187 @@ export function useWorkspaceListeners({
             where('visibleTo', 'array-contains', currentAccount.role),
             limit(30)
           );
-    unsubs.push(
-      onSnapshot(
-        mediaQuery,
-        (snap) => {
-          const list: CalendarBannerMedia[] = [];
-          for (const docSnap of snap.docs) {
-            const d = docSnap.data();
-            const imageDataUrl = typeof d.imageDataUrl === 'string' ? d.imageDataUrl : '';
-            if (!imageDataUrl.startsWith('data:image/')) continue;
-            const updatedAtIso =
-              d.updatedAt instanceof Timestamp
-                ? d.updatedAt.toDate().toISOString()
-                : undefined;
-            const sortOrder =
-              typeof d.sortOrder === 'number' && Number.isFinite(d.sortOrder)
-                ? Math.max(0, Math.floor(d.sortOrder))
-                : 0;
-            const rawVisibleTo = Array.isArray(d.visibleTo)
-              ? d.visibleTo.filter((r): r is OperationalRoleId => isValidRoleId(String(r)))
-              : [];
-            list.push({
-              id: docSnap.id,
-              imageDataUrl,
-              caption: typeof d.caption === 'string' ? d.caption : '',
-              fileName: typeof d.fileName === 'string' ? d.fileName : '',
-              sortOrder,
-              visibleTo:
-                rawVisibleTo.length > 0 ? rawVisibleTo : [...BUILT_IN_ROLE_IDS],
-              updatedBy: String(d.updatedBy || ''),
-              updatedByName: String(d.updatedByName || ''),
-              updatedAtIso,
-            });
-          }
-          list.sort(
-            (a, b) =>
-              (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
-              (a.updatedAtIso || '').localeCompare(b.updatedAtIso || '') ||
-              a.id.localeCompare(b.id)
-          );
-          setCalendarBanners(list);
-        },
-        (error) => handleFirestoreError(error, OperationType.LIST, 'calendarMedia')
-      )
-    );
-
-    return () => {
-      unsubs.forEach((u) => u());
-    };
-  }, [authStatus, currentAccount, setRoleConfigs]);
-
-  // Listen to appSettings/leaveApprovalFlow
-  useEffect(() => {
-    if (authStatus !== 'ready' || !currentAccount) return;
-    const flowPath = 'appSettings/leaveApprovalFlow';
-    const unsub = onSnapshot(
-      doc(db, 'appSettings', 'leaveApprovalFlow'),
-      (snap) => {
-        if (!snap.exists()) {
-          setLeaveApprovalFlow(null);
-          return;
-        }
-        const d = snap.data();
-        const approverEmails = Array.isArray(d.approverEmails)
-          ? Array.from(
-              new Set(
-                d.approverEmails
-                  .filter((e): e is string => typeof e === 'string' && e.trim().length > 0)
-                  .map((e) => e.trim().toLowerCase())
-              )
-            )
-          : [];
-        const approverNames = Array.isArray(d.approverNames)
-          ? Array.from(
-              new Set(
-                d.approverNames
-                  .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
-                  .map((n) => n.trim().toUpperCase())
-              )
-            )
-          : [];
+    try {
+      const snap = await getDocs(mediaQuery);
+      loadedBannersRef.current = true;
+      const list: CalendarBannerMedia[] = [];
+      for (const docSnap of snap.docs) {
+        const d = docSnap.data();
+        const imageDataUrl = typeof d.imageDataUrl === 'string' ? d.imageDataUrl : '';
+        if (!imageDataUrl.startsWith('data:image/')) continue;
         const updatedAtIso =
           d.updatedAt instanceof Timestamp ? d.updatedAt.toDate().toISOString() : undefined;
-        setLeaveApprovalFlow({
-          approverEmails,
-          approverNames,
-          updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : '',
-          updatedByName: typeof d.updatedByName === 'string' ? d.updatedByName : '',
+        const sortOrder =
+          typeof d.sortOrder === 'number' && Number.isFinite(d.sortOrder)
+            ? Math.max(0, Math.floor(d.sortOrder))
+            : 0;
+        const rawVisibleTo = Array.isArray(d.visibleTo)
+          ? d.visibleTo.filter((r): r is OperationalRoleId => isValidRoleId(String(r)))
+          : [];
+        list.push({
+          id: docSnap.id,
+          imageDataUrl,
+          caption: typeof d.caption === 'string' ? d.caption : '',
+          fileName: typeof d.fileName === 'string' ? d.fileName : '',
+          sortOrder,
+          visibleTo: rawVisibleTo.length > 0 ? rawVisibleTo : [...BUILT_IN_ROLE_IDS],
+          updatedBy: String(d.updatedBy || ''),
+          updatedByName: String(d.updatedByName || ''),
           updatedAtIso,
         });
-      },
-      (error) => handleFirestoreError(error, OperationType.GET, flowPath)
-    );
-    return () => unsub();
+      }
+      list.sort(
+        (a, b) =>
+          (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+          (a.updatedAtIso || '').localeCompare(b.updatedAtIso || '') ||
+          a.id.localeCompare(b.id)
+      );
+      setCalendarBanners(list);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'calendarMedia');
+    }
   }, [authStatus, currentAccount]);
 
-  // Listen to appSettings/branding (shared website logo visible to all users)
   useEffect(() => {
     if (authStatus !== 'ready' || !currentAccount) return;
-    const brandingPath = 'appSettings/branding';
+    if (activeView !== 'calendar' || loadedBannersRef.current) return;
+    void refreshCalendarBanners();
+  }, [authStatus, currentAccount, activeView, refreshCalendarBanners]);
+
+  // Lazy-load savedRecords only when viewing Input Harian or Export
+  useEffect(() => {
+    if (authStatus !== 'ready' || !currentAccount) return;
+    if (activeView !== 'input' && activeView !== 'export') return;
+
+    const canAccessAllRecords =
+      currentAccount.role === 'admin' || currentAccount.role === 'accounting';
+    const recordsQuery = canAccessAllRecords
+      ? query(collection(db, 'savedRecords'), orderBy('date', 'desc'), limit(500))
+      : query(collection(db, 'savedRecords'), where('department', '==', currentAccount.role));
+
     const unsub = onSnapshot(
-      doc(db, 'appSettings', 'branding'),
+      recordsQuery,
       (snap) => {
-        if (!snap.exists()) {
-          setAppLogoDataUrl('');
-          return;
-        }
-        const d = snap.data();
-        setAppLogoDataUrl(typeof d.logoDataUrl === 'string' ? d.logoDataUrl : '');
+        const list: SavedRecord[] = snap.docs
+          .map((docSnap) => {
+            const d = docSnap.data();
+            const createdAtIso =
+              d.createdAt instanceof Timestamp ? d.createdAt.toDate().toISOString() : undefined;
+            const updatedAtIso =
+              d.updatedAt instanceof Timestamp ? d.updatedAt.toDate().toISOString() : undefined;
+            return {
+              id: docSnap.id,
+              refCode: String(d.refCode || docSnap.id),
+              prefix: (isValidRecordPrefix(d.prefix)
+                ? d.prefix.trim().toUpperCase()
+                : 'SA') as RecordPrefix,
+              yymm: String(d.yymm || ''),
+              department: (isValidRoleId(d.department)
+                ? d.department
+                : 'stock_accounting') as RecordDepartment,
+              date: String(d.date || ''),
+              pic: String(d.pic || ''),
+              outlet: String(d.outlet || ''),
+              summary: String(d.summary || ''),
+              notes: String(d.notes || ''),
+              createdBy: String(d.createdBy || ''),
+              updatedBy: String(d.updatedBy || ''),
+              createdByEmail: String(d.createdByEmail || ''),
+              createdByName: String(d.createdByName || ''),
+              createdAtIso,
+              updatedAtIso,
+            };
+          })
+          .sort((a, b) => b.date.localeCompare(a.date) || b.refCode.localeCompare(a.refCode));
+        setSavedRecords(list);
       },
-      (error) => handleFirestoreError(error, OperationType.GET, brandingPath)
+      (error) => handleFirestoreError(error, OperationType.LIST, 'savedRecords')
     );
+
     return () => unsub();
+  }, [authStatus, currentAccount, activeView]);
+
+  // Fetch appSettings/leaveApprovalFlow once on login (rarely changed)
+  const refreshLeaveApprovalFlow = useCallback(async () => {
+    if (authStatus !== 'ready' || !currentAccount) return;
+    const flowPath = 'appSettings/leaveApprovalFlow';
+    try {
+      const snap = await getDoc(doc(db, 'appSettings', 'leaveApprovalFlow'));
+      if (!snap.exists()) {
+        setLeaveApprovalFlow(null);
+        return;
+      }
+      const d = snap.data();
+      const approverEmails = Array.isArray(d.approverEmails)
+        ? Array.from(
+            new Set(
+              d.approverEmails
+                .filter((e): e is string => typeof e === 'string' && e.trim().length > 0)
+                .map((e) => e.trim().toLowerCase())
+            )
+          )
+        : [];
+      const approverNames = Array.isArray(d.approverNames)
+        ? Array.from(
+            new Set(
+              d.approverNames
+                .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+                .map((n) => n.trim().toUpperCase())
+            )
+          )
+        : [];
+      const updatedAtIso =
+        d.updatedAt instanceof Timestamp ? d.updatedAt.toDate().toISOString() : undefined;
+      setLeaveApprovalFlow({
+        approverEmails,
+        approverNames,
+        updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : '',
+        updatedByName: typeof d.updatedByName === 'string' ? d.updatedByName : '',
+        updatedAtIso,
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, flowPath);
+    }
   }, [authStatus, currentAccount]);
+
+  useEffect(() => {
+    if (authStatus !== 'ready' || !currentAccount) return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void refreshLeaveApprovalFlow();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authStatus, currentAccount, refreshLeaveApprovalFlow]);
+
+  // Fetch appSettings/branding once on login (rarely changed)
+  const refreshAppLogo = useCallback(async () => {
+    if (authStatus !== 'ready' || !currentAccount) return;
+    const brandingPath = 'appSettings/branding';
+    try {
+      const snap = await getDoc(doc(db, 'appSettings', 'branding'));
+      if (!snap.exists()) {
+        setAppLogoDataUrl('');
+        return;
+      }
+      const d = snap.data();
+      setAppLogoDataUrl(typeof d.logoDataUrl === 'string' ? d.logoDataUrl : '');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, brandingPath);
+    }
+  }, [authStatus, currentAccount]);
+
+  useEffect(() => {
+    if (authStatus !== 'ready' || !currentAccount) return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void refreshAppLogo();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authStatus, currentAccount, refreshAppLogo]);
 
   // Listen to leaveRequests (approvers & admin see all; regular users see own + approved)
   useEffect(() => {
@@ -938,17 +1026,21 @@ export function useWorkspaceListeners({
     };
   }, [authStatus, currentAccount, leaveApprovalFlow]);
 
-  // Admin-only listeners: live onSnapshot for active/previous month per role + one-time getDoc for historical months
+  // Admin-only workspaces: one-time getDoc for active/prev month across other roles; lazy-load historical months only on Export
   useEffect(() => {
     if (authStatus !== 'ready' || currentAccount?.role !== 'admin') {
       loadedAdminMonthlyDocsRef.current.clear();
       return;
     }
 
-    const unsubs: Array<() => void> = [];
     let cancelled = false;
     const prevActiveMonth = shiftMonthKey(activeMonth, -1);
-    const liveMonthSet = new Set<string>([prevActiveMonth, activeMonth]);
+    const monthsToEnsure =
+      activeView === 'export'
+        ? selectableMonths
+        : prevActiveMonth === activeMonth
+          ? [activeMonth]
+          : [prevActiveMonth, activeMonth];
 
     const applyMonthlySnap = (
       docId: string,
@@ -968,26 +1060,12 @@ export function useWorkspaceListeners({
     };
 
     for (const rId of orderedRoleIds) {
-      for (const mKey of selectableMonths) {
+      for (const mKey of monthsToEnsure) {
+        // Active role's activeMonth is already live-listened via monthlySlices above (avoid duplicate read/listener)
+        if (rId === effectiveRoleId && mKey === activeMonth) continue;
         const docId = `${rId}_${mKey}`;
         const mPath = `roleMonthlyWorkspaces/${docId}`;
-        if (liveMonthSet.has(mKey)) {
-          unsubs.push(
-            onSnapshot(
-              doc(db, 'roleMonthlyWorkspaces', docId),
-              (snap) => {
-                loadedAdminMonthlyDocsRef.current.add(docId);
-                applyMonthlySnap(
-                  docId,
-                  mPath,
-                  snap.exists(),
-                  snap.exists() ? (snap.data() as Record<string, unknown>) : null
-                );
-              },
-              (error) => handleFirestoreError(error, OperationType.GET, mPath)
-            )
-          );
-        } else if (!loadedAdminMonthlyDocsRef.current.has(docId)) {
+        if (!loadedAdminMonthlyDocsRef.current.has(docId)) {
           void getDoc(doc(db, 'roleMonthlyWorkspaces', docId))
             .then((snap) => {
               if (cancelled) return;
@@ -1009,164 +1087,174 @@ export function useWorkspaceListeners({
 
     return () => {
       cancelled = true;
-      unsubs.forEach((u) => u());
     };
-  }, [authStatus, currentAccount, activeMonth, selectableMonths, orderedRoleIds]);
+  }, [
+    authStatus,
+    currentAccount,
+    effectiveRoleId,
+    activeMonth,
+    activeView,
+    selectableMonths,
+    orderedRoleIds,
+    monthlyRefreshSeq,
+  ]);
 
-  // Admin & Accounting listener: adminRegistry/accounts (for assignable PIC resolution & account management)
-  useEffect(() => {
-    if (
-      authStatus !== 'ready' ||
-      !canAccountManageCalendarAssigns(currentAccount)
-    ) {
+  // Admin & Accounting: fetch adminRegistry/accounts once on login (rarely changed — refreshed on account mutations)
+  const refreshManagedAccounts = useCallback(async () => {
+    if (authStatus !== 'ready' || !canAccountManageCalendarAssigns(currentAccount)) {
       return;
     }
 
     const regPath = 'adminRegistry/accounts';
-    const unsub = onSnapshot(
-      doc(db, 'adminRegistry', 'accounts'),
-      (snap) => {
-        if (snap.exists()) {
-          const accountsMap = (snap.data().accounts || {}) as Record<
-            string,
-            Omit<AccountProfile, 'id'>
-          >;
-          const list: AccountProfile[] = Object.entries(accountsMap)
-            .map(([id, val]) => ({
-              id,
-              email: String(val.email || ''),
-              name: String(val.name || ''),
-              role: (val.role as AccountRole) || 'stock_accounting',
-              picName: String(val.picName || ''),
-              ...(isValidRecordPrefix(val.refPrefix)
-                ? { refPrefix: val.refPrefix.trim().toUpperCase() as RecordPrefix }
-                : {}),
-              ...(typeof val.photoDataUrl === 'string' && val.photoDataUrl.startsWith('data:image/')
-                ? { photoDataUrl: val.photoDataUrl }
-                : {}),
-              active: Boolean(val.active),
-            }))
-            .sort((a, b) => a.role.localeCompare(b.role) || a.name.localeCompare(b.name));
-          setManagedAccounts(list);
-        }
-      },
-      (error) => handleFirestoreError(error, OperationType.GET, regPath)
-    );
-
-    return () => unsub();
+    try {
+      const snap = await getDoc(doc(db, 'adminRegistry', 'accounts'));
+      if (snap.exists()) {
+        const accountsMap = (snap.data().accounts || {}) as Record<
+          string,
+          Omit<AccountProfile, 'id'>
+        >;
+        const list: AccountProfile[] = Object.entries(accountsMap)
+          .map(([id, val]) => ({
+            id,
+            email: String(val.email || ''),
+            name: String(val.name || ''),
+            role: (val.role as AccountRole) || 'stock_accounting',
+            picName: String(val.picName || ''),
+            ...(isValidRecordPrefix(val.refPrefix)
+              ? { refPrefix: val.refPrefix.trim().toUpperCase() as RecordPrefix }
+              : {}),
+            ...(typeof val.photoDataUrl === 'string' && val.photoDataUrl.startsWith('data:image/')
+              ? { photoDataUrl: val.photoDataUrl }
+              : {}),
+            active: Boolean(val.active),
+          }))
+          .sort((a, b) => a.role.localeCompare(b.role) || a.name.localeCompare(b.name));
+        setManagedAccounts(list);
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, regPath);
+    }
   }, [authStatus, currentAccount]);
 
-  // Admin-only listeners: adminRegistry/resetSecurity + inputLogs
+  useEffect(() => {
+    if (authStatus !== 'ready' || !canAccountManageCalendarAssigns(currentAccount)) return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void refreshManagedAccounts();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authStatus, currentAccount, refreshManagedAccounts]);
+
+  // Admin-only lazy fetch: adminRegistry/resetSecurity (only needed in Export / Reset view)
+  const refreshResetSecurity = useCallback(async () => {
+    if (authStatus !== 'ready' || currentAccount?.role !== 'admin') return;
+    const resetSecPath = 'adminRegistry/resetSecurity';
+    try {
+      const snap = await getDoc(doc(db, 'adminRegistry', 'resetSecurity'));
+      loadedResetSecurityRef.current = true;
+      if (snap.exists()) {
+        const d = snap.data();
+        const passwordHash = typeof d.passwordHash === 'string' ? d.passwordHash : '';
+        const salt = typeof d.salt === 'string' ? d.salt : '';
+        const iterations =
+          typeof d.iterations === 'number' && Number.isInteger(d.iterations) && d.iterations > 0
+            ? d.iterations
+            : 100000;
+        const failedAttempts =
+          typeof d.failedAttempts === 'number' &&
+          Number.isInteger(d.failedAttempts) &&
+          d.failedAttempts >= 0
+            ? d.failedAttempts
+            : 0;
+        const lockoutUntilMs =
+          typeof d.lockoutUntilMs === 'number' &&
+          Number.isFinite(d.lockoutUntilMs) &&
+          d.lockoutUntilMs >= 0
+            ? Math.floor(d.lockoutUntilMs)
+            : 0;
+        const updatedAtIso =
+          d.updatedAt instanceof Timestamp ? d.updatedAt.toDate().toISOString() : undefined;
+        if (/^[0-9a-f]{64}$/.test(passwordHash) && /^[0-9a-f]{32}$/.test(salt)) {
+          setResetSecurity({
+            passwordHash,
+            salt,
+            iterations,
+            failedAttempts,
+            lockoutUntilMs,
+            updatedBy: String(d.updatedBy || ''),
+            updatedAtIso,
+          });
+        } else {
+          setResetSecurity(null);
+        }
+      } else {
+        setResetSecurity(null);
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, resetSecPath);
+    }
+  }, [authStatus, currentAccount]);
+
   useEffect(() => {
     if (authStatus !== 'ready' || currentAccount?.role !== 'admin') return;
+    if (activeView !== 'export' || loadedResetSecurityRef.current) return;
+    void refreshResetSecurity();
+  }, [authStatus, currentAccount, activeView, refreshResetSecurity]);
 
-    const unsubs: Array<() => void> = [];
-
-    const resetSecPath = 'adminRegistry/resetSecurity';
-    unsubs.push(
-      onSnapshot(
-        doc(db, 'adminRegistry', 'resetSecurity'),
-        (snap) => {
-          if (snap.exists()) {
-            const d = snap.data();
-            const passwordHash = typeof d.passwordHash === 'string' ? d.passwordHash : '';
-            const salt = typeof d.salt === 'string' ? d.salt : '';
-            const iterations =
-              typeof d.iterations === 'number' &&
-              Number.isInteger(d.iterations) &&
-              d.iterations > 0
-                ? d.iterations
-                : 100000;
-            const failedAttempts =
-              typeof d.failedAttempts === 'number' &&
-              Number.isInteger(d.failedAttempts) &&
-              d.failedAttempts >= 0
-                ? d.failedAttempts
-                : 0;
-            const lockoutUntilMs =
-              typeof d.lockoutUntilMs === 'number' &&
-              Number.isFinite(d.lockoutUntilMs) &&
-              d.lockoutUntilMs >= 0
-                ? Math.floor(d.lockoutUntilMs)
-                : 0;
-            const updatedAtIso =
-              d.updatedAt instanceof Timestamp
-                ? d.updatedAt.toDate().toISOString()
-                : undefined;
-            if (/^[0-9a-f]{64}$/.test(passwordHash) && /^[0-9a-f]{32}$/.test(salt)) {
-              setResetSecurity({
-                passwordHash,
-                salt,
-                iterations,
-                failedAttempts,
-                lockoutUntilMs,
-                updatedBy: String(d.updatedBy || ''),
-                updatedAtIso,
-              });
-            } else {
-              setResetSecurity(null);
-            }
-          } else {
-            setResetSecurity(null);
-          }
-        },
-        (error) => handleFirestoreError(error, OperationType.GET, resetSecPath)
-      )
-    );
-
-    const logsQuery = query(collection(db, 'inputLogs'), orderBy('createdAt', 'desc'), limit(300));
-    unsubs.push(
-      onSnapshot(
-        logsQuery,
-        (snap) => {
-          const list: InputLogEntry[] = snap.docs.map((docSnap) => {
-            const d = docSnap.data();
-            const action =
-              d.action === 'set' || d.action === 'clear' || d.action === 'edit'
-                ? d.action
-                : undefined;
-            return {
-              id: docSnap.id,
-              uid: String(d.uid || ''),
-              userEmail: String(d.userEmail || ''),
-              userName: String(d.userName || ''),
-              userRole: (d.userRole as AccountRole) || 'stock_accounting',
-              roleId: (d.roleId as OperationalRoleId) || 'stock_accounting',
-              roleLabel: String(d.roleLabel || ''),
-              actionType: d.actionType === 'kunjungan' ? 'kunjungan' : 'input_harian',
-              pic: String(d.pic || ''),
-              outlet: String(d.outlet || ''),
-              day: String(d.day || ''),
-              details: String(d.details || ''),
-              itemCount: Number(d.itemCount || 1),
-              clientTs: String(d.clientTs || ''),
-              ...(typeof d.taskKey === 'string' && d.taskKey ? { taskKey: d.taskKey } : {}),
-              ...(typeof d.prevDate === 'string' ? { prevDate: d.prevDate } : {}),
-              ...(typeof d.newDate === 'string' ? { newDate: d.newDate } : {}),
-              ...(typeof d.prevNote === 'string' ? { prevNote: d.prevNote } : {}),
-              ...(typeof d.newNote === 'string' ? { newNote: d.newNote } : {}),
-              ...(action ? { action } : {}),
-            };
-          });
-          setInputLogs(list);
-
-          void (async () => {
-            try {
-              const countSnap = await getCountFromServer(collection(db, 'inputLogs'));
-              setTotalInputLogCount(countSnap.data().count);
-            } catch (error) {
-              handleFirestoreError(error, OperationType.LIST, 'inputLogs');
-            }
-          })();
-        },
-        (error) => handleFirestoreError(error, OperationType.LIST, 'inputLogs')
-      )
-    );
-
-    return () => {
-      unsubs.forEach((u) => u());
-    };
+  // Admin-only lazy fetch: inputLogs (only loaded when opening Log Aktivitas or Export)
+  const refreshInputLogs = useCallback(async () => {
+    if (authStatus !== 'ready' || currentAccount?.role !== 'admin') return;
+    try {
+      const logsQuery = query(collection(db, 'inputLogs'), orderBy('createdAt', 'desc'), limit(300));
+      const snap = await getDocs(logsQuery);
+      const list: InputLogEntry[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        const action =
+          d.action === 'set' || d.action === 'clear' || d.action === 'edit' ? d.action : undefined;
+        return {
+          id: docSnap.id,
+          uid: String(d.uid || ''),
+          userEmail: String(d.userEmail || ''),
+          userName: String(d.userName || ''),
+          userRole: (d.userRole as AccountRole) || 'stock_accounting',
+          roleId: (d.roleId as OperationalRoleId) || 'stock_accounting',
+          roleLabel: String(d.roleLabel || ''),
+          actionType: d.actionType === 'kunjungan' ? 'kunjungan' : 'input_harian',
+          pic: String(d.pic || ''),
+          outlet: String(d.outlet || ''),
+          day: String(d.day || ''),
+          details: String(d.details || ''),
+          itemCount: Number(d.itemCount || 1),
+          clientTs: String(d.clientTs || ''),
+          ...(typeof d.taskKey === 'string' && d.taskKey ? { taskKey: d.taskKey } : {}),
+          ...(typeof d.prevDate === 'string' ? { prevDate: d.prevDate } : {}),
+          ...(typeof d.newDate === 'string' ? { newDate: d.newDate } : {}),
+          ...(typeof d.prevNote === 'string' ? { prevNote: d.prevNote } : {}),
+          ...(typeof d.newNote === 'string' ? { newNote: d.newNote } : {}),
+          ...(action ? { action } : {}),
+        };
+      });
+      setInputLogs(list);
+      const countSnap = await getCountFromServer(collection(db, 'inputLogs'));
+      setTotalInputLogCount(countSnap.data().count);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'inputLogs');
+    }
   }, [authStatus, currentAccount]);
+
+  useEffect(() => {
+    if (authStatus !== 'ready' || currentAccount?.role !== 'admin') return;
+    if (activeView !== 'admin_logs' && activeView !== 'export') return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void refreshInputLogs();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authStatus, currentAccount, activeView, refreshInputLogs]);
 
   const days = useMemo(() => buildMonthWorkingDays(activeMonth), [activeMonth]);
 
@@ -1200,7 +1288,9 @@ export function useWorkspaceListeners({
     const result = {} as Record<OperationalRoleId, OutletStoreState>;
     for (const rId of orderedRoleIds) {
       const monthStates = selectableMonths.map(
-        (m) => adminMonthlySlices[`${rId}_${m}`] || (rId === effectiveRoleId ? monthlySlices[`${rId}_${m}`] : undefined)
+        (m) =>
+          (rId === effectiveRoleId ? monthlySlices[`${rId}_${m}`] : undefined) ||
+          adminMonthlySlices[`${rId}_${m}`]
       );
       const merged = mergeWorkspaceStates(...monthStates);
       const outlets = roleConfigs[rId]?.outlets || [];
@@ -1368,5 +1458,14 @@ export function useWorkspaceListeners({
     appLogoDataUrl,
     leaveRequests,
     firebaseStorage,
+    refreshRoleConfigs,
+    refreshManagedAccounts,
+    refreshLeaveApprovalFlow,
+    refreshAppLogo,
+    refreshResetSecurity,
+    refreshCalendarBanners,
+    refreshPersonalReminders,
+    refreshMonthlySlices,
+    refreshInputLogs,
   };
 }

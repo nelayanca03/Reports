@@ -91,6 +91,8 @@ function prefetchViewChunk(view: AppView) {
 }
 
 export default function App() {
+  const [activeView, setActiveView] = useState<AppView>('calendar');
+
   const {
     firebaseUser,
     authStatus,
@@ -165,9 +167,8 @@ export default function App() {
     reviewLeaveRequest,
     cancelOwnLeaveRequest,
     deleteLeaveRequest,
-  } = useAuthAndRoleData();
+  } = useAuthAndRoleData(activeView);
 
-  const [activeView, setActiveView] = useState<AppView>('calendar');
   const [viewDirection, setViewDirection] = useState<'forward' | 'backward' | 'neutral'>('neutral');
   const [isViewPending, startViewTransition] = useTransition();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);

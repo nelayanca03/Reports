@@ -13,6 +13,7 @@ import {
 import {
   AccountProfile,
   AccountRole,
+  AppView,
   OperationalRoleId,
   OutletStoreState,
   RecordPrefix,
@@ -64,7 +65,7 @@ function readLegacyLocalStorage(): {
   }
 }
 
-export function useAuthAndRoleData() {
+export function useAuthAndRoleData(activeView: AppView = 'calendar') {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatus>('loading');
   const [authError, setAuthError] = useState<string | null>(null);
@@ -412,11 +413,20 @@ export function useAuthAndRoleData() {
     appLogoDataUrl,
     leaveRequests,
     firebaseStorage,
+    refreshManagedAccounts,
+    refreshLeaveApprovalFlow,
+    refreshAppLogo,
+    refreshResetSecurity,
+    refreshCalendarBanners,
+    refreshPersonalReminders,
+    refreshMonthlySlices,
+    refreshInputLogs,
   } = useWorkspaceListeners({
     authStatus,
     currentAccount,
     effectiveRoleId,
     activeMonth: resolvedActiveMonth,
+    activeView,
     selectableMonths,
     roleConfigs,
     setRoleConfigs,
@@ -519,6 +529,22 @@ export function useAuthAndRoleData() {
     canAccessMonthForWrite,
   });
 
+  const handleRoleConfigSaved = useCallback(
+    (roleId: OperationalRoleId, savedConfig: RoleConfig) => {
+      setRoleConfigs((prev) => ({ ...prev, [roleId]: savedConfig }));
+    },
+    []
+  );
+
+  const handleRoleConfigDeleted = useCallback((roleId: OperationalRoleId) => {
+    setRoleConfigs((prev) => {
+      if (!(roleId in prev)) return prev;
+      const next = { ...prev };
+      delete next[roleId];
+      return next;
+    });
+  }, []);
+
   const {
     saveRoleConfig,
     createRoleConfig,
@@ -545,6 +571,8 @@ export function useAuthAndRoleData() {
     activeMonth: resolvedActiveMonth,
     selectableMonths,
     roleConfigs,
+    onRoleConfigSaved: handleRoleConfigSaved,
+    onRoleConfigDeleted: handleRoleConfigDeleted,
   });
 
   const {
@@ -576,6 +604,146 @@ export function useAuthAndRoleData() {
     calendarEvents,
     leaveApprovalFlow,
   });
+
+  const saveManualVisitReturnTimeWithRefresh = useCallback(
+    async (...args: Parameters<typeof saveManualVisitReturnTime>) => {
+      await saveManualVisitReturnTime(...args);
+      const input = args[0];
+      const targetMonth = input?.day ? input.day.slice(0, 7) : '';
+      if (input?.roleId !== effectiveRoleId || (targetMonth && targetMonth !== resolvedActiveMonth)) {
+        refreshMonthlySlices();
+      }
+    },
+    [saveManualVisitReturnTime, effectiveRoleId, resolvedActiveMonth, refreshMonthlySlices]
+  );
+
+  const saveLeaveApprovalFlowWithRefresh = useCallback(
+    async (...args: Parameters<typeof saveLeaveApprovalFlow>) => {
+      await saveLeaveApprovalFlow(...args);
+      await refreshLeaveApprovalFlow();
+    },
+    [saveLeaveApprovalFlow, refreshLeaveApprovalFlow]
+  );
+
+  const saveAppLogoWithRefresh = useCallback(
+    async (...args: Parameters<typeof saveAppLogo>) => {
+      await saveAppLogo(...args);
+      await refreshAppLogo();
+    },
+    [saveAppLogo, refreshAppLogo]
+  );
+
+  const saveAccountWithRefresh = useCallback(
+    async (...args: Parameters<typeof saveAccount>) => {
+      await saveAccount(...args);
+      await refreshManagedAccounts();
+    },
+    [saveAccount, refreshManagedAccounts]
+  );
+
+  const updateAccountProfilePhotoWithRefresh = useCallback(
+    async (...args: Parameters<typeof updateAccountProfilePhoto>) => {
+      await updateAccountProfilePhoto(...args);
+      await refreshManagedAccounts();
+    },
+    [updateAccountProfilePhoto, refreshManagedAccounts]
+  );
+
+  const deleteAccountWithRefresh = useCallback(
+    async (...args: Parameters<typeof deleteAccount>) => {
+      await deleteAccount(...args);
+      await refreshManagedAccounts();
+    },
+    [deleteAccount, refreshManagedAccounts]
+  );
+
+  const importWorkspaceDataWithRefresh = useCallback(
+    async (...args: Parameters<typeof importWorkspaceData>) => {
+      await importWorkspaceData(...args);
+      refreshMonthlySlices();
+    },
+    [importWorkspaceData, refreshMonthlySlices]
+  );
+
+  const resetRoleWorkspaceWithRefresh = useCallback(
+    async (...args: Parameters<typeof resetRoleWorkspace>) => {
+      await resetRoleWorkspace(...args);
+      refreshMonthlySlices();
+    },
+    [resetRoleWorkspace, refreshMonthlySlices]
+  );
+
+  const saveResetPasswordWithRefresh = useCallback(
+    async (...args: Parameters<typeof saveResetPassword>) => {
+      await saveResetPassword(...args);
+      void refreshResetSecurity();
+    },
+    [saveResetPassword, refreshResetSecurity]
+  );
+
+  const resetAllUserInputDataWithRefresh = useCallback(
+    async (...args: Parameters<typeof resetAllUserInputData>) => {
+      try {
+        const res = await resetAllUserInputData(...args);
+        refreshMonthlySlices();
+        void refreshInputLogs();
+        return res;
+      } finally {
+        void refreshResetSecurity();
+      }
+    },
+    [resetAllUserInputData, refreshMonthlySlices, refreshInputLogs, refreshResetSecurity]
+  );
+
+  const createPersonalReminderWithRefresh = useCallback(
+    async (...args: Parameters<typeof createPersonalReminder>) => {
+      const id = await createPersonalReminder(...args);
+      void refreshPersonalReminders();
+      return id;
+    },
+    [createPersonalReminder, refreshPersonalReminders]
+  );
+
+  const updatePersonalReminderWithRefresh = useCallback(
+    async (...args: Parameters<typeof updatePersonalReminder>) => {
+      await updatePersonalReminder(...args);
+      void refreshPersonalReminders();
+    },
+    [updatePersonalReminder, refreshPersonalReminders]
+  );
+
+  const deletePersonalReminderWithRefresh = useCallback(
+    async (...args: Parameters<typeof deletePersonalReminder>) => {
+      await deletePersonalReminder(...args);
+      void refreshPersonalReminders();
+    },
+    [deletePersonalReminder, refreshPersonalReminders]
+  );
+
+  const addCalendarBannerWithRefresh = useCallback(
+    async (...args: Parameters<typeof addCalendarBanner>) => {
+      const id = await addCalendarBanner(...args);
+      void refreshCalendarBanners();
+      return id;
+    },
+    [addCalendarBanner, refreshCalendarBanners]
+  );
+
+  const updateCalendarBannerWithRefresh = useCallback(
+    async (...args: Parameters<typeof updateCalendarBanner>) => {
+      await updateCalendarBanner(...args);
+      void refreshCalendarBanners();
+    },
+    [updateCalendarBanner, refreshCalendarBanners]
+  );
+
+  const deleteCalendarBannerWithRefresh = useCallback(
+    async (...args: Parameters<typeof deleteCalendarBanner>) => {
+      await deleteCalendarBanner(...args);
+      void refreshCalendarBanners();
+    },
+    [deleteCalendarBanner, refreshCalendarBanners]
+  );
 
   return {
     firebaseUser,
@@ -617,38 +785,38 @@ export function useAuthAndRoleData() {
     canAccessMonthForWrite,
     updateVisit,
     saveVisitDay,
-    saveManualVisitReturnTime,
+    saveManualVisitReturnTime: saveManualVisitReturnTimeWithRefresh,
     saveRoleConfig,
     createRoleConfig,
     deleteCustomRole,
     saveMasterOutletsAllRoles,
-    saveLeaveApprovalFlow,
-    saveAppLogo,
+    saveLeaveApprovalFlow: saveLeaveApprovalFlowWithRefresh,
+    saveAppLogo: saveAppLogoWithRefresh,
     saveOpenUntilMonthAllRoles,
     togglePastMonthAllRoles,
     togglePeriodStatusAllRoles,
     saveDayAdjustmentAllRoles,
     saveDayAdjustmentsBatch,
     deleteDayAdjustmentAllRoles,
-    saveAccount,
-    updateAccountProfilePhoto,
-    deleteAccount,
-    importWorkspaceData,
-    resetRoleWorkspace,
-    saveResetPassword,
-    resetAllUserInputData,
+    saveAccount: saveAccountWithRefresh,
+    updateAccountProfilePhoto: updateAccountProfilePhotoWithRefresh,
+    deleteAccount: deleteAccountWithRefresh,
+    importWorkspaceData: importWorkspaceDataWithRefresh,
+    resetRoleWorkspace: resetRoleWorkspaceWithRefresh,
+    saveResetPassword: saveResetPasswordWithRefresh,
+    resetAllUserInputData: resetAllUserInputDataWithRefresh,
     createCalendarEvent,
     updateCalendarEvent,
     deleteCalendarEvent,
     bulkCreateAssignEvents,
     updateAssignResponse,
     dismissAssignNotification,
-    createPersonalReminder,
-    updatePersonalReminder,
-    deletePersonalReminder,
-    addCalendarBanner,
-    updateCalendarBanner,
-    deleteCalendarBanner,
+    createPersonalReminder: createPersonalReminderWithRefresh,
+    updatePersonalReminder: updatePersonalReminderWithRefresh,
+    deletePersonalReminder: deletePersonalReminderWithRefresh,
+    addCalendarBanner: addCalendarBannerWithRefresh,
+    updateCalendarBanner: updateCalendarBannerWithRefresh,
+    deleteCalendarBanner: deleteCalendarBannerWithRefresh,
     createSavedRecord,
     updateSavedRecord,
     deleteSavedRecord,

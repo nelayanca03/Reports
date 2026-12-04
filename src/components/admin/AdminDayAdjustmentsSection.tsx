@@ -243,70 +243,78 @@ export function AdminDayAdjustmentsSection({
 
     const cleanNote = note.trim().toUpperCase().slice(0, 100);
 
-    if (targetMode === 'division') {
-      if (allDivisionsSelected) {
-        const nextAdj: WorkingDayAdjustment = {
-          id: makeAdjustmentId('all'),
-          type: adjType,
-          scope: 'all',
-          dateFrom: normFrom,
-          dateTo: normTo,
-          ...(cleanNote ? { note: cleanNote } : {}),
-        };
-        await onAddAllRolesAdjustment(nextAdj);
-      } else {
-        const entries = activeSelectedDivisions.map((roleId) => ({
-          roleId,
-          adjustment: {
-            id: makeAdjustmentId(roleId),
+    try {
+      if (targetMode === 'division') {
+        if (allDivisionsSelected) {
+          const nextAdj: WorkingDayAdjustment = {
+            id: makeAdjustmentId('all'),
             type: adjType,
-            scope: 'role' as const,
+            scope: 'all',
             dateFrom: normFrom,
             dateTo: normTo,
             ...(cleanNote ? { note: cleanNote } : {}),
-          },
-        }));
-        const label = activeSelectedDivisions
-          .map((r) => getRoleDisplayLabel(r, roleConfigs))
-          .join(', ');
-        await onAddAdjustmentsBatch(entries, `${DAY_ADJUSTMENT_TYPE_LABELS[adjType]} (${label})`);
+          };
+          await onAddAllRolesAdjustment(nextAdj);
+        } else {
+          const entries = activeSelectedDivisions.map((roleId) => ({
+            roleId,
+            adjustment: {
+              id: makeAdjustmentId(roleId),
+              type: adjType,
+              scope: 'role' as const,
+              dateFrom: normFrom,
+              dateTo: normTo,
+              ...(cleanNote ? { note: cleanNote } : {}),
+            },
+          }));
+          const label = activeSelectedDivisions
+            .map((r) => getRoleDisplayLabel(r, roleConfigs))
+            .join(', ');
+          await onAddAdjustmentsBatch(entries, `${DAY_ADJUSTMENT_TYPE_LABELS[adjType]} (${label})`);
+        }
+        setNote('');
+        return;
       }
+
+      const selectedPics = allPicOptions.filter((p) =>
+        activeSelectedPicKeys.includes(`${p.roleId}|${p.picUpper}`)
+      );
+      if (selectedPics.length === 0) return;
+
+      const entries = selectedPics.map((opt, idx) => ({
+        roleId: opt.roleId,
+        adjustment: {
+          id: makeAdjustmentId(`p${idx}`),
+          type: adjType,
+          scope: 'person' as const,
+          pic: opt.picUpper,
+          dateFrom: normFrom,
+          dateTo: normTo,
+          ...(cleanNote ? { note: cleanNote } : {}),
+        },
+      }));
+
+      const summaryLabel =
+        selectedPics.length <= 3
+          ? `${DAY_ADJUSTMENT_TYPE_LABELS[adjType]} (${selectedPics.map((p) => p.picUpper).join(', ')})`
+          : `${DAY_ADJUSTMENT_TYPE_LABELS[adjType]} (${selectedPics.length} PIC)`;
+      await onAddAdjustmentsBatch(entries, summaryLabel);
       setNote('');
-      return;
+    } catch {
+      // Error feedback is already displayed in AdminTasksOutletsView banner
     }
-
-    const selectedPics = allPicOptions.filter((p) =>
-      activeSelectedPicKeys.includes(`${p.roleId}|${p.picUpper}`)
-    );
-    if (selectedPics.length === 0) return;
-
-    const entries = selectedPics.map((opt, idx) => ({
-      roleId: opt.roleId,
-      adjustment: {
-        id: makeAdjustmentId(`p${idx}`),
-        type: adjType,
-        scope: 'person' as const,
-        pic: opt.picUpper,
-        dateFrom: normFrom,
-        dateTo: normTo,
-        ...(cleanNote ? { note: cleanNote } : {}),
-      },
-    }));
-
-    const summaryLabel =
-      selectedPics.length <= 3
-        ? `${DAY_ADJUSTMENT_TYPE_LABELS[adjType]} (${selectedPics.map((p) => p.picUpper).join(', ')})`
-        : `${DAY_ADJUSTMENT_TYPE_LABELS[adjType]} (${selectedPics.length} PIC)`;
-    await onAddAdjustmentsBatch(entries, summaryLabel);
-    setNote('');
   };
 
   const handleDelete = async (adj: WorkingDayAdjustment) => {
     if (adj.id.startsWith('leave_')) return;
-    if (adj.scope === 'all') {
-      await onDeleteAllRolesAdjustment(adj.id);
-    } else {
-      await onDeleteRoleAdjustment(adj.id);
+    try {
+      if (adj.scope === 'all') {
+        await onDeleteAllRolesAdjustment(adj.id);
+      } else {
+        await onDeleteRoleAdjustment(adj.id);
+      }
+    } catch {
+      // Error feedback is already displayed in AdminTasksOutletsView banner
     }
   };
 

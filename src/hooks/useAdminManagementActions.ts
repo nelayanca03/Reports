@@ -35,6 +35,7 @@ import {
 } from '../types/outlet';
 import {
   DEFAULT_ROLE_CONFIGS,
+  DEFAULT_START,
   LEGACY_STORAGE_KEY,
   MIN_WORKSPACE_MONTH,
   buildOutletsByPicMap,
@@ -84,6 +85,8 @@ interface UseAdminManagementActionsParams {
   activeMonth: string;
   selectableMonths: string[];
   roleConfigs: Record<OperationalRoleId, RoleConfig>;
+  onRoleConfigSaved?: (roleId: OperationalRoleId, savedConfig: RoleConfig) => void;
+  onRoleConfigDeleted?: (roleId: OperationalRoleId) => void;
 }
 
 export function useAdminManagementActions({
@@ -92,73 +95,96 @@ export function useAdminManagementActions({
   activeMonth,
   selectableMonths,
   roleConfigs,
+  onRoleConfigSaved,
+  onRoleConfigDeleted,
 }: UseAdminManagementActionsParams) {
-  const saveRoleConfig = useCallback(async (roleId: OperationalRoleId, nextConfig: RoleConfig) => {
-    const uid = auth.currentUser?.uid;
-    if (!uid) return;
-    const path = `roleConfigs/${roleId}`;
-    const validOpenMonth =
-      nextConfig.openUntilMonth && /^\d{4}-\d{2}$/.test(nextConfig.openUntilMonth)
-        ? nextConfig.openUntilMonth
-        : undefined;
-    const curMonth = currentMonthKey(todayIso());
-    const validClosedMonths = parseClosedMonths(nextConfig.closedMonths);
-    const closedSet = new Set(validClosedMonths);
-    const validUnlockedPast = parseUnlockedPastMonths(nextConfig.unlockedPastMonths).filter(
-      (m) => m < curMonth && !closedSet.has(m)
-    );
-    const validDayAdjustments = parseDayAdjustments(nextConfig.dayAdjustments).map((adj) => ({
-      ...adj,
-      ...(adj.pic ? { pic: adj.pic.trim().toUpperCase().slice(0, 60) } : {}),
-      ...(adj.note ? { note: adj.note.trim().toUpperCase().slice(0, 100) } : {}),
-    }));
-    const boundedMasterOutlets = Array.from(
-      new Set(
-        (nextConfig.masterOutlets || [])
-          .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
-          .map((c) => c.trim().toUpperCase().slice(0, 40))
+  const saveRoleConfig = useCallback(
+    async (roleId: OperationalRoleId, nextConfig: RoleConfig) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid) return;
+      const path = `roleConfigs/${roleId}`;
+      const validOpenMonth =
+        nextConfig.openUntilMonth && /^\d{4}-\d{2}$/.test(nextConfig.openUntilMonth)
+          ? nextConfig.openUntilMonth
+          : undefined;
+      const curMonth = currentMonthKey(todayIso());
+      const validClosedMonths = parseClosedMonths(nextConfig.closedMonths);
+      const closedSet = new Set(validClosedMonths);
+      const validUnlockedPast = parseUnlockedPastMonths(nextConfig.unlockedPastMonths).filter(
+        (m) => m < curMonth && !closedSet.has(m)
+      );
+      const validDayAdjustments = parseDayAdjustments(nextConfig.dayAdjustments).map((adj) => ({
+        ...adj,
+        ...(adj.pic ? { pic: adj.pic.trim().toUpperCase().slice(0, 60) } : {}),
+        ...(adj.note ? { note: adj.note.trim().toUpperCase().slice(0, 100) } : {}),
+      }));
+      const boundedMasterOutlets = Array.from(
+        new Set(
+          (nextConfig.masterOutlets || [])
+            .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+            .map((c) => c.trim().toUpperCase().slice(0, 40))
+        )
       )
-    )
-      .sort((a, b) => a.localeCompare(b))
-      .slice(0, 150);
-    try {
-      const boundedOutlets = nextConfig.outlets.slice(0, 100).map((o) => ({
-        code: (o.code || '').trim().toUpperCase().slice(0, 40),
-        person: (o.person || '').replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 60),
-      }));
-      const cleanTasks = sanitizeTaskDefinitions(nextConfig.tasks).map((t) => ({
-        ...t,
-        label: t.label.trim().toUpperCase().slice(0, 80),
-        shortLabel: t.shortLabel.trim().toUpperCase().slice(0, 40),
-        formulaNote: (t.formulaNote || '').trim().toUpperCase().slice(0, 120),
-      }));
-      const cleanRefPrefix = isValidRecordPrefix(nextConfig.refPrefix)
-        ? nextConfig.refPrefix.trim().toUpperCase()
-        : undefined;
-      await setDoc(doc(db, 'roleConfigs', roleId), {
-        roleId,
-        label:
-          nextConfig.label.trim().slice(0, 60) ||
-          DEFAULT_ROLE_CONFIGS[roleId]?.label ||
-          getRoleDisplayLabel(roleId),
-        ...(cleanRefPrefix ? { refPrefix: cleanRefPrefix } : {}),
-        start: nextConfig.start,
-        ndays: Math.max(1, Math.min(60, Math.round(nextConfig.ndays))),
-        ...(validOpenMonth ? { openUntilMonth: validOpenMonth } : {}),
-        ...(validUnlockedPast.length > 0 ? { unlockedPastMonths: validUnlockedPast } : {}),
-        ...(validClosedMonths.length > 0 ? { closedMonths: validClosedMonths } : {}),
-        ...(validDayAdjustments.length > 0 ? { dayAdjustments: validDayAdjustments } : {}),
-        ...(boundedMasterOutlets.length > 0 ? { masterOutlets: boundedMasterOutlets } : {}),
-        tasks: cleanTasks,
-        outlets: boundedOutlets,
-        outletsByPic: buildOutletsByPicMap(boundedOutlets),
-        updatedAt: serverTimestamp(),
-        updatedBy: uid,
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
-    }
-  }, []);
+        .sort((a, b) => a.localeCompare(b))
+        .slice(0, 150);
+      try {
+        const boundedOutlets = (nextConfig.outlets || [])
+          .slice(0, 100)
+          .map((o) => ({
+            code: (o.code || '').trim().toUpperCase().slice(0, 40),
+            person: (o.person || '').replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 60),
+          }))
+          .filter((o) => o.code.length > 0 && o.person.length > 0);
+        const cleanTasks = sanitizeTaskDefinitions(nextConfig.tasks).map((t) => ({
+          ...t,
+          label: t.label.trim().toUpperCase().slice(0, 80),
+          shortLabel: t.shortLabel.trim().toUpperCase().slice(0, 40),
+          formulaNote: (t.formulaNote || '').trim().toUpperCase().slice(0, 120),
+        }));
+        const cleanRefPrefix = isValidRecordPrefix(nextConfig.refPrefix)
+          ? nextConfig.refPrefix.trim().toUpperCase()
+          : undefined;
+        const rawLabel = (nextConfig.label || '').trim().slice(0, 60);
+        const cleanLabel =
+          rawLabel.length >= 2
+            ? rawLabel
+            : DEFAULT_ROLE_CONFIGS[roleId]?.label || getRoleDisplayLabel(roleId);
+        const cleanStart =
+          typeof nextConfig.start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(nextConfig.start)
+            ? nextConfig.start
+            : DEFAULT_START;
+        const cleanNdays = Math.max(1, Math.min(60, Math.round(Number(nextConfig.ndays) || 25)));
+        const cleanOutletsByPic = buildOutletsByPicMap(boundedOutlets);
+
+        const persistedConfig: RoleConfig = {
+          roleId,
+          label: cleanLabel,
+          ...(cleanRefPrefix ? { refPrefix: cleanRefPrefix } : {}),
+          start: cleanStart,
+          ndays: cleanNdays,
+          ...(validOpenMonth ? { openUntilMonth: validOpenMonth } : {}),
+          ...(validUnlockedPast.length > 0 ? { unlockedPastMonths: validUnlockedPast } : {}),
+          ...(validClosedMonths.length > 0 ? { closedMonths: validClosedMonths } : {}),
+          ...(validDayAdjustments.length > 0 ? { dayAdjustments: validDayAdjustments } : {}),
+          ...(boundedMasterOutlets.length > 0 ? { masterOutlets: boundedMasterOutlets } : {}),
+          tasks: cleanTasks,
+          outlets: boundedOutlets,
+          outletsByPic: cleanOutletsByPic,
+        };
+
+        await setDoc(doc(db, 'roleConfigs', roleId), {
+          ...persistedConfig,
+          updatedAt: serverTimestamp(),
+          updatedBy: uid,
+        });
+
+        onRoleConfigSaved?.(roleId, persistedConfig);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+    },
+    [onRoleConfigSaved]
+  );
 
   const createRoleConfig = useCallback(
     async (input: { label: string; refPrefix: string; roleId?: string }): Promise<OperationalRoleId> => {
@@ -261,11 +287,12 @@ export function useAdminManagementActions({
 
       try {
         await deleteDoc(doc(db, 'roleConfigs', roleId));
+        onRoleConfigDeleted?.(roleId);
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `roleConfigs/${roleId}`);
       }
     },
-    [currentAccount?.role]
+    [currentAccount?.role, onRoleConfigDeleted]
   );
 
   const saveMasterOutletsAllRoles = useCallback(

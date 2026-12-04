@@ -654,11 +654,19 @@ export function AdminTasksOutletsView({
       try {
         const parsed = JSON.parse(err.message);
         const msg = String(parsed?.error || err.message || '');
-        if (msg.toLowerCase().includes('missing or insufficient permissions')) {
-          return `Gagal ${actionLabel}: Akses ditolak oleh aturan keamanan. Pastikan akun yang sedang login masih berstatus Admin.`;
+        const lower = msg.toLowerCase();
+        if (lower.includes('quota exceeded')) {
+          return `Gagal ${actionLabel}: Kuota harian database tercapai. Silakan coba lagi besok setelah kuota di-reset.`;
+        }
+        if (lower.includes('missing or insufficient permissions')) {
+          const pathSuffix = parsed?.path ? ` (${String(parsed.path)})` : '';
+          return `Gagal ${actionLabel}${pathSuffix}: Akses ditolak oleh aturan keamanan. Pastikan akun yang sedang login masih berstatus Admin.`;
         }
         return `Gagal ${actionLabel}: ${msg}`;
       } catch {
+        if (err.message.toLowerCase().includes('quota exceeded')) {
+          return `Gagal ${actionLabel}: Kuota harian database tercapai. Silakan coba lagi besok setelah kuota di-reset.`;
+        }
         return `Gagal ${actionLabel}: ${err.message}`;
       }
     }
@@ -1969,11 +1977,16 @@ export function AdminTasksOutletsView({
           busy={busy}
           onAddAdjustmentsBatch={async (entries, summaryLabel) => {
             setBusy(true);
+            setErrorFeedback(null);
+            setFeedback(null);
             try {
               await onSaveDayAdjustmentsBatch(entries);
               setFeedback(
                 `Adjustment berhasil disimpan untuk ${summaryLabel} dan langsung tampil di Kalender serta memperbarui Hari Efektif KPI.`
               );
+            } catch (err) {
+              setErrorFeedback(formatActionError(err, 'menyimpan adjustment hari kerja'));
+              throw err;
             } finally {
               setBusy(false);
             }
@@ -1981,6 +1994,7 @@ export function AdminTasksOutletsView({
           onDeleteRoleAdjustment={async (adjId) => {
             setBusy(true);
             setErrorFeedback(null);
+            setFeedback(null);
             try {
               await onSaveRoleConfig(safeTargetRole, {
                 ...config,
@@ -1989,26 +2003,37 @@ export function AdminTasksOutletsView({
               setFeedback(`Adjustment hari kerja dihapus dari ${config.label}.`);
             } catch (err) {
               setErrorFeedback(formatActionError(err, 'menghapus adjustment hari kerja'));
+              throw err;
             } finally {
               setBusy(false);
             }
           }}
           onAddAllRolesAdjustment={async (adj) => {
             setBusy(true);
+            setErrorFeedback(null);
+            setFeedback(null);
             try {
               await onSaveDayAdjustmentAllRoles(adj);
               setFeedback(
                 `Adjustment ${DAY_ADJUSTMENT_TYPE_LABELS[adj.type]} berhasil diterapkan ke semua divisi, tampil di Kalender, dan mengurangi Hari Efektif KPI.`
               );
+            } catch (err) {
+              setErrorFeedback(formatActionError(err, 'menyimpan adjustment semua divisi'));
+              throw err;
             } finally {
               setBusy(false);
             }
           }}
           onDeleteAllRolesAdjustment={async (adjId) => {
             setBusy(true);
+            setErrorFeedback(null);
+            setFeedback(null);
             try {
               await onDeleteDayAdjustmentAllRoles(adjId);
               setFeedback('Adjustment hari kerja dihapus dari semua divisi.');
+            } catch (err) {
+              setErrorFeedback(formatActionError(err, 'menghapus adjustment semua divisi'));
+              throw err;
             } finally {
               setBusy(false);
             }
