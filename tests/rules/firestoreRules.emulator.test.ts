@@ -669,6 +669,95 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
       );
     });
 
+    it('allows Owner and non-owner Admin to save full RoleConfig setDoc with dayAdjustments across all built-in and custom divisions at max scale', async () => {
+      const { today } = await seedBaselineData();
+      const ownerDb = asFirestore(
+        testEnv.authenticatedContext(OWNER_UID, {
+          email: OWNER_EMAIL,
+          email_verified: true,
+        })
+      );
+      const adminDb = asFirestore(
+        testEnv.authenticatedContext(ADMIN_UID, {
+          email: ADMIN_EMAIL,
+          email_verified: true,
+        })
+      );
+
+      const buildFullRolePayload = (roleId: string, label: string, refPrefix: string, uid: string) => ({
+        roleId,
+        label,
+        refPrefix,
+        start: APP_CONFIG.defaultStartDate,
+        ndays: APP_CONFIG.defaultWorkingDays,
+        openUntilMonth: '2027-12',
+        unlockedPastMonths: ['2020-01', '2020-02'],
+        closedMonths: ['2019-11', '2019-12'],
+        masterOutlets: Array.from({ length: 150 }, (_, i) => `OUT_${String(i + 1).padStart(3, '0')}`),
+        tasks: Array.from({ length: 30 }, (_, i) => ({
+          key: `task_${i + 1}`,
+          label: `TUGAS ${i + 1}`,
+          shortLabel: `T${i + 1}`,
+          defaultDate: '',
+          inputType: 'date',
+          formulaType: 'daily_plus_1',
+          toleranceOffset: 1,
+          formulaNote: 'SELISIH HARI + 1',
+        })),
+        outlets: Array.from({ length: 100 }, (_, i) => ({
+          code: `OUT_${String(i + 1).padStart(3, '0')}`,
+          person: i % 2 === 0 ? 'PETER' : 'CHARLES',
+        })),
+        outletsByPic: {
+          PETER: ['OUT_001', 'OUT_003'],
+          CHARLES: ['OUT_002', 'OUT_004'],
+        },
+        dayAdjustments: Array.from({ length: 200 }, (_, i) => ({
+          id: `adj_${String(i + 1).padStart(3, '0')}`,
+          type: i % 2 === 0 ? 'libur_nasional' : 'cuti_bersama',
+          scope: i === 0 ? 'all' : i % 2 === 0 ? 'role' : 'person',
+          ...(i > 0 && i % 2 === 1 ? { pic: 'PETER' } : {}),
+          dateFrom: today,
+          dateTo: today,
+          note: `LIBUR ${i + 1}`,
+        })),
+        updatedAt: serverTimestamp(),
+        updatedBy: uid,
+      });
+
+      // Save all-divisions adjustment across stock_accounting, gl, accounting, and custom role member
+      await assertSucceeds(
+        setDoc(
+          doc(ownerDb, 'roleConfigs', 'stock_accounting'),
+          buildFullRolePayload('stock_accounting', 'Stock Accounting', 'SA', OWNER_UID)
+        )
+      );
+      await assertSucceeds(
+        setDoc(
+          doc(adminDb, 'roleConfigs', 'stock_accounting'),
+          buildFullRolePayload('stock_accounting', 'Stock Accounting', 'SA', ADMIN_UID)
+        )
+      );
+      await assertSucceeds(
+        setDoc(
+          doc(adminDb, 'roleConfigs', 'gl'),
+          buildFullRolePayload('gl', 'GL', 'GL', ADMIN_UID)
+        )
+      );
+      await assertSucceeds(
+        setDoc(
+          doc(adminDb, 'roleConfigs', 'accounting'),
+          buildFullRolePayload('accounting', 'Accounting', 'ACC', ADMIN_UID)
+        )
+      );
+      await assertSucceeds(
+        setDoc(
+          doc(adminDb, 'roleConfigs', 'member'),
+          buildFullRolePayload('member', 'MEMBER', 'MEM', ADMIN_UID)
+        )
+      );
+    });
+
     it('enforces atomic counter + prefix authorization on /recordCounters and /savedRecords', async () => {
       const { today } = await seedBaselineData();
       const yymm = `${today.slice(2, 4)}${today.slice(5, 7)}`;

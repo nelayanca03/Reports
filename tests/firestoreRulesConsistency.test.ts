@@ -369,8 +369,25 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
       /function matchesPicUpper\(picUpper, targetPic\) \{\s*let cleanPic = targetPic is string \? targetPic\.trim\(\)\.upper\(\) : '';\s*return picUpper != '' && cleanPic != '' && cleanPic == picUpper;\s*\}/
     );
   });
+
+  it('keeps roleConfigs rules below Firestore 1000-expression limit when all optional fields and dayAdjustments are populated', () => {
+    const validRoleFn = rulesText.slice(
+      rulesText.indexOf('function isValidRoleConfig('),
+      rulesText.indexOf('function isValidMonthKey(')
+    );
+    assert.ok(
+      !validRoleFn.includes('.size() - 1'),
+      'isValidRoleConfig must avoid duplicate [size() - 1] list item validators to stay well below the 1000-expression AST limit'
+    );
+    const roleConfigsMatch = rulesText.match(/match \/roleConfigs\/\{roleId\} \{[\s\S]*?\n {4}\}/);
+    assert.ok(roleConfigsMatch, 'Expected match /roleConfigs/{roleId} block');
+    assert.ok(
+      !roleConfigsMatch[0].includes('.diff('),
+      'match /roleConfigs/{roleId} must not run full-document .diff() across large outlets/tasks/dayAdjustments arrays'
+    );
+    assert.ok(
+      !roleConfigsMatch[0].includes('incoming()'),
+      'match /roleConfigs/{roleId} should pass request.resource.data directly to avoid 100+ incoming() wrapper calls'
+    );
+  });
 });
-
-
-
-

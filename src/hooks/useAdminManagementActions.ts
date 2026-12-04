@@ -101,7 +101,9 @@ export function useAdminManagementActions({
   const saveRoleConfig = useCallback(
     async (roleId: OperationalRoleId, nextConfig: RoleConfig) => {
       const uid = auth.currentUser?.uid;
-      if (!uid) return;
+      if (!uid) {
+        throw new Error('Sesi login tidak aktif. Silakan muat ulang halaman dan coba lagi.');
+      }
       const path = `roleConfigs/${roleId}`;
       const validOpenMonth =
         nextConfig.openUntilMonth && /^\d{4}-\d{2}$/.test(nextConfig.openUntilMonth)
@@ -113,7 +115,13 @@ export function useAdminManagementActions({
       const validUnlockedPast = parseUnlockedPastMonths(nextConfig.unlockedPastMonths).filter(
         (m) => m < curMonth && !closedSet.has(m)
       );
-      const validDayAdjustments = parseDayAdjustments(nextConfig.dayAdjustments).map((adj) => ({
+      const manualAdjustmentsOnly = Array.isArray(nextConfig.dayAdjustments)
+        ? nextConfig.dayAdjustments.filter(
+            (adj) =>
+              !(adj && typeof adj === 'object' && typeof adj.id === 'string' && adj.id.startsWith('leave_'))
+          )
+        : [];
+      const validDayAdjustments = parseDayAdjustments(manualAdjustmentsOnly).map((adj) => ({
         ...adj,
         ...(adj.pic ? { pic: adj.pic.trim().toUpperCase().slice(0, 60) } : {}),
         ...(adj.note ? { note: adj.note.trim().toUpperCase().slice(0, 100) } : {}),
@@ -495,9 +503,13 @@ export function useAdminManagementActions({
   const saveDayAdjustmentAllRoles = useCallback(
     async (adjustment: WorkingDayAdjustment) => {
       const uid = auth.currentUser?.uid;
-      if (!uid || currentAccount?.role !== 'admin') return;
+      if (!uid || currentAccount?.role !== 'admin') {
+        throw new Error('Hanya akun berstatus Admin aktif yang dapat menyimpan adjustment hari kerja.');
+      }
       const sanitized = parseDayAdjustments([adjustment]);
-      if (sanitized.length === 0) return;
+      if (sanitized.length === 0) {
+        throw new Error('Data adjustment hari kerja tidak valid.');
+      }
       const entry = sanitized[0];
       const roleIds = getOrderedRoleIds(roleConfigs);
       for (const rId of roleIds) {
@@ -519,7 +531,10 @@ export function useAdminManagementActions({
       entries: Array<{ roleId: OperationalRoleId; adjustment: WorkingDayAdjustment }>
     ) => {
       const uid = auth.currentUser?.uid;
-      if (!uid || currentAccount?.role !== 'admin' || entries.length === 0) return;
+      if (!uid || currentAccount?.role !== 'admin') {
+        throw new Error('Hanya akun berstatus Admin aktif yang dapat menyimpan adjustment hari kerja.');
+      }
+      if (entries.length === 0) return;
 
       const byRole = new Map<OperationalRoleId, WorkingDayAdjustment[]>();
       for (const item of entries) {
@@ -549,7 +564,9 @@ export function useAdminManagementActions({
   const deleteDayAdjustmentAllRoles = useCallback(
     async (adjustmentId: string) => {
       const uid = auth.currentUser?.uid;
-      if (!uid || currentAccount?.role !== 'admin') return;
+      if (!uid || currentAccount?.role !== 'admin') {
+        throw new Error('Hanya akun berstatus Admin aktif yang dapat menghapus adjustment hari kerja.');
+      }
       const roleIds = getOrderedRoleIds(roleConfigs);
       for (const rId of roleIds) {
         const currentCfg = roleConfigs[rId] || DEFAULT_ROLE_CONFIGS[rId];
