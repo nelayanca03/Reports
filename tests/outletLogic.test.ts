@@ -784,8 +784,8 @@ describe('outletLogic: Cuti/Off approval flow, calendar expansion & KPI effectiv
     assert.equal(formatGridItemTitle(leaveGridItem), 'CUTI - PETER');
     assert.equal(formatGridItemChipLabel(leaveGridItem), 'CUTI - PETER');
 
-    // Canonical PIC matching: when requester has full name 'PETER SANTOSO' and empty picName,
-    // approved leave still matches canonical outlet PIC 'PETER' and deducts effective working days
+    // Exact PIC matching (no shortened first-token alias): 'PETER SANTOSO' must NOT collapse to 'PETER',
+    // and matches canonical outlet PIC when the full name matches (whitespace/case-normalized).
     const fullNameApprovedLeave = makeLeave({
       id: 'lr_4',
       requesterName: 'PETER SANTOSO',
@@ -796,14 +796,28 @@ describe('outletLogic: Cuti/Off approval flow, calendar expansion & KPI effectiv
       dateTo: '2026-11-05',
       workingDaysCount: 2,
     });
-    const canonicalAdj = mergeApprovedLeavesIntoDayAdjustments(
+    const nonMatchingAdj = mergeApprovedLeavesIntoDayAdjustments(
       'stock_accounting',
       [],
       [fullNameApprovedLeave],
       roleOutlets
     );
-    assert.equal(canonicalAdj.length, 1);
-    assert.equal(canonicalAdj[0]?.pic, 'PETER');
+    assert.equal(nonMatchingAdj.length, 1);
+    assert.equal(nonMatchingAdj[0]?.pic, 'PETER SANTOSO');
+
+    const exactFullOutlets = [{ person: 'Peter Santoso', code: 'DLS' }];
+    const spacedLeave = makeLeave({
+      ...fullNameApprovedLeave,
+      requesterPic: '  peter   santoso  ',
+    });
+    const exactMatchAdj = mergeApprovedLeavesIntoDayAdjustments(
+      'stock_accounting',
+      [],
+      [spacedLeave],
+      exactFullOutlets
+    );
+    assert.equal(exactMatchAdj.length, 1);
+    assert.equal(exactMatchAdj[0]?.pic, 'PETER SANTOSO');
 
     // Also verifies NELAYANCA03 account by name or email prefix is recognized as default leave approver
     const nelayanCorpAcc = {

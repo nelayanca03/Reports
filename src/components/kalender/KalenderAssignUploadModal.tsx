@@ -20,6 +20,7 @@ interface KalenderAssignUploadModalProps {
   open: boolean;
   assignablePics: AssignablePicOption[];
   roleConfigs?: Record<OperationalRoleId, RoleConfig>;
+  allowedRoleIds?: OperationalRoleId[];
   onClose: () => void;
   onBulkImport: (rows: ParsedAssignImportRow[]) => Promise<number>;
 }
@@ -28,6 +29,7 @@ export function KalenderAssignUploadModal({
   open,
   assignablePics,
   roleConfigs,
+  allowedRoleIds,
   onClose,
   onBulkImport,
 }: KalenderAssignUploadModalProps) {
@@ -74,7 +76,10 @@ export function KalenderAssignUploadModal({
         throw new Error('Format file tidak didukung. Unggah file .xlsx atau .csv.');
       }
 
-      const result = parseAssignImportRows(rawRows, assignablePics);
+      const result = parseAssignImportRows(rawRows, assignablePics, {
+        roleConfigs,
+        allowedRoleIds,
+      });
       setParseResult(result);
     } catch (err) {
       setParseError(err instanceof Error ? err.message : 'Gagal membaca file upload.');
@@ -84,7 +89,14 @@ export function KalenderAssignUploadModal({
   };
 
   const handleConfirmImport = async () => {
-    if (!parseResult || parseResult.validRows.length === 0 || importing) return;
+    if (
+      !parseResult ||
+      parseResult.validRows.length === 0 ||
+      parseResult.errors.length > 0 ||
+      importing
+    ) {
+      return;
+    }
     setImporting(true);
     setParseError(null);
     try {
@@ -100,6 +112,8 @@ export function KalenderAssignUploadModal({
 
   const validCount = parseResult?.validRows.length || 0;
   const errorCount = parseResult?.errors.length || 0;
+  const isBlockedByErrors = errorCount > 0;
+  const canImport = validCount > 0 && !isBlockedByErrors && !importing;
 
   return (
     <div
@@ -145,11 +159,11 @@ export function KalenderAssignUploadModal({
               <p className="mt-0.5 text-[11px] text-blue-800/80 dark:text-blue-300/80">
                 Kolom: <span className="font-mono font-semibold">Tanggal</span> (YYYY-MM-DD / DD/MM/YYYY),{' '}
                 <span className="font-mono font-semibold">Jam</span> (08:00–19:00),{' '}
-                <span className="font-mono font-semibold">PIC</span> (isi nama PIC, atau kosongkan / tulis <span className="font-mono font-semibold">SEMUA</span> untuk Assign Divisi),{' '}
+                <span className="font-mono font-semibold">PIC</span> (harus persis sama dengan nama di Master User/PIC tanpa singkatan, atau tulis <span className="font-mono font-semibold">SEMUA</span> untuk Assign Divisi),{' '}
                 <span className="font-mono font-semibold">Divisi</span>,{' '}
                 <span className="font-mono font-semibold">Outlet</span>,{' '}
                 <span className="font-mono font-semibold">Judul Tugas</span>,{' '}
-                <span className="font-mono font-semibold">Catatan</span>.
+                <span className="font-mono font-semibold">Catatan</span>. Jika ada satu saja nama yang tidak terdaftar di Master, upload akan ditolak.
               </p>
             </div>
             <button
@@ -210,19 +224,21 @@ export function KalenderAssignUploadModal({
               <div className="flex flex-wrap items-center gap-3 text-xs">
                 <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  {validCount} baris valid siap diimport
+                  {validCount} baris sesuai Master
                 </span>
-                {errorCount > 0 && (
-                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 font-semibold text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300">
+                {isBlockedByErrors && (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 font-semibold text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
                     <AlertCircle className="h-3.5 w-3.5" />
-                    {errorCount} baris perlu diperbaiki
+                    Upload ditolak ({errorCount} baris tidak valid)
                   </span>
                 )}
               </div>
 
-              {errorCount > 0 && (
-                <div className="max-h-32 overflow-y-auto rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
-                  <div className="mb-1 font-semibold">Baris dilewati karena tidak valid:</div>
+              {isBlockedByErrors && (
+                <div className="max-h-48 overflow-y-auto rounded-lg border border-red-200 bg-red-50/80 p-3 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
+                  <div className="mb-1 font-semibold">
+                    Upload ditolak — semua nama &amp; data harus sesuai dengan Master sebelum dapat diimport:
+                  </div>
                   <ul className="list-disc space-y-0.5 pl-4">
                     {parseResult.errors.map((err, idx) => (
                       <li key={`${err.rowNumber}_${idx}`}>
@@ -298,12 +314,18 @@ export function KalenderAssignUploadModal({
           </button>
           <button
             type="button"
-            disabled={importing || validCount === 0}
+            disabled={!canImport}
             onClick={handleConfirmImport}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-700 px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
           >
             <Upload className="h-3.5 w-3.5" />
-            <span>{importing ? 'Mengimport...' : `Import ${validCount} Assign`}</span>
+            <span>
+              {importing
+                ? 'Mengimport...'
+                : isBlockedByErrors
+                  ? `Upload Ditolak (${errorCount} Error)`
+                  : `Import ${validCount} Assign`}
+            </span>
           </button>
         </div>
       </div>

@@ -124,7 +124,7 @@ export function useAdminManagementActions({
     try {
       const boundedOutlets = nextConfig.outlets.slice(0, 100).map((o) => ({
         code: (o.code || '').trim().toUpperCase().slice(0, 40),
-        person: (o.person || '').trim().toUpperCase().slice(0, 60),
+        person: (o.person || '').replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 60),
       }));
       const cleanTasks = sanitizeTaskDefinitions(nextConfig.tasks).map((t) => ({
         ...t,
@@ -561,11 +561,11 @@ export function useAdminManagementActions({
       try {
         const existingSnap = await getDoc(accRef);
         const existingData = existingSnap.exists() ? existingSnap.data() : null;
-        const cleanName = input.name.trim().toUpperCase().slice(0, 80);
+        const cleanName = input.name.replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 80);
         const cleanPic =
           effectiveRole === 'admin'
             ? ''
-            : (input.picName.trim() || cleanName).toUpperCase().slice(0, 60);
+            : (input.picName.replace(/\s+/g, ' ').trim() || cleanName).toUpperCase().slice(0, 60);
         const validRefPrefix =
           effectiveRole === 'accounting' && isValidRecordPrefix(input.refPrefix)
             ? input.refPrefix.trim().toUpperCase()
@@ -635,20 +635,24 @@ export function useAdminManagementActions({
         });
 
         // If an existing operational user's name/PIC changed within the same division,
-        // keep their assigned outlets in roleConfigs synchronized with the new name.
+        // keep their assigned outlets in roleConfigs synchronized with the new exact name.
         if (existingData && effectiveRole !== 'admin') {
           const prevRole = existingData.role as AccountRole | undefined;
-          const prevPic = String(existingData.picName || existingData.name || '')
-            .trim()
-            .toUpperCase();
-          if (prevRole === effectiveRole && prevPic && cleanPic && prevPic !== cleanPic) {
+          const prevNames = new Set(
+            [existingData.picName, existingData.name]
+              .map((v) => String(v || '').replace(/\s+/g, ' ').trim().toUpperCase())
+              .filter((v) => Boolean(v) && v !== cleanPic)
+          );
+          if (prevRole === effectiveRole && prevNames.size > 0 && cleanPic) {
             const targetCfg = roleConfigs[effectiveRole];
             if (
               targetCfg &&
-              targetCfg.outlets.some((o) => (o.person || '').trim().toUpperCase() === prevPic)
+              targetCfg.outlets.some((o) =>
+                prevNames.has((o.person || '').replace(/\s+/g, ' ').trim().toUpperCase())
+              )
             ) {
               const renamedOutlets = targetCfg.outlets.map((o) =>
-                (o.person || '').trim().toUpperCase() === prevPic
+                prevNames.has((o.person || '').replace(/\s+/g, ' ').trim().toUpperCase())
                   ? { ...o, person: cleanPic }
                   : o
               );

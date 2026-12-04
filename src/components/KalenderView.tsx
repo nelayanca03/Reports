@@ -227,6 +227,14 @@ export function KalenderView({
     [roleConfigs, managedAccounts, assignableRoles]
   );
 
+  const masterUploadPics = useMemo(
+    () =>
+      resolveAllAssignablePics(roleConfigs, managedAccounts, assignableRoles, {
+        registeredUsersOnlyWhenAvailable: true,
+      }),
+    [roleConfigs, managedAccounts, assignableRoles]
+  );
+
   const allMasterOutlets = useMemo(
     () => getMasterOutletOptions(roleConfigs).map((o) => o.code),
     [roleConfigs]
@@ -1886,8 +1894,9 @@ export function KalenderView({
       {canManageAssigns && (
         <KalenderAssignUploadModal
           open={uploadModalOpen}
-          assignablePics={assignablePics}
+          assignablePics={masterUploadPics}
           roleConfigs={roleConfigs}
+          allowedRoleIds={assignableRoles}
           onClose={() => setUploadModalOpen(false)}
           onBulkImport={handleBulkImportAssigns}
         />

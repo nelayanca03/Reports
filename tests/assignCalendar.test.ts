@@ -1232,7 +1232,88 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
       ['overdue_oldest', 'overdue_yesterday']
     );
   });
+
+  it('rejects Upload Assign rows with PIC or Division names not matching Master exactly (no shortened names or fake division slugs)', () => {
+    const edbertFullAcc: AccountProfile = {
+      id: 'edbert_chandra',
+      email: 'edbert@company.com',
+      name: 'Edbert Chandra',
+      role: 'stock_accounting',
+      picName: 'Edbert Chandra',
+      active: true,
+    };
+    const rinaGlAcc: AccountProfile = {
+      id: 'rina',
+      email: 'rina@company.com',
+      name: 'Rina',
+      role: 'gl',
+      picName: 'Rina',
+      active: true,
+    };
+    const roleConfigsWithLegacyOutlet = {
+      ...DEFAULT_ROLE_CONFIGS,
+      stock_accounting: {
+        ...DEFAULT_ROLE_CONFIGS.stock_accounting,
+        outlets: [
+          { person: 'EDBERT', code: 'MJ' }, // legacy unlinked short name
+          { person: 'EDBERT CHANDRA', code: 'DLS' },
+        ],
+      },
+      gl: {
+        ...DEFAULT_ROLE_CONFIGS.gl,
+        outlets: [{ person: 'RINA', code: 'NCBC' }],
+      },
+    };
+
+    const masterUploadPics = resolveAllAssignablePics(
+      roleConfigsWithLegacyOutlet,
+      [edbertFullAcc, rinaGlAcc],
+      ['stock_accounting', 'gl', 'accounting'],
+      { registeredUsersOnlyWhenAvailable: true }
+    );
+    assert.deepEqual(
+      masterUploadPics.map((p) => p.picUpper),
+      ['EDBERT CHANDRA', 'RINA']
+    );
+
+    const rows: string[][] = [
+      ['Tanggal', 'Jam', 'PIC', 'Divisi', 'Outlet', 'Judul Tugas', 'Catatan'],
+      // Row 2: Valid exact full name with extra whitespace / mixed case
+      ['2026-12-05', '09:00', '  edbert   chandra  ', 'Stock Accounting', 'DLS', 'Stock Opname', ''],
+      // Row 3: Shortened name "Edbert" must be REJECTED (even though legacy outlet has EDBERT)
+      ['2026-12-05', '10:00', 'Edbert', 'Stock Accounting', 'MJ', 'Audit', ''],
+      // Row 4: Unregistered multi-word name with BLANK Divisi must be REJECTED (not turned into fake division slug!)
+      ['2026-12-05', '11:00', 'Budi Santoso', '', 'DLS', 'Cek Stok', ''],
+      // Row 5: Registered PIC paired with WRONG division must be REJECTED
+      ['2026-12-05', '13:00', 'Edbert Chandra', 'GL', 'DLS', 'Closing', ''],
+      // Row 6: Wildcard PIC with unregistered division must be REJECTED
+      ['2026-12-05', '14:00', 'SEMUA', 'Divisi Palsu', '', 'Meeting', ''],
+      // Row 7: Valid Division assign
+      ['2026-12-05', '15:00', 'SEMUA', 'GL', '', 'Briefing GL', ''],
+    ];
+
+    const parsed = parseAssignImportRows(rows, masterUploadPics, {
+      roleConfigs: roleConfigsWithLegacyOutlet,
+      allowedRoleIds: ['stock_accounting', 'gl', 'accounting'],
+    });
+
+    assert.equal(parsed.validRows.length, 2);
+    assert.equal(parsed.validRows[0].assignedPicUpper, 'EDBERT CHANDRA');
+    assert.equal(parsed.validRows[0].assignedRole, 'stock_accounting');
+    assert.equal(parsed.validRows[1].assignScope, 'division');
+    assert.equal(parsed.validRows[1].assignedDivision, 'gl');
+
+    assert.deepEqual(
+      parsed.errors.map((e) => e.rowNumber),
+      [3, 4, 5, 6]
+    );
+    assert.match(parsed.errors[0].message, /tidak terdaftar di Master/i);
+    assert.match(parsed.errors[1].message, /tidak terdaftar di Master/i);
+    assert.match(parsed.errors[2].message, /tidak terdaftar pada divisi/i);
+    assert.match(parsed.errors[3].message, /tidak terdaftar di Master/i);
+  });
 });
+
 
 
 

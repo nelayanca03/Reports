@@ -23,6 +23,7 @@ import {
   fmtMonth,
   fmtWeek,
   formatPicTitle,
+  getAccountPicUpper,
   getActiveTasksForDay,
   getPeopleMap,
   getPersonList,
@@ -351,14 +352,15 @@ export function InputHarianView({
         lower.includes('missing or insufficient permissions') ||
         lower.includes('permission-denied')
       ) {
-        if (!isAdmin && ownPic) {
-          const picKey = ownPic.toUpperCase();
-          const syncedOutlets = config.outletsByPic?.[picKey];
+        if (!isAdmin) {
+          const accountPicKey = getAccountPicUpper(account);
+          const picKey = accountPicKey || (ownPic ? ownPic.replace(/\s+/g, ' ').trim().toUpperCase() : '');
+          const syncedOutlets = picKey ? config.outletsByPic?.[picKey] : undefined;
           const missingOutlet = dirtySections.find(
             (s) => !syncedOutlets || !syncedOutlets.includes(s.outlet)
           );
-          if (!config.outletsByPic || missingOutlet) {
-            return `Gagal menyimpan ${stage}: izin outlet ${missingOutlet?.outlet || activeOutlet} untuk PIC ${picKey} belum tersinkronisasi di server. Minta Admin membuka aplikasi sebentar agar konfigurasi PIC & Outlet tersinkronisasi.`;
+          if (!config.outletsByPic || !picKey || missingOutlet) {
+            return `Gagal menyimpan ${stage}: izin outlet ${missingOutlet?.outlet || activeOutlet} untuk PIC "${picKey || '-'}" belum sesuai/tersinkronisasi di Master PIC & Outlet. Minta Admin menyamakan nama PIC pada menu User dan Pengaturan PIC ke Outlet.`;
           }
         }
         return errPath

@@ -354,7 +354,23 @@ describe('firestore.rules structural invariants & blueprint sync', () => {
       'canWriteCalendarAssignResponse must inline canAccountWriteAssignResponse only once'
     );
   });
+
+  it('enforces exact full PIC name matching in firestore.rules without first-token shortened aliases', () => {
+    assert.ok(
+      !rulesText.includes('firstToken') && !rulesText.includes(".split(' ')[0]"),
+      'firestore.rules must use exact picUpper matching with no shortened first-token aliases'
+    );
+    assert.match(
+      rulesText,
+      /function monthVisitKeysForPic\(picUpper, monthKey\) \{\s*let prefix = picUpper \+ '\|' \+ monthKey \+ '-';/
+    );
+    assert.match(
+      rulesText,
+      /function matchesPicUpper\(picUpper, targetPic\) \{\s*let cleanPic = targetPic is string \? targetPic\.trim\(\)\.upper\(\) : '';\s*return picUpper != '' && cleanPic != '' && cleanPic == picUpper;\s*\}/
+    );
+  });
 });
+
 
 
 

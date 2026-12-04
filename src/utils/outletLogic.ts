@@ -2379,11 +2379,15 @@ export function validateAssignReturnTimeTiming(params: {
   return null;
 }
 
+export function normalizePicName(raw: string | null | undefined): string {
+  return (raw || '').replace(/\s+/g, ' ').trim().toUpperCase();
+}
+
 export function getAccountPicUpper(
   account: Pick<AccountProfile, 'picName' | 'name'> | null | undefined
 ): string {
   if (!account) return '';
-  return ((account.picName || '').trim() || (account.name || '').trim()).toUpperCase();
+  return normalizePicName(account.picName) || normalizePicName(account.name);
 }
 
 export function isAssignUiHiddenForRole(
@@ -2999,28 +3003,14 @@ export function matchCanonicalPersonFromOutlets(
   const personList = getPersonList(outlets);
   if (personList.length === 0) return '';
   const cleaned = candidates
-    .map((c) => (c || '').trim().toUpperCase())
+    .map((c) => normalizePicName(c))
     .filter(Boolean);
 
   for (const cand of cleaned) {
-    const exact = personList.find((p) => p.toUpperCase() === cand);
+    const exact = personList.find((p) => normalizePicName(p) === cand);
     if (exact) return exact;
   }
 
-  for (const cand of cleaned) {
-    const firstToken = cand.split(/[\s._-]+/)[0] || '';
-    const prefixMatches = personList.filter((p) => {
-      const pUp = p.toUpperCase();
-      return (
-        (firstToken.length >= 2 && pUp === firstToken) ||
-        cand.startsWith(`${pUp} `) ||
-        pUp.startsWith(`${cand} `)
-      );
-    });
-    if (prefixMatches.length === 1) {
-      return prefixMatches[0];
-    }
-  }
   return '';
 }
 
@@ -3030,12 +3020,12 @@ export function resolveAccountPic(
 ): string | null {
   if (!account) return '';
   if (account.role === 'admin') return null;
-  const rawPic = (account.picName || '').trim().toUpperCase();
-  const rawName = (account.name || '').trim().toUpperCase();
-  const emailLocal = ((account.email || '').split('@')[0] || '').trim().toUpperCase();
-  const matched = matchCanonicalPersonFromOutlets([rawPic, rawName, emailLocal], outlets);
+  const rawPic = normalizePicName(account.picName);
+  const rawName = normalizePicName(account.name);
+  const matched = matchCanonicalPersonFromOutlets([rawPic, rawName], outlets);
   if (matched) return matched;
   if (rawPic) return rawPic;
+  if (rawName) return rawName;
   return '';
 }
 
@@ -3047,8 +3037,9 @@ export function canAccountEditPic(
   if (!account) return false;
   if (account.role === 'admin') return true;
   const ownPic = resolveAccountPic(account, outlets);
-  if (!ownPic || !targetPic) return false;
-  return ownPic.trim().toUpperCase() === targetPic.trim().toUpperCase();
+  const cleanTarget = normalizePicName(targetPic);
+  if (!ownPic || !cleanTarget) return false;
+  return normalizePicName(ownPic) === cleanTarget;
 }
 
 export function buildOutletsByPicMap(
@@ -3065,13 +3056,9 @@ export function buildOutletsByPicMap(
   };
   for (const item of outlets) {
     const code = (item.code || '').trim();
-    const pic = (item.person || '').trim().toUpperCase();
+    const pic = normalizePicName(item.person);
     if (!code || !pic) continue;
     addCode(pic, code);
-    const firstToken = pic.split(/\s+/)[0] || '';
-    if (firstToken && firstToken !== pic) {
-      addCode(firstToken, code);
-    }
   }
   return map;
 }
@@ -3087,7 +3074,8 @@ export interface AssignablePicOption {
 export function resolveAllAssignablePics(
   roleConfigs: Record<OperationalRoleId, RoleConfig>,
   managedAccounts: AccountProfile[] = [],
-  allowedRoles?: OperationalRoleId[]
+  allowedRoles?: OperationalRoleId[],
+  options?: { registeredUsersOnlyWhenAvailable?: boolean }
 ): AssignablePicOption[] {
   const defaultRoleOrder: OperationalRoleId[] = getOrderedRoleIds(roleConfigs);
   const roleOrder: OperationalRoleId[] =
@@ -3097,10 +3085,15 @@ export function resolveAllAssignablePics(
   const allowedSet = new Set<OperationalRoleId>(roleOrder);
   const byKey = new Map<string, AssignablePicOption>();
 
+  const activeOperationalAccounts = managedAccounts.filter(
+    (acc) => acc.active && acc.role !== 'admin'
+  );
+  const restrictToRegisteredUsers =
+    Boolean(options?.registeredUsersOnlyWhenAvailable) && activeOperationalAccounts.length > 0;
+
   const accountByRolePic = new Map<string, AccountProfile>();
   const accountByPic = new Map<string, AccountProfile>();
-  for (const acc of managedAccounts) {
-    if (!acc.active || acc.role === 'admin') continue;
+  for (const acc of activeOperationalAccounts) {
     const picUpper = getAccountPicUpper(acc);
     if (!picUpper) continue;
     accountByRolePic.set(`${acc.role}|${picUpper}`, acc);
@@ -3112,13 +3105,16 @@ export function resolveAllAssignablePics(
   for (const roleId of roleOrder) {
     const outlets = roleConfigs[roleId]?.outlets || [];
     for (const item of outlets) {
-      const pic = (item.person || '').trim();
+      const pic = (item.person || '').replace(/\s+/g, ' ').trim();
       const code = (item.code || '').trim();
       if (!pic) continue;
-      const picUpper = pic.toUpperCase();
+      const picUpper = normalizePicName(pic);
       const key = `${roleId}|${picUpper}`;
       const matchedAcc =
         accountByRolePic.get(key) || accountByPic.get(picUpper);
+      if (restrictToRegisteredUsers && !matchedAcc) {
+        continue;
+      }
       const existing = byKey.get(key);
       if (!existing) {
         byKey.set(key, {
@@ -3139,13 +3135,14 @@ export function resolveAllAssignablePics(
     }
   }
 
-  for (const acc of managedAccounts) {
-    if (!acc.active || acc.role === 'admin') continue;
+  for (const acc of activeOperationalAccounts) {
     const roleId = acc.role as OperationalRoleId;
     if (!allowedSet.has(roleId)) continue;
-    const pic = (acc.picName || '').trim() || (acc.name || '').trim();
+    const pic =
+      (acc.picName || '').replace(/\s+/g, ' ').trim() ||
+      (acc.name || '').replace(/\s+/g, ' ').trim();
     if (!pic) continue;
-    const picUpper = pic.toUpperCase();
+    const picUpper = normalizePicName(pic);
     const key = `${roleId}|${picUpper}`;
     if (!byKey.has(key)) {
       byKey.set(key, {

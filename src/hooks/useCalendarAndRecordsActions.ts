@@ -49,7 +49,9 @@ import {
   normalizeCalendarVisibleTo,
   normalizeCalendarWeekdays,
   normalizeExcludedDates,
+  normalizePicName,
   resolveAccountPic,
+  resolveAllAssignablePics,
   resolveAuthorizedRecordPrefix,
   shiftIsoDays,
   todayIso,
@@ -61,6 +63,7 @@ interface UseCalendarAndRecordsActionsParams {
   effectiveRoleId: OperationalRoleId;
   activeOutlets: OutletAssignment[];
   roleConfigs?: Record<OperationalRoleId, RoleConfig>;
+  managedAccounts?: AccountProfile[];
   calendarEvents: CalendarEvent[];
   leaveApprovalFlow?: LeaveApprovalFlowConfig | null;
 }
@@ -101,6 +104,7 @@ export function useCalendarAndRecordsActions({
   effectiveRoleId,
   activeOutlets,
   roleConfigs,
+  managedAccounts = [],
   calendarEvents,
   leaveApprovalFlow,
 }: UseCalendarAndRecordsActionsParams) {
@@ -448,8 +452,33 @@ export function useCalendarAndRecordsActions({
       const allowedRoles = getAssignableRolesForAccount(currentAccount, roleConfigs);
       if (rows.some((r) => !allowedRoles.includes(r.assignedRole))) {
         throw new Error(
-          'Akun Anda tidak memiliki izin untuk mengunggah assign pada divisi tersebut.'
+          'Upload ditolak: terdapat divisi yang tidak terdaftar atau tidak diizinkan untuk akun Anda.'
         );
+      }
+
+      if (roleConfigs) {
+        const masterPics = resolveAllAssignablePics(roleConfigs, managedAccounts, allowedRoles, {
+          registeredUsersOnlyWhenAvailable: true,
+        });
+        const masterPicKeys = new Set(
+          masterPics.map((p) => `${p.roleId}|${normalizePicName(p.picUpper || p.pic)}`)
+        );
+        const unmatchedNames: string[] = [];
+        for (const r of rows) {
+          if (r.assignScope === 'division') continue;
+          const normPic = normalizePicName(r.assignedPic || r.assignedPicUpper);
+          if (!normPic || !masterPicKeys.has(`${r.assignedRole}|${normPic}`)) {
+            const label = r.assignedPic || r.assignedPicUpper || '(kosong)';
+            if (!unmatchedNames.includes(label)) {
+              unmatchedNames.push(label);
+            }
+          }
+        }
+        if (unmatchedNames.length > 0) {
+          throw new Error(
+            `Upload ditolak: nama PIC tidak sesuai dengan Master (${unmatchedNames.slice(0, 5).join(', ')}${unmatchedNames.length > 5 ? ', ...' : ''}). Samakan seluruh nama dengan Master terlebih dahulu.`
+          );
+        }
       }
 
       const createdByName =
@@ -472,7 +501,7 @@ export function useCalendarAndRecordsActions({
               : 'stock_accounting';
             const cleanPic = isDivision
               ? ''
-              : row.assignedPic.replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 60).trim();
+              : normalizePicName(row.assignedPic || row.assignedPicUpper).slice(0, 60).trim();
             batch.set(doc(db, 'calendarEvents', eventId), {
               title: row.title.trim().toUpperCase().slice(0, 120),
               date: row.date,
@@ -483,7 +512,7 @@ export function useCalendarAndRecordsActions({
               assignScope: isDivision ? 'division' : 'pic',
               assignedDivision: isDivision ? normalizedRole : '',
               assignedPic: cleanPic,
-              assignedPicUpper: isDivision ? '' : cleanPic.toUpperCase(),
+              assignedPicUpper: isDivision ? '' : cleanPic,
               assignedEmail: isDivision
                 ? ''
                 : (row.assignedEmail || '').trim().toLowerCase().slice(0, 120),
@@ -509,7 +538,7 @@ export function useCalendarAndRecordsActions({
       }
       return totalCreated;
     },
-    [currentAccount, roleConfigs]
+    [currentAccount, roleConfigs, managedAccounts]
   );
 
   const updateAssignResponse = useCallback(

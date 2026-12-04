@@ -432,17 +432,10 @@ service cloud.firestore {
     }
 
     function roleOutletsFromCfg(cfg, picUpper) {
-      let firstToken = picUpper.split(' ')[0];
       return ('outletsByPic' in cfg && cfg.outletsByPic is map)
-        ? (
-          (picUpper in cfg.outletsByPic && cfg.outletsByPic[picUpper] is list)
-            ? cfg.outletsByPic[picUpper]
-            : (
-              (firstToken in cfg.outletsByPic && cfg.outletsByPic[firstToken] is list)
-                ? cfg.outletsByPic[firstToken]
-                : []
-            )
-        )
+        && (picUpper in cfg.outletsByPic)
+        && (cfg.outletsByPic[picUpper] is list)
+        ? cfg.outletsByPic[picUpper]
         : [];
     }
 
@@ -476,17 +469,13 @@ service cloud.firestore {
     }
 
     function allowedVisitKeysForPic(picUpper) {
-      let firstToken = picUpper.split(' ')[0];
       let y = yesterdayWibDateKey();
       let t = currentWibDateKey();
       let tm = tomorrowWibDateKey();
       return [
         picUpper + '|' + y,
         picUpper + '|' + t,
-        picUpper + '|' + tm,
-        firstToken + '|' + y,
-        firstToken + '|' + t,
-        firstToken + '|' + tm
+        picUpper + '|' + tm
       ];
     }
 
@@ -507,7 +496,7 @@ service cloud.firestore {
     }
 
     function monthVisitKeysForPic(picUpper, monthKey) {
-      let prefix = picUpper.split(' ')[0] + '|' + monthKey + '-';
+      let prefix = picUpper + '|' + monthKey + '-';
       return [
         prefix + '01', prefix + '02', prefix + '03', prefix + '04', prefix + '05',
         prefix + '06', prefix + '07', prefix + '08', prefix + '09', prefix + '10',
@@ -599,13 +588,8 @@ service cloud.firestore {
     }
 
     function matchesPicUpper(picUpper, targetPic) {
-      let firstToken = picUpper.split(' ')[0];
       let cleanPic = targetPic is string ? targetPic.trim().upper() : '';
-      return picUpper != '' && cleanPic != '' && (
-        cleanPic == picUpper
-        || cleanPic == firstToken
-        || cleanPic.split(' ')[0] == firstToken
-      );
+      return picUpper != '' && cleanPic != '' && cleanPic == picUpper;
     }
 
     function canPicWriteSavedRecordWithCfg(roleId, picUpper, cfg, prefix, pic, outlet) {

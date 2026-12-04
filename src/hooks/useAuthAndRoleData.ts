@@ -572,6 +572,7 @@ export function useAuthAndRoleData() {
     effectiveRoleId,
     activeOutlets: activeConfig.outlets,
     roleConfigs,
+    managedAccounts,
     calendarEvents,
     leaveApprovalFlow,
   });

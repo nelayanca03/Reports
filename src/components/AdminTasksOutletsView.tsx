@@ -44,6 +44,7 @@ import {
   isCustomScheduledTask,
   isPeriodOpen,
   isScheduledTaskExpired,
+  normalizePicName,
   shiftMonthKey,
   todayIso,
 } from '../utils/outletLogic';
@@ -204,6 +205,7 @@ export function AdminTasksOutletsView({
   const [outletPerson, setOutletPerson] = useState('');
   const [outletCode, setOutletCode] = useState('');
   const [selectedOutletCodes, setSelectedOutletCodes] = useState<string[]>([]);
+  const [migrateTargetByPic, setMigrateTargetByPic] = useState<Record<string, string>>({});
   const [errorFeedback, setErrorFeedback] = useState<string | null>(null);
 
   // Month access state (defaults to configured openUntilMonth or Dec 2027 for convenience)
@@ -227,6 +229,7 @@ export function AdminTasksOutletsView({
     setOutletPerson('');
     setOutletCode('');
     setSelectedOutletCodes([]);
+    setMigrateTargetByPic({});
     setToleranceDrafts({});
     setFeedback(null);
     setErrorFeedback(null);
@@ -243,8 +246,8 @@ export function AdminTasksOutletsView({
   const registeredRoleUsers = useMemo(() => {
     const byPic = new Map<string, { pic: string; displayName: string; emails: string[] }>();
     for (const acc of roleAccounts) {
-      const pic = (acc.picName || acc.name || '').trim().toUpperCase();
-      const displayName = (acc.name || acc.picName || '').trim().toUpperCase();
+      const pic = normalizePicName(acc.picName || acc.name);
+      const displayName = normalizePicName(acc.name || acc.picName);
       if (!pic) continue;
       const existing = byPic.get(pic);
       if (!existing) {
@@ -1836,7 +1839,10 @@ export function AdminTasksOutletsView({
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {peopleList.map((person) => {
-              const linkedUser = registeredRoleUserMap.get(person.trim().toUpperCase());
+              const normalizedPerson = normalizePicName(person);
+              const linkedUser = registeredRoleUserMap.get(normalizedPerson);
+              const migrateTarget =
+                migrateTargetByPic[normalizedPerson] || registeredRoleUsers[0]?.pic || '';
               return (
                 <div key={person} className="flex flex-col gap-2.5 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                   <div>
@@ -1849,13 +1855,72 @@ export function AdminTasksOutletsView({
                           {linkedUser.emails.join(', ')}
                         </span>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => setActiveSection('users')}
-                          className="text-[11px] font-medium text-amber-700 hover:underline dark:text-amber-400"
-                        >
-                          Belum terhubung ke User aktif · Daftarkan di 4. User
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveSection('users')}
+                            className="text-[11px] font-medium text-amber-700 hover:underline dark:text-amber-400"
+                          >
+                            Belum terhubung ke User aktif · Daftarkan di 4. User
+                          </button>
+                          {registeredRoleUsers.length > 0 && (
+                            <div className="inline-flex items-center gap-1.5">
+                              <select
+                                value={migrateTarget}
+                                disabled={busy}
+                                onChange={(e) =>
+                                  setMigrateTargetByPic((prev) => ({
+                                    ...prev,
+                                    [normalizedPerson]: e.target.value,
+                                  }))
+                                }
+                                aria-label={`Pilih User tujuan untuk memindahkan outlet ${person}`}
+                                className="min-h-[28px] rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-800 dark:border-amber-700 dark:bg-slate-800 dark:text-slate-100"
+                              >
+                                {registeredRoleUsers.map((u) => (
+                                  <option key={u.pic} value={u.pic}>
+                                    {u.pic}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={busy || !migrateTarget}
+                                onClick={async () => {
+                                  if (!migrateTarget) return;
+                                  setBusy(true);
+                                  setErrorFeedback(null);
+                                  setFeedback(null);
+                                  try {
+                                    const nextOutlets = config.outlets.map((o) =>
+                                      normalizePicName(o.person) === normalizedPerson
+                                        ? { ...o, person: migrateTarget }
+                                        : o
+                                    );
+                                    await onSaveRoleConfig(safeTargetRole, {
+                                      ...config,
+                                      outlets: nextOutlets,
+                                    });
+                                    setFeedback(
+                                      `Semua outlet milik "${person}" (${peopleMap[person].length} outlet) dipindahkan ke "${migrateTarget}".`
+                                    );
+                                  } catch (err) {
+                                    setErrorFeedback(
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Gagal memindahkan outlet ke User aktif.'
+                                    );
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                                className="min-h-[28px] rounded-md bg-amber-600 px-2.5 py-0.5 text-[11px] font-semibold text-white transition-colors hover:bg-amber-700 disabled:opacity-50 dark:bg-amber-500 dark:hover:bg-amber-600"
+                              >
+                                Pindahkan ke User
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400">

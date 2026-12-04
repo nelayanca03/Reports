@@ -77,6 +77,36 @@ describe('workspace helpers: PIC, visits, records, and locking', () => {
     assert.equal(resolveAccountPic(accByNameFallback, OUTLETS), 'MELVIN');
   });
 
+  it('enforces exact full PIC names without creating shortened first-token aliases', () => {
+    const multiWordOutlets: OutletAssignment[] = [
+      { person: 'Edbert   Chandra', code: 'MJ' },
+      { person: 'EDBERT CHANDRA', code: 'DLS' },
+    ];
+    const map = buildOutletsByPicMap(multiWordOutlets);
+    assert.deepEqual(map, {
+      'EDBERT CHANDRA': ['MJ', 'DLS'],
+    });
+    assert.equal('EDBERT' in map, false);
+
+    const fullAcc: Pick<AccountProfile, 'role' | 'picName' | 'name'> = {
+      role: 'stock_accounting',
+      picName: 'Edbert Chandra',
+      name: 'Edbert Chandra',
+    };
+    const shortAcc: Pick<AccountProfile, 'role' | 'picName' | 'name'> = {
+      role: 'stock_accounting',
+      picName: 'Edbert',
+      name: 'Edbert',
+    };
+
+    assert.equal(resolveAccountPic(fullAcc, multiWordOutlets), 'Edbert   Chandra');
+    assert.equal(canAccountEditPic(fullAcc, multiWordOutlets, 'EDBERT CHANDRA'), true);
+    assert.equal(canAccountEditPic(fullAcc, multiWordOutlets, 'EDBERT'), false);
+
+    assert.equal(canAccountEditPic(shortAcc, multiWordOutlets, 'EDBERT CHANDRA'), false);
+    assert.equal(canAccountEditPic(shortAcc, [{ person: 'EDBERT', code: 'MJ' }], 'EDBERT'), true);
+  });
+
   it('normalizes legacy single visit and multi-entry visit arrays', () => {
     const legacy = getVisitEntries({ ok: true, outlet: 'NKPM', f: '08:30', t: '10:00', n: 'SO' });
     assert.equal(legacy.length, 1);

@@ -1,12 +1,18 @@
-import { CalendarAssignScope, CalendarEvent, OperationalRoleId } from '../types/outlet';
+import { CalendarAssignScope, CalendarEvent, OperationalRoleId, RoleConfig } from '../types/outlet';
 import { downloadXlsxWorkbook } from './exportXlsx';
 import {
   AssignablePicOption,
+  BUILT_IN_ROLE_IDS,
   CALENDAR_TIME_SLOTS,
   ROLE_LABELS,
-  isValidRoleId,
+  normalizePicName,
   todayIso,
 } from './outletLogic';
+
+export interface ParseAssignImportOptions {
+  roleConfigs?: Record<OperationalRoleId, RoleConfig>;
+  allowedRoleIds?: OperationalRoleId[];
+}
 
 export interface ParsedAssignImportRow {
   rowNumber: number;
@@ -565,32 +571,81 @@ function normalizeImportedStartTime(raw: string): string | null {
   return null;
 }
 
-function normalizeRoleInput(raw: string): OperationalRoleId | null {
-  const clean = raw.trim().toLowerCase().replace(/[\s_-]+/g, ' ');
-  if (!clean) return null;
-  if (clean === 'stock accounting' || clean === 'sa' || clean === 'stock') {
-    return 'stock_accounting';
+function buildMasterRoleMatcher(
+  assignablePics: AssignablePicOption[],
+  options?: ParseAssignImportOptions
+): {
+  knownRoles: Set<OperationalRoleId>;
+  getRoleLabel: (roleId: OperationalRoleId) => string;
+  matchRole: (raw: string) => OperationalRoleId | null;
+} {
+  const knownRoles = new Set<OperationalRoleId>();
+  if (options?.allowedRoleIds && options.allowedRoleIds.length > 0) {
+    for (const rId of options.allowedRoleIds) {
+      knownRoles.add(rId);
+    }
+  } else {
+    for (const rId of BUILT_IN_ROLE_IDS) {
+      knownRoles.add(rId);
+    }
+    if (options?.roleConfigs) {
+      for (const rId of Object.keys(options.roleConfigs) as OperationalRoleId[]) {
+        knownRoles.add(rId);
+      }
+    }
+    for (const p of assignablePics) {
+      if (p.roleId) knownRoles.add(p.roleId);
+    }
   }
-  if (clean === 'gl' || clean === 'general ledger') {
-    return 'gl';
+
+  const getRoleLabel = (roleId: OperationalRoleId): string =>
+    options?.roleConfigs?.[roleId]?.label || ROLE_LABELS[roleId] || roleId;
+
+  const aliasMap = new Map<string, OperationalRoleId>();
+  const registerAlias = (alias: string, roleId: OperationalRoleId) => {
+    const clean = alias.trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+    if (clean && knownRoles.has(roleId)) {
+      aliasMap.set(clean, roleId);
+    }
+  };
+
+  registerAlias('stock accounting', 'stock_accounting');
+  registerAlias('sa', 'stock_accounting');
+  registerAlias('stock', 'stock_accounting');
+  registerAlias('gl', 'gl');
+  registerAlias('general ledger', 'gl');
+  registerAlias('accounting', 'accounting');
+  registerAlias('acc', 'accounting');
+
+  for (const rId of knownRoles) {
+    registerAlias(rId, rId);
+    registerAlias(rId.replace(/_/g, ' '), rId);
+    registerAlias(getRoleLabel(rId), rId);
   }
-  if (clean === 'accounting' || clean === 'acc') {
-    return 'accounting';
-  }
-  const slug = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '');
-  if (isValidRoleId(slug)) {
-    return slug;
-  }
-  return null;
+
+  const matchRole = (raw: string): OperationalRoleId | null => {
+    const clean = raw.trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+    if (!clean) return null;
+    const direct = aliasMap.get(clean);
+    if (direct) return direct;
+    const slug = raw
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    if (slug && knownRoles.has(slug as OperationalRoleId)) {
+      return slug as OperationalRoleId;
+    }
+    return null;
+  };
+
+  return { knownRoles, getRoleLabel, matchRole };
 }
 
 export function parseAssignImportRows(
   rows: string[][],
-  assignablePics: AssignablePicOption[]
+  assignablePics: AssignablePicOption[],
+  options?: ParseAssignImportOptions
 ): AssignImportParseResult {
   const validRows: ParsedAssignImportRow[] = [];
   const errors: Array<{ rowNumber: number; message: string }> = [];
@@ -605,24 +660,57 @@ export function parseAssignImportRows(
   const headers = rows[0].map((h) => h.trim().toLowerCase());
   const findColExact = (aliases: string[]): number =>
     headers.findIndex((h) => aliases.some((a) => h.includes(a)));
-  const findCol = (aliases: string[], fallbackIdx: number): number => {
-    const found = findColExact(aliases);
-    return found >= 0 ? found : fallbackIdx;
+
+  const matchedScope = findColExact(['tipe', 'scope', 'jenis', 'target']);
+  const matchedDate = findColExact(['tanggal', 'date', 'tgl']);
+  const matchedTime = findColExact(['jam', 'waktu', 'time', 'mulai', 'berangkat']);
+  const matchedPic = findColExact(['pic', 'nama', 'personil', 'user']);
+  const matchedRole = findColExact(['divisi', 'role', 'departemen']);
+  const matchedOutlet = findColExact(['outlet', 'cabang', 'toko']);
+  const matchedTitle = findColExact(['judul', 'tugas', 'title', 'agenda', 'kegiatan']);
+  const matchedNotes = findColExact(['catatan', 'keterangan', 'notes', 'note']);
+
+  const claimedCols = new Set<number>(
+    [
+      matchedScope,
+      matchedDate,
+      matchedTime,
+      matchedPic,
+      matchedRole,
+      matchedOutlet,
+      matchedTitle,
+      matchedNotes,
+    ].filter((idx) => idx >= 0)
+  );
+  const resolveCol = (matchedIdx: number, fallbackIdx: number): number => {
+    if (matchedIdx >= 0) return matchedIdx;
+    return claimedCols.has(fallbackIdx) ? -1 : fallbackIdx;
   };
 
-  const colScope = findColExact(['tipe', 'scope', 'jenis', 'target']);
-  const colDate = findCol(['tanggal', 'date', 'tgl'], 0);
-  const colTime = findCol(['jam', 'waktu', 'time', 'mulai', 'berangkat'], 1);
-  const colPic = findCol(['pic', 'nama', 'personil', 'user'], 2);
-  const colRole = findCol(['divisi', 'role', 'departemen'], 3);
-  const colOutlet = findCol(['outlet', 'cabang', 'toko'], 4);
-  const colTitle = findCol(['judul', 'tugas', 'title', 'agenda', 'kegiatan'], 5);
-  const colNotes = findCol(['catatan', 'keterangan', 'notes', 'note'], 6);
+  const colScope = matchedScope;
+  const colDate = resolveCol(matchedDate, 0);
+  const colTime = resolveCol(matchedTime, 1);
+  const colPic = resolveCol(matchedPic, 2);
+  const colRole = resolveCol(matchedRole, 3);
+  const colOutlet = resolveCol(matchedOutlet, 4);
+  const colTitle = resolveCol(matchedTitle, 5);
+  const colNotes = resolveCol(matchedNotes, 6);
 
-  const picLookup = new Map<string, AssignablePicOption>();
+  const { getRoleLabel, matchRole } = buildMasterRoleMatcher(assignablePics, options);
+
+  const picByUpper = new Map<string, AssignablePicOption[]>();
+  const picByRoleUpper = new Map<string, AssignablePicOption>();
   for (const p of assignablePics) {
-    if (!picLookup.has(p.picUpper)) {
-      picLookup.set(p.picUpper, p);
+    const normUpper = normalizePicName(p.picUpper || p.pic);
+    if (!normUpper) continue;
+    const list = picByUpper.get(normUpper) || [];
+    if (!list.some((item) => item.roleId === p.roleId)) {
+      list.push(p);
+      picByUpper.set(normUpper, list);
+    }
+    const roleKey = `${p.roleId}|${normUpper}`;
+    if (!picByRoleUpper.has(roleKey)) {
+      picByRoleUpper.set(roleKey, p);
     }
   }
 
@@ -630,20 +718,20 @@ export function parseAssignImportRows(
   if (rows.length - 1 > MAX_IMPORT_ROWS) {
     errors.push({
       rowNumber: MAX_IMPORT_ROWS + 2,
-      message: `Maksimal ${MAX_IMPORT_ROWS} baris per upload. Baris selebihnya tidak diimpor.`,
+      message: `Maksimal ${MAX_IMPORT_ROWS} baris per upload. Kurangi jumlah baris lalu unggah ulang.`,
     });
   }
 
   dataRows.forEach((cols, idx) => {
     const rowNumber = idx + 2;
     const rawScope = colScope >= 0 ? (cols[colScope] || '').trim().toLowerCase() : '';
-    const rawDate = (cols[colDate] || '').trim();
-    const rawTime = (cols[colTime] || '').trim();
-    const rawPic = (cols[colPic] || '').trim();
-    const rawRole = (cols[colRole] || '').trim();
-    const rawOutlet = (cols[colOutlet] || '').trim();
-    const rawTitle = (cols[colTitle] || '').trim();
-    const rawNotes = (cols[colNotes] || '').trim();
+    const rawDate = colDate >= 0 ? (cols[colDate] || '').trim() : '';
+    const rawTime = colTime >= 0 ? (cols[colTime] || '').trim() : '';
+    const rawPic = colPic >= 0 ? (cols[colPic] || '').replace(/\s+/g, ' ').trim() : '';
+    const rawRole = colRole >= 0 ? (cols[colRole] || '').replace(/\s+/g, ' ').trim() : '';
+    const rawOutlet = colOutlet >= 0 ? (cols[colOutlet] || '').trim() : '';
+    const rawTitle = colTitle >= 0 ? (cols[colTitle] || '').trim() : '';
+    const rawNotes = colNotes >= 0 ? (cols[colNotes] || '').trim() : '';
 
     if (!rawDate && !rawPic && !rawRole && !rawTitle) return;
 
@@ -677,15 +765,14 @@ export function parseAssignImportRows(
     const explicitDivisionScope =
       rawScope === 'divisi' || rawScope === 'division' || rawScope === 'team' || rawScope === 'tim';
 
-    const parsedRoleFromCol = normalizeRoleInput(rawRole);
-    const parsedRoleFromPic = !picLookup.has(rawPic.toUpperCase())
-      ? normalizeRoleInput(rawPic)
-      : null;
+    const rawPicUpper = normalizePicName(rawPic);
+    const parsedRoleFromCol = matchRole(rawRole);
+    const parsedRoleFromPic = !picByUpper.has(rawPicUpper) ? matchRole(rawPic) : null;
 
     const isDivisionRow =
       explicitDivisionScope ||
-      (isWildcardPic && Boolean(parsedRoleFromCol)) ||
-      (!parsedRoleFromCol && Boolean(parsedRoleFromPic));
+      (isWildcardPic && (Boolean(parsedRoleFromCol) || Boolean(rawRole))) ||
+      (!rawRole && Boolean(parsedRoleFromPic));
 
     const cleanOutletUpper = rawOutlet.toUpperCase().slice(0, 40);
     const title = (
@@ -700,7 +787,7 @@ export function parseAssignImportRows(
       if (!targetDivision) {
         errors.push({
           rowNumber,
-          message: `Divisi tujuan tidak valid ("${rawRole || rawPic || '-'}"). Gunakan Stock Accounting, GL, atau Accounting.`,
+          message: `Divisi tujuan tidak terdaftar di Master ("${rawRole || rawPic || '-'}").`,
         });
         return;
       }
@@ -730,9 +817,46 @@ export function parseAssignImportRows(
       return;
     }
 
-    const picUpper = rawPic.toUpperCase();
-    const matchedPic = picLookup.get(picUpper);
-    const parsedRole = parsedRoleFromCol || matchedPic?.roleId || 'stock_accounting';
+    if (rawRole && !parsedRoleFromCol) {
+      errors.push({
+        rowNumber,
+        message: `Divisi "${rawRole}" tidak terdaftar di Master.`,
+      });
+      return;
+    }
+
+    const matchedByName = picByUpper.get(rawPicUpper) || [];
+    if (matchedByName.length === 0) {
+      errors.push({
+        rowNumber,
+        message: `Nama PIC "${rawPic}" tidak terdaftar di Master. Samakan persis dengan nama di Master User/PIC (tanpa singkatan).`,
+      });
+      return;
+    }
+
+    let matchedPic: AssignablePicOption | undefined;
+    if (parsedRoleFromCol) {
+      matchedPic = picByRoleUpper.get(`${parsedRoleFromCol}|${rawPicUpper}`);
+      if (!matchedPic) {
+        const registeredDivs = matchedByName.map((m) => getRoleLabel(m.roleId)).join(', ');
+        errors.push({
+          rowNumber,
+          message: `PIC "${rawPic}" tidak terdaftar pada divisi "${getRoleLabel(parsedRoleFromCol)}" di Master (divisi terdaftar: ${registeredDivs}).`,
+        });
+        return;
+      }
+    } else if (matchedByName.length > 1) {
+      const registeredDivs = matchedByName.map((m) => getRoleLabel(m.roleId)).join(', ');
+      errors.push({
+        rowNumber,
+        message: `Nama PIC "${rawPic}" terdaftar di beberapa divisi (${registeredDivs}). Isi kolom Divisi untuk menentukan tujuan yang tepat.`,
+      });
+      return;
+    } else {
+      matchedPic = matchedByName[0];
+    }
+
+    const canonicalPicUpper = normalizePicName(matchedPic.picUpper || matchedPic.pic);
 
     validRows.push({
       rowNumber,
@@ -740,10 +864,10 @@ export function parseAssignImportRows(
       startTime,
       assignScope: 'pic',
       assignedDivision: '',
-      assignedPic: (matchedPic?.pic || rawPic).toUpperCase().slice(0, 60),
-      assignedPicUpper: (matchedPic?.picUpper || picUpper).toUpperCase().slice(0, 60),
-      assignedRole: parsedRole,
-      assignedEmail: (matchedPic?.email || '').slice(0, 120),
+      assignedPic: canonicalPicUpper.slice(0, 60),
+      assignedPicUpper: canonicalPicUpper.slice(0, 60),
+      assignedRole: matchedPic.roleId,
+      assignedEmail: (matchedPic.email || '').trim().toLowerCase().slice(0, 120),
       assignedOutlet: cleanOutletUpper,
       title,
       notes: cleanNotesUpper,
