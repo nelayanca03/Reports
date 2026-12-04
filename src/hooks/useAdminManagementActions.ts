@@ -98,6 +98,17 @@ export function useAdminManagementActions({
   onRoleConfigSaved,
   onRoleConfigDeleted,
 }: UseAdminManagementActionsParams) {
+  const isEffectiveAdmin =
+    currentAccount?.role === 'admin' ||
+    (currentAccount?.email || '').trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
+
+  const isCallerAdmin = useCallback(() => {
+    const liveEmail = (auth.currentUser?.email || currentAccount?.email || '')
+      .trim()
+      .toLowerCase();
+    return isEffectiveAdmin || liveEmail === BOOTSTRAPPED_ADMIN_EMAIL;
+  }, [currentAccount?.email, isEffectiveAdmin]);
+
   const saveRoleConfig = useCallback(
     async (roleId: OperationalRoleId, nextConfig: RoleConfig) => {
       const uid = auth.currentUser?.uid;
@@ -197,7 +208,7 @@ export function useAdminManagementActions({
   const createRoleConfig = useCallback(
     async (input: { label: string; refPrefix: string; roleId?: string }): Promise<OperationalRoleId> => {
       const uid = auth.currentUser?.uid;
-      if (!uid || currentAccount?.role !== 'admin') {
+      if (!uid || !isCallerAdmin()) {
         throw new Error('Hanya Admin yang dapat menambahkan role baru.');
       }
       const cleanLabel = (input.label || '').trim().slice(0, 60);
@@ -258,13 +269,13 @@ export function useAdminManagementActions({
       await saveRoleConfig(candidateRoleId, nextCfg);
       return candidateRoleId;
     },
-    [currentAccount?.role, roleConfigs, saveRoleConfig]
+    [isCallerAdmin, roleConfigs, saveRoleConfig]
   );
 
   const deleteCustomRole = useCallback(
     async (roleId: OperationalRoleId) => {
       const uid = auth.currentUser?.uid;
-      if (!uid || currentAccount?.role !== 'admin') {
+      if (!uid || !isCallerAdmin()) {
         throw new Error('Hanya Admin yang dapat menghapus role.');
       }
       if (isBuiltInRoleId(roleId)) {
@@ -300,13 +311,13 @@ export function useAdminManagementActions({
         handleFirestoreError(error, OperationType.DELETE, `roleConfigs/${roleId}`);
       }
     },
-    [currentAccount?.role, onRoleConfigDeleted]
+    [isCallerAdmin, onRoleConfigDeleted]
   );
 
   const saveMasterOutletsAllRoles = useCallback(
     async (nextMasterOutlets: string[]) => {
       const uid = auth.currentUser?.uid;
-      if (!uid || currentAccount?.role !== 'admin') return;
+      if (!uid || !isCallerAdmin()) return;
       const cleanList = Array.from(
         new Set(
           nextMasterOutlets
@@ -331,13 +342,13 @@ export function useAdminManagementActions({
         });
       }
     },
-    [currentAccount?.role, roleConfigs, saveRoleConfig]
+    [isCallerAdmin, roleConfigs, saveRoleConfig]
   );
 
   const saveLeaveApprovalFlow = useCallback(
     async (input: { approverEmails: string[]; approverNames: string[] }) => {
       const uid = auth.currentUser?.uid;
-      if (!uid || currentAccount?.role !== 'admin') {
+      if (!uid || !isCallerAdmin()) {
         throw new Error('Hanya Admin yang dapat mengubah pengaturan approval cuti.');
       }
       const cleanEmails = Array.from(
@@ -359,7 +370,7 @@ export function useAdminManagementActions({
         .sort()
         .slice(0, 30);
       const updatedByName =
-        ((currentAccount.name || '').trim() || currentAccount.email || 'ADMIN')
+        ((currentAccount?.name || '').trim() || currentAccount?.email || auth.currentUser?.email || 'ADMIN')
           .toUpperCase()
           .slice(0, 80);
       const path = 'appSettings/leaveApprovalFlow';
@@ -382,13 +393,13 @@ export function useAdminManagementActions({
         handleFirestoreError(error, OperationType.WRITE, path);
       }
     },
-    [currentAccount]
+    [currentAccount, isCallerAdmin]
   );
 
   const saveAppLogo = useCallback(
     async (logoDataUrl: string | null) => {
       const uid = auth.currentUser?.uid;
-      if (!uid || currentAccount?.role !== 'admin') return;
+      if (!uid || !isCallerAdmin()) return;
       const cleanLogo =
         typeof logoDataUrl === 'string' &&
         logoDataUrl.length >= 22 &&
@@ -397,7 +408,7 @@ export function useAdminManagementActions({
           ? logoDataUrl
           : '';
       const updatedByName =
-        ((currentAccount.name || '').trim() || currentAccount.email || 'ADMIN')
+        ((currentAccount?.name || '').trim() || currentAccount?.email || auth.currentUser?.email || 'ADMIN')
           .toUpperCase()
           .slice(0, 80);
       const path = 'appSettings/branding';
@@ -419,13 +430,13 @@ export function useAdminManagementActions({
         handleFirestoreError(error, OperationType.WRITE, path);
       }
     },
-    [currentAccount]
+    [currentAccount, isCallerAdmin]
   );
 
   const saveOpenUntilMonthAllRoles = useCallback(
     async (openUntilMonth?: string) => {
       const uid = auth.currentUser?.uid;
-      if (!uid || currentAccount?.role !== 'admin') return;
+      if (!uid || !isCallerAdmin()) return;
       const validOpenMonth =
         openUntilMonth && /^\d{4}-\d{2}$/.test(openUntilMonth) ? openUntilMonth : undefined;
       const roleIds = getOrderedRoleIds(roleConfigs);
@@ -438,13 +449,13 @@ export function useAdminManagementActions({
         });
       }
     },
-    [currentAccount?.role, roleConfigs, saveRoleConfig]
+    [isCallerAdmin, roleConfigs, saveRoleConfig]
   );
 
   const togglePastMonthAllRoles = useCallback(
     async (monthKey: string, open: boolean) => {
       const uid = auth.currentUser?.uid;
-      if (!uid || currentAccount?.role !== 'admin') return;
+      if (!uid || !isCallerAdmin()) return;
       const curMonth = currentMonthKey(todayIso());
       if (!/^\d{4}-\d{2}$/.test(monthKey) || monthKey >= curMonth) return;
       const roleIds = getOrderedRoleIds(roleConfigs);
@@ -466,13 +477,13 @@ export function useAdminManagementActions({
         });
       }
     },
-    [currentAccount?.role, roleConfigs, saveRoleConfig]
+    [isCallerAdmin, roleConfigs, saveRoleConfig]
   );
 
   const togglePeriodStatusAllRoles = useCallback(
     async (monthKey: string, open: boolean) => {
       const uid = auth.currentUser?.uid;
-      if (!uid || currentAccount?.role !== 'admin') return;
+      if (!uid || !isCallerAdmin()) return;
       if (!/^\d{4}-\d{2}$/.test(monthKey)) return;
       const curMonth = currentMonthKey(todayIso());
       const roleIds = getOrderedRoleIds(roleConfigs);
@@ -497,13 +508,13 @@ export function useAdminManagementActions({
         });
       }
     },
-    [currentAccount?.role, roleConfigs, saveRoleConfig]
+    [isCallerAdmin, roleConfigs, saveRoleConfig]
   );
 
   const saveDayAdjustmentAllRoles = useCallback(
     async (adjustment: WorkingDayAdjustment) => {
       const uid = auth.currentUser?.uid;
-      if (!uid || currentAccount?.role !== 'admin') {
+      if (!uid || !isCallerAdmin()) {
         throw new Error('Hanya akun berstatus Admin aktif yang dapat menyimpan adjustment hari kerja.');
       }
       const sanitized = parseDayAdjustments([adjustment]);
@@ -523,7 +534,7 @@ export function useAdminManagementActions({
         });
       }
     },
-    [currentAccount?.role, roleConfigs, saveRoleConfig]
+    [isCallerAdmin, roleConfigs, saveRoleConfig]
   );
 
   const saveDayAdjustmentsBatch = useCallback(
@@ -531,7 +542,7 @@ export function useAdminManagementActions({
       entries: Array<{ roleId: OperationalRoleId; adjustment: WorkingDayAdjustment }>
     ) => {
       const uid = auth.currentUser?.uid;
-      if (!uid || currentAccount?.role !== 'admin') {
+      if (!uid || !isCallerAdmin()) {
         throw new Error('Hanya akun berstatus Admin aktif yang dapat menyimpan adjustment hari kerja.');
       }
       if (entries.length === 0) return;
@@ -558,13 +569,13 @@ export function useAdminManagementActions({
         });
       }
     },
-    [currentAccount?.role, roleConfigs, saveRoleConfig]
+    [isCallerAdmin, roleConfigs, saveRoleConfig]
   );
 
   const deleteDayAdjustmentAllRoles = useCallback(
     async (adjustmentId: string) => {
       const uid = auth.currentUser?.uid;
-      if (!uid || currentAccount?.role !== 'admin') {
+      if (!uid || !isCallerAdmin()) {
         throw new Error('Hanya akun berstatus Admin aktif yang dapat menghapus adjustment hari kerja.');
       }
       const roleIds = getOrderedRoleIds(roleConfigs);
@@ -579,7 +590,7 @@ export function useAdminManagementActions({
         });
       }
     },
-    [currentAccount?.role, roleConfigs, saveRoleConfig]
+    [isCallerAdmin, roleConfigs, saveRoleConfig]
   );
 
   const saveAccount = useCallback(

@@ -659,7 +659,11 @@ export function AdminTasksOutletsView({
           return `Gagal ${actionLabel}: Kuota harian database tercapai. Silakan coba lagi besok setelah kuota di-reset.`;
         }
         if (lower.includes('missing or insufficient permissions')) {
-          const pathSuffix = parsed?.path ? ` (${String(parsed.path)})` : '';
+          const pathStr = parsed?.path ? String(parsed.path) : '';
+          const pathSuffix = pathStr ? ` (${pathStr})` : '';
+          if (isPrimaryAdmin || pathStr.startsWith('roleConfigs/')) {
+            return `Gagal ${actionLabel}${pathSuffix}: Aturan keamanan database (firestore.rules) di server Firebase belum diperbarui. Silakan publish/deploy file firestore.rules terbaru di Google AI Studio atau Firebase Console, lalu coba lagi.`;
+          }
           return `Gagal ${actionLabel}${pathSuffix}: Akses ditolak oleh aturan keamanan. Pastikan akun yang sedang login masih berstatus Admin.`;
         }
         return `Gagal ${actionLabel}: ${msg}`;
