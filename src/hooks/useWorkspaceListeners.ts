@@ -725,9 +725,9 @@ export function useWorkspaceListeners({
       }
       list.sort(
         (a, b) =>
-          (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
-          (a.updatedAtIso || '').localeCompare(b.updatedAtIso || '') ||
-          a.id.localeCompare(b.id)
+          (b.sortOrder ?? 0) - (a.sortOrder ?? 0) ||
+          (b.updatedAtIso || '').localeCompare(a.updatedAtIso || '') ||
+          b.id.localeCompare(a.id)
       );
       return list;
     },
