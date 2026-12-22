@@ -14,9 +14,11 @@ import { buildXlsxWorkbook } from '../src/utils/exportXlsx';
 import {
   countGroupedAssignEvents,
   expandManualVisitsForRange,
+  filterGroupedAssignItemsForAccount,
   formatAssignDivisionTargetDetail,
   formatGridItemChipLabel,
   formatGridItemTitle,
+  getAssignItemEffectiveStatus,
   groupCalendarAssignOccurrences,
 } from '../src/components/kalender/calendarUtils';
 import {
@@ -1311,6 +1313,110 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.match(parsed.errors[1].message, /tidak terdaftar di Master/i);
     assert.match(parsed.errors[2].message, /tidak terdaftar pada divisi/i);
     assert.match(parsed.errors[3].message, /tidak terdaftar di Master/i);
+  });
+
+  it('lets non-admin users see companions going with them in the same assign without exposing unrelated assigns', () => {
+    const rinaGlAcc: AccountProfile = {
+      id: 'rina',
+      email: 'rina@company.com',
+      name: 'Rina',
+      role: 'gl',
+      picName: 'Rina',
+      active: true,
+    };
+
+    const sharedHabel = makeAssign({
+      id: 'shared_habel',
+      title: 'STOCK OPNAME',
+      date: '2026-12-10',
+      startTime: '09:00',
+      assignedPic: 'HABEL',
+      assignedPicUpper: 'HABEL',
+      assignedEmail: 'habel@company.com',
+      assignedRole: 'stock_accounting',
+      assignedOutlet: 'NCBC',
+      visibleTo: ['stock_accounting', 'gl'],
+      notes: 'SO AKHIR BULAN',
+      assignStatus: 'assigned',
+    });
+    const sharedPeter = makeAssign({
+      ...sharedHabel,
+      id: 'shared_peter',
+      assignedPic: 'PETER',
+      assignedPicUpper: 'PETER',
+      assignedEmail: 'peter@company.com',
+      assignStatus: 'completed',
+      returnTime: '15:00',
+    });
+    const sharedRina = makeAssign({
+      ...sharedHabel,
+      id: 'shared_rina',
+      assignedPic: 'RINA',
+      assignedPicUpper: 'RINA',
+      assignedEmail: 'rina@company.com',
+      assignedRole: 'gl',
+      assignStatus: 'assigned',
+    });
+    const habelSoloOther = makeAssign({
+      id: 'habel_solo',
+      title: 'CEK ASSET',
+      date: '2026-12-10',
+      startTime: '14:00',
+      assignedPic: 'HABEL',
+      assignedPicUpper: 'HABEL',
+      assignedEmail: 'habel@company.com',
+      assignedRole: 'stock_accounting',
+      assignedOutlet: 'DELICA',
+      visibleTo: ['stock_accounting'],
+      notes: '',
+    });
+
+    const groupedAll = groupCalendarAssignOccurrences([
+      { event: sharedHabel, occurrenceDate: '2026-12-10', isRecurring: false },
+      { event: sharedPeter, occurrenceDate: '2026-12-10', isRecurring: false },
+      { event: sharedRina, occurrenceDate: '2026-12-10', isRecurring: false },
+      { event: habelSoloOther, occurrenceDate: '2026-12-10', isRecurring: false },
+    ]);
+    assert.equal(groupedAll.length, 2);
+
+    // Peter sees the shared assign with Habel & Rina, with his own event as primary,
+    // and does NOT see Habel's unrelated solo assign
+    const peterVisible = filterGroupedAssignItemsForAccount(groupedAll, peterAcc);
+    assert.equal(peterVisible.length, 1);
+    assert.equal(peterVisible[0].event.id, 'shared_peter');
+    assert.deepEqual(peterVisible[0].groupedPics, ['HABEL', 'PETER', 'RINA']);
+    assert.equal(formatGridItemTitle(peterVisible[0]), 'NCBC-STOCK OPNAME (HABEL, PETER, RINA)');
+    assert.equal(getAssignItemEffectiveStatus(peterVisible[0], false, 'PETER'), 'completed');
+
+    // Cross-division teammate Rina (GL) also sees the shared assign with her own status ('assigned')
+    const rinaVisible = filterGroupedAssignItemsForAccount(groupedAll, rinaGlAcc);
+    assert.equal(rinaVisible.length, 1);
+    assert.equal(rinaVisible[0].event.id, 'shared_rina');
+    assert.deepEqual(rinaVisible[0].groupedPics, ['HABEL', 'PETER', 'RINA']);
+    assert.equal(getAssignItemEffectiveStatus(rinaVisible[0], false, 'RINA'), 'assigned');
+
+    // Notification banner includes companionPics (excluding self & cancelled companions)
+    const cancelledCompanion = makeAssign({
+      ...sharedHabel,
+      id: 'shared_charles',
+      assignedPic: 'CHARLES',
+      assignedPicUpper: 'CHARLES',
+      assignedEmail: 'charles@company.com',
+      assignStatus: 'cancelled',
+      cancelReason: 'SAKIT',
+    });
+    const habelNotifs = getPendingAssignNotificationItems(
+      [sharedHabel, sharedPeter, sharedRina, cancelledCompanion, habelSoloOther],
+      habelAcc,
+      'uid_habel',
+      '2026-12-10'
+    );
+    const sharedNotif = habelNotifs.find((n) => n.event.id === 'shared_habel');
+    const soloNotif = habelNotifs.find((n) => n.event.id === 'habel_solo');
+    assert.ok(sharedNotif);
+    assert.deepEqual(sharedNotif.companionPics, ['PETER', 'RINA']);
+    assert.ok(soloNotif);
+    assert.equal(soloNotif.companionPics, undefined);
   });
 });
 

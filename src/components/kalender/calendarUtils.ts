@@ -14,6 +14,8 @@ import {
   WorkingDayAdjustment,
 } from '../../types/outlet';
 import {
+  canAccountManageCalendarAssigns,
+  canUserViewCalendarEvent,
   getAccountPicUpper,
   getEffectiveAssignResponse,
   getOrderedRoleIds,
@@ -494,6 +496,22 @@ export function groupCalendarAssignOccurrences(
       ...(isGrouped ? { groupedEvents: sortedEvents, groupedDivisions } : {}),
     };
   });
+}
+
+export function filterGroupedAssignItemsForAccount(
+  items: Array<Extract<CalendarGridItem, { kind: 'assign' }>>,
+  account: Pick<AccountProfile, 'role' | 'picName' | 'name' | 'email'>
+): Array<Extract<CalendarGridItem, { kind: 'assign' }>> {
+  if (canAccountManageCalendarAssigns(account)) return items;
+  const filtered: Array<Extract<CalendarGridItem, { kind: 'assign' }>> = [];
+  for (const item of items) {
+    const groupEvents =
+      item.groupedEvents && item.groupedEvents.length > 0 ? item.groupedEvents : [item.event];
+    const matchedEvent = groupEvents.find((ev) => canUserViewCalendarEvent(ev, account));
+    if (!matchedEvent) continue;
+    filtered.push(matchedEvent.id === item.event.id ? item : { ...item, event: matchedEvent });
+  }
+  return filtered;
 }
 
 export function countGroupedAssignEvents(

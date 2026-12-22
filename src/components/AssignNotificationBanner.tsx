@@ -276,6 +276,13 @@ export function AssignNotificationBanner({
                   </span>
                 </div>
 
+                {!isAdmin && !isManualVisit && item.companionPics && item.companionPics.length > 0 && (
+                  <p className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-800 dark:text-blue-300">
+                    <Users className="h-3.5 w-3.5 shrink-0" />
+                    <span>Bersama: {item.companionPics.join(', ')}</span>
+                  </p>
+                )}
+
                 {isAdmin && pendingPics.length > 0 && (
                   <p
                     title={pendingPics.join(', ')}

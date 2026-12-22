@@ -1097,45 +1097,59 @@ export function KalenderDetailModal({
             )}
 
             {isAssign &&
-              isAdmin &&
-              ((isDivisionAssign && divisionResponseEntries.length > 0) ||
+              ((isAdmin && isDivisionAssign && divisionResponseEntries.length > 0) ||
                 (isMultiPicGroup && multiPicResponseEntries.length > 0)) && (
                 <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
                   <div className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    Status Laporan Per PIC (
-                    {isDivisionAssign ? divisionResponseEntries.length : multiPicResponseEntries.length}
-                    )
+                    {isAdmin
+                      ? `Status Laporan Per PIC (${
+                          isDivisionAssign
+                            ? divisionResponseEntries.length
+                            : multiPicResponseEntries.length
+                        })`
+                      : `Pergi Bersama (${multiPicResponseEntries.length} Orang)`}
                   </div>
                   <div className="space-y-1.5 text-xs">
                     {(isDivisionAssign ? divisionResponseEntries : multiPicResponseEntries).map(
-                      ({ rowKey, picName, divisionLabel, resp }) => (
-                        <div
-                          key={rowKey}
-                          className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
-                        >
-                          <span className="font-semibold text-slate-800 dark:text-slate-100">
-                            {picName}
-                            {divisionLabel && (
-                              <span className="ml-1.5 text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                                ({divisionLabel})
+                      ({ rowKey, picName, divisionLabel, resp }) => {
+                        const isSelfRow =
+                          !isAdmin &&
+                          Boolean(viewerPicUpper) &&
+                          picName.trim().toUpperCase() === viewerPicUpper;
+                        return (
+                          <div
+                            key={rowKey}
+                            className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
+                          >
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">
+                              {picName}
+                              {isSelfRow && (
+                                <span className="ml-1 text-[10px] font-semibold text-blue-700 dark:text-blue-400">
+                                  (Anda)
+                                </span>
+                              )}
+                              {divisionLabel && (
+                                <span className="ml-1.5 text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                                  ({divisionLabel})
+                                </span>
+                              )}
+                            </span>
+                            {resp.status === 'completed' ? (
+                              <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                Selesai · Pulang {resp.returnTime} WIB (+1)
+                              </span>
+                            ) : resp.status === 'cancelled' ? (
+                              <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-400">
+                                Tidak Jadi Pergi (0){resp.cancelReason ? ` · ${resp.cancelReason}` : ''}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-amber-700 dark:text-amber-400">
+                                Ditugaskan (Menunggu Pulang)
                               </span>
                             )}
-                          </span>
-                          {resp.status === 'completed' ? (
-                            <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                              Selesai · Pulang {resp.returnTime} WIB (+1)
-                            </span>
-                          ) : resp.status === 'cancelled' ? (
-                            <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-400">
-                              Tidak Jadi Pergi (0){resp.cancelReason ? ` · ${resp.cancelReason}` : ''}
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-amber-700 dark:text-amber-400">
-                              Ditugaskan (Menunggu Pulang)
-                            </span>
-                          )}
-                        </div>
-                      )
+                          </div>
+                        );
+                      }
                     )}
                   </div>
                 </div>

@@ -488,6 +488,29 @@ export function useCalendarAndRecordsActions({
       const CHUNK_SIZE = 400;
       let totalCreated = 0;
 
+      const groupRolesBySig = new Map<string, OperationalRoleId[]>();
+      const getBulkRowSig = (row: ParsedAssignImportRow): string =>
+        [
+          row.assignScope === 'division' ? 'division' : 'pic',
+          row.date,
+          row.startTime,
+          row.title.trim().toUpperCase().slice(0, 120),
+          (row.assignedOutlet || '').trim().toUpperCase().slice(0, 40),
+          (row.notes || '').trim().toUpperCase().slice(0, 500),
+        ].join('|');
+      for (const row of rows) {
+        const rawRole = typeof row.assignedRole === 'string' ? row.assignedRole.trim().toLowerCase() : '';
+        const normalizedRole: OperationalRoleId = isValidRoleId(rawRole)
+          ? rawRole
+          : 'stock_accounting';
+        const sig = getBulkRowSig(row);
+        const existingRoles = groupRolesBySig.get(sig) || [];
+        if (!existingRoles.includes(normalizedRole)) {
+          existingRoles.push(normalizedRole);
+          groupRolesBySig.set(sig, existingRoles);
+        }
+      }
+
       try {
         for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
           const chunk = rows.slice(i, i + CHUNK_SIZE);
@@ -502,11 +525,14 @@ export function useCalendarAndRecordsActions({
             const cleanPic = isDivision
               ? ''
               : normalizePicName(row.assignedPic || row.assignedPicUpper).slice(0, 60).trim();
+            const sharedVisibleTo = normalizeCalendarVisibleTo(
+              groupRolesBySig.get(getBulkRowSig(row)) || [normalizedRole]
+            );
             batch.set(doc(db, 'calendarEvents', eventId), {
               title: row.title.trim().toUpperCase().slice(0, 120),
               date: row.date,
               startTime: row.startTime,
-              visibleTo: [normalizedRole],
+              visibleTo: sharedVisibleTo.length > 0 ? sharedVisibleTo : [normalizedRole],
               notes: (row.notes || '').trim().toUpperCase().slice(0, 500),
               eventType: 'assign',
               assignScope: isDivision ? 'division' : 'pic',

@@ -74,6 +74,7 @@ import {
   buildMonthGridDays,
   countGroupedAssignEvents,
   expandManualVisitsForRange,
+  filterGroupedAssignItemsForAccount,
   formatAdjustmentTargetShort,
   formatAssignDivisionTargetDetail,
   formatMonthTitle,
@@ -281,31 +282,21 @@ export function KalenderView({
     }
     if (target) {
       const effectiveDate = targetDate || target.date;
-      if (canManageAssigns) {
-        const dayAssignOccs = expandCalendarEventsForRange(
-          events.filter((e) => e.eventType === 'assign'),
-          effectiveDate,
-          effectiveDate
+      const dayAssignOccs = expandCalendarEventsForRange(
+        events.filter((e) => e.eventType === 'assign'),
+        effectiveDate,
+        effectiveDate
+      );
+      const groupedForDay = groupCalendarAssignOccurrences(dayAssignOccs, roleConfigs);
+      const matchedGroup = groupedForDay.find(
+        (item) =>
+          item.event.id === target.id ||
+          Boolean(item.groupedEvents?.some((ev) => ev.id === target.id))
+      );
+      if (matchedGroup) {
+        setSelectedItem(
+          canManageAssigns ? matchedGroup : { ...matchedGroup, event: target }
         );
-        const groupedForDay = groupCalendarAssignOccurrences(dayAssignOccs);
-        const matchedGroup = groupedForDay.find(
-          (item) =>
-            item.event.id === target.id ||
-            Boolean(item.groupedEvents?.some((ev) => ev.id === target.id))
-        );
-        if (matchedGroup) {
-          setSelectedItem(matchedGroup);
-        } else {
-          setSelectedItem({
-            kind: 'assign',
-            key: `assign_${target.id}_${effectiveDate}`,
-            occurrenceDate: effectiveDate,
-            startTime: target.startTime,
-            title: target.title,
-            isRecurring: normalizeCalendarRecurrenceFreq(target.repeatFreq) !== 'none',
-            event: target,
-          });
-        }
       } else {
         setSelectedItem({
           kind: 'assign',
@@ -472,27 +463,28 @@ export function KalenderView({
     }
 
     if (showAssigned) {
-      const expandedAssigns = expandCalendarEventsForRange(
-        visibleAssignEvents,
-        visibleRange.start,
-        visibleRange.end
-      );
       if (canManageAssigns) {
+        const expandedAssigns = expandCalendarEventsForRange(
+          visibleAssignEvents,
+          visibleRange.start,
+          visibleRange.end
+        );
         const groupedItems = groupCalendarAssignOccurrences(expandedAssigns, roleConfigs);
         for (const item of groupedItems) {
           pushItem(item);
         }
       } else {
-        for (const occ of expandedAssigns) {
-          pushItem({
-            kind: 'assign',
-            key: `assign_${occ.event.id}_${occ.occurrenceDate}`,
-            occurrenceDate: occ.occurrenceDate,
-            startTime: occ.event.startTime,
-            title: occ.event.title,
-            isRecurring: occ.isRecurring,
-            event: occ.event,
-          });
+        const expandedAllAssigns = expandCalendarEventsForRange(
+          events.filter((e) => e.eventType === 'assign'),
+          visibleRange.start,
+          visibleRange.end
+        );
+        const groupedItems = filterGroupedAssignItemsForAccount(
+          groupCalendarAssignOccurrences(expandedAllAssigns, roleConfigs),
+          account
+        );
+        for (const item of groupedItems) {
+          pushItem(item);
         }
       }
     }
@@ -558,6 +550,7 @@ export function KalenderView({
 
     return map;
   }, [
+    events,
     visibleAssignEvents,
     personalReminders,
     approvedLeaves,
@@ -621,12 +614,28 @@ export function KalenderView({
           .map((ge) => events.find((e) => e.id === ge.id))
           .filter((e): e is CalendarEvent => Boolean(e));
         if (latestGroup.length === 0) return null;
-        const primary = latestGroup[0];
+        const primary = canManageAssigns
+          ? latestGroup[0]
+          : latestGroup.find((e) => canUserViewCalendarEvent(e, account)) || latestGroup[0];
         const isRec = normalizeCalendarRecurrenceFreq(primary.repeatFreq) !== 'none';
+        const isDivGroup = primary.assignScope === 'division';
         const orderedRoles = getOrderedRoleIds(roleConfigs);
-        const latestDivisions = orderedRoles.filter((d) =>
-          latestGroup.some((e) => (e.assignedDivision || e.assignedRole) === d)
-        );
+        const latestDivisions = isDivGroup
+          ? orderedRoles.filter((d) =>
+              latestGroup.some((e) => (e.assignedDivision || e.assignedRole) === d)
+            )
+          : [];
+        const latestPics = !isDivGroup
+          ? Array.from(
+              new Set(
+                latestGroup
+                  .map((e) =>
+                    ((e.assignedPic || '').trim() || (e.assignedPicUpper || '').trim()).toUpperCase()
+                  )
+                  .filter(Boolean)
+              )
+            )
+          : [];
         return {
           ...selectedItem,
           occurrenceDate: isRec ? selectedItem.occurrenceDate : primary.date,
@@ -636,6 +645,7 @@ export function KalenderView({
           event: primary,
           groupedEvents: latestGroup.length > 1 ? latestGroup : undefined,
           groupedDivisions: latestDivisions.length > 1 ? latestDivisions : undefined,
+          groupedPics: latestPics.length > 1 ? latestPics : undefined,
         };
       }
       const latest = events.find((e) => e.id === selectedItem.event.id);
@@ -670,7 +680,16 @@ export function KalenderView({
       title: latestRem.title,
       reminder: latestRem,
     };
-  }, [selectedItem, events, personalReminders, leaveRequests, visitWorkspaces, roleConfigs, account]);
+  }, [
+    selectedItem,
+    events,
+    personalReminders,
+    leaveRequests,
+    visitWorkspaces,
+    roleConfigs,
+    account,
+    canManageAssigns,
+  ]);
 
   const handleStep = (direction: -1 | 1) => {
     if (viewMode === 'month') {
@@ -1016,6 +1035,7 @@ export function KalenderView({
               assignedEmail: '',
               assignedOutlet: formAssignedOutlet.trim(),
               notes: formNotes.trim(),
+              visibleTo: formAssignedDivisions,
               ...recurrenceFields,
               ...(forUpdate && refEvt
                 ? {
@@ -1100,6 +1120,8 @@ export function KalenderView({
             return;
           }
 
+          const groupVisibleTo = Array.from(new Set(selectedPics.map((p) => p.roleId)));
+
           const buildPicPayload = (
             picOpt: (typeof selectedPics)[number],
             baseOldEvt?: CalendarEvent
@@ -1121,6 +1143,7 @@ export function KalenderView({
               assignedEmail: picOpt.email,
               assignedOutlet: formAssignedOutlet.trim(),
               notes: formNotes.trim(),
+              visibleTo: groupVisibleTo,
               repeatFreq: 'none',
               repeatInterval: 1,
               repeatUntil: '',

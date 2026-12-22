@@ -3315,8 +3315,10 @@ export interface AssignNotificationItem {
   manualVisit?: AssignNotificationManualVisitRef;
   /** For Admin view: PICs who still haven't submitted Jam Pulang */
   pendingPics?: string[];
-  /** For Admin view: merged divisions if a multi-division assign is collapsed */
+  /** Merged divisions if a multi-division assign is collapsed */
   groupedDivisions?: OperationalRoleId[];
+  /** Companion PICs going together in the same multi-PIC assign (excluding self) */
+  companionPics?: string[];
 }
 
 export interface SortAssignNotificationsOptions {
@@ -3400,9 +3402,74 @@ export function getPendingAssignNotificationItems(
   const todayWib = todayOverride || todayIso();
 
   const items: AssignNotificationItem[] = [];
+  const assignEvents = calendarEvents.filter((e) => e.eventType === 'assign');
+  const buildSameAssignSig = (e: CalendarEvent, occDate: string): string =>
+    [
+      occDate,
+      (e.startTime || '').trim(),
+      (e.title || '').trim().toUpperCase(),
+      (e.assignedOutlet || '').trim().toUpperCase(),
+      (e.notes || '').trim().toUpperCase(),
+      e.repeatFreq || 'none',
+      String(e.repeatInterval || 1),
+      e.repeatUntil || '',
+      (e.repeatWeekdays || []).join(','),
+    ].join('|');
 
-  for (const evt of calendarEvents) {
-    if (evt.eventType !== 'assign') continue;
+  const getCompanionPicsForOcc = (evt: CalendarEvent, occDate: string): string[] | undefined => {
+    if (evt.assignScope === 'division') return undefined;
+    const sig = buildSameAssignSig(evt, occDate);
+    const selfPicUpper = (
+      evt.assignedPicUpper ||
+      (evt.assignedPic || '').trim().toUpperCase() ||
+      myPicUpper
+    ).trim();
+    const companions: string[] = [];
+    for (const other of assignEvents) {
+      if (other.id === evt.id) continue;
+      if (other.assignScope === 'division') continue;
+      const otherPic = (
+        (other.assignedPic || '').trim() ||
+        (other.assignedPicUpper || '').trim()
+      ).toUpperCase();
+      if (!otherPic || otherPic === selfPicUpper) continue;
+      const otherOccDate =
+        normalizeCalendarRecurrenceFreq(other.repeatFreq) !== 'none' ? occDate : other.date;
+      if (buildSameAssignSig(other, otherOccDate) !== sig) continue;
+      const otherEff = getEffectiveAssignResponse(other, otherPic, occDate);
+      if (otherEff.status === 'cancelled') continue;
+      if (!companions.includes(otherPic)) {
+        companions.push(otherPic);
+      }
+    }
+    return companions.length > 0 ? companions : undefined;
+  };
+
+  const getGroupedDivisionsForOcc = (
+    evt: CalendarEvent,
+    occDate: string
+  ): OperationalRoleId[] | undefined => {
+    if (evt.assignScope !== 'division') return undefined;
+    const sig = buildSameAssignSig(evt, occDate);
+    const divs: OperationalRoleId[] = [];
+    for (const other of assignEvents) {
+      if (other.assignScope !== 'division') continue;
+      if (other.assignStatus === 'cancelled') continue;
+      const otherDiv = (other.assignedDivision || other.assignedRole) as
+        | OperationalRoleId
+        | undefined;
+      if (!otherDiv) continue;
+      const otherOccDate =
+        normalizeCalendarRecurrenceFreq(other.repeatFreq) !== 'none' ? occDate : other.date;
+      if (buildSameAssignSig(other, otherOccDate) !== sig) continue;
+      if (!divs.includes(otherDiv)) {
+        divs.push(otherDiv);
+      }
+    }
+    return divs.length > 1 ? divs : undefined;
+  };
+
+  for (const evt of assignEvents) {
     if (evt.assignStatus === 'cancelled') continue;
     const isRec = normalizeCalendarRecurrenceFreq(evt.repeatFreq) !== 'none';
     if (!isRec && evt.assignStatus === 'completed') continue;
@@ -3425,6 +3492,8 @@ export function getPendingAssignNotificationItems(
       if (!/^\d{4}-\d{2}-\d{2}$/.test(occDate)) continue;
       const eff = getEffectiveAssignResponse(evt, myPicUpper, occDate);
       if (eff.status === 'cancelled' || eff.status === 'completed') continue;
+      const companionPics = getCompanionPicsForOcc(evt, occDate);
+      const groupedDivisions = getGroupedDivisionsForOcc(evt, occDate);
 
       const isOverdueReturnTime = occDate < todayWib;
       if (isOverdueReturnTime) {
@@ -3436,6 +3505,8 @@ export function getPendingAssignNotificationItems(
           category: 'isi_jam_pulang',
           canDismiss: false,
           source: 'assign',
+          ...(companionPics ? { companionPics } : {}),
+          ...(groupedDivisions ? { groupedDivisions } : {}),
         });
       } else {
         // Same day or future date: always shown on fresh login/re-entry, dismissible during current session
@@ -3446,6 +3517,8 @@ export function getPendingAssignNotificationItems(
           category: 'new_assign',
           canDismiss: true,
           source: 'assign',
+          ...(companionPics ? { companionPics } : {}),
+          ...(groupedDivisions ? { groupedDivisions } : {}),
         });
       }
       continue;
@@ -3459,6 +3532,8 @@ export function getPendingAssignNotificationItems(
       return eff.status === 'assigned';
     });
     for (const o of overdueOccs) {
+      const companionPics = getCompanionPicsForOcc(evt, o.occurrenceDate);
+      const groupedDivisions = getGroupedDivisionsForOcc(evt, o.occurrenceDate);
       items.push({
         key: `overdue_${evt.id}_${o.occurrenceDate}`,
         event: evt,
@@ -3466,6 +3541,8 @@ export function getPendingAssignNotificationItems(
         category: 'isi_jam_pulang',
         canDismiss: false,
         source: 'assign',
+        ...(companionPics ? { companionPics } : {}),
+        ...(groupedDivisions ? { groupedDivisions } : {}),
       });
     }
 
@@ -3476,6 +3553,8 @@ export function getPendingAssignNotificationItems(
     });
     if (nextUpcomingOcc) {
       const occDate = nextUpcomingOcc.occurrenceDate;
+      const companionPics = getCompanionPicsForOcc(evt, occDate);
+      const groupedDivisions = getGroupedDivisionsForOcc(evt, occDate);
       items.push({
         key: `new_${evt.id}_${occDate}`,
         event: evt,
@@ -3483,6 +3562,8 @@ export function getPendingAssignNotificationItems(
         category: 'new_assign',
         canDismiss: true,
         source: 'assign',
+        ...(companionPics ? { companionPics } : {}),
+        ...(groupedDivisions ? { groupedDivisions } : {}),
       });
     }
   }
