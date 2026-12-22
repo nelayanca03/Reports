@@ -694,22 +694,11 @@ export function useWorkspaceListeners({
     void refreshPersonalReminders();
   }, [authStatus, currentAccount, activeView, refreshPersonalReminders]);
 
-  // Lazy-load calendarMedia banners (rarely changed — one-time getDocs on calendar view)
-  const refreshCalendarBanners = useCallback(async () => {
-    if (authStatus !== 'ready' || !currentAccount) return;
-    const mediaQuery =
-      currentAccount.role === 'admin'
-        ? query(collection(db, 'calendarMedia'), limit(30))
-        : query(
-            collection(db, 'calendarMedia'),
-            where('visibleTo', 'array-contains', currentAccount.role),
-            limit(30)
-          );
-    try {
-      const snap = await getDocs(mediaQuery);
-      loadedBannersRef.current = true;
+  // Live-subscribe to calendarMedia banners while on calendar view so all active users immediately see Admin-added images
+  const parseCalendarBannersDocs = useCallback(
+    (docs: Array<{ id: string; data: () => Record<string, unknown> }>) => {
       const list: CalendarBannerMedia[] = [];
-      for (const docSnap of snap.docs) {
+      for (const docSnap of docs) {
         const d = docSnap.data();
         const imageDataUrl = typeof d.imageDataUrl === 'string' ? d.imageDataUrl : '';
         if (!imageDataUrl.startsWith('data:image/')) continue;
@@ -740,17 +729,41 @@ export function useWorkspaceListeners({
           (a.updatedAtIso || '').localeCompare(b.updatedAtIso || '') ||
           a.id.localeCompare(b.id)
       );
-      setCalendarBanners(list);
+      return list;
+    },
+    []
+  );
+
+  const refreshCalendarBanners = useCallback(async () => {
+    if (authStatus !== 'ready' || !currentAccount) return;
+    const mediaQuery = query(collection(db, 'calendarMedia'), limit(30));
+    try {
+      const snap = await getDocs(mediaQuery);
+      loadedBannersRef.current = true;
+      setCalendarBanners(parseCalendarBannersDocs(snap.docs));
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, 'calendarMedia');
     }
-  }, [authStatus, currentAccount]);
+  }, [authStatus, currentAccount, parseCalendarBannersDocs]);
 
   useEffect(() => {
     if (authStatus !== 'ready' || !currentAccount) return;
-    if (activeView !== 'calendar' || loadedBannersRef.current) return;
-    void refreshCalendarBanners();
-  }, [authStatus, currentAccount, activeView, refreshCalendarBanners]);
+    if (activeView !== 'calendar') return;
+
+    const mediaQuery = query(collection(db, 'calendarMedia'), limit(30));
+    const unsub = onSnapshot(
+      mediaQuery,
+      (snap) => {
+        loadedBannersRef.current = true;
+        setCalendarBanners(parseCalendarBannersDocs(snap.docs));
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'calendarMedia');
+      }
+    );
+
+    return () => unsub();
+  }, [authStatus, currentAccount, activeView, parseCalendarBannersDocs]);
 
   // Lazy-load savedRecords only when viewing Input Harian or Export
   useEffect(() => {

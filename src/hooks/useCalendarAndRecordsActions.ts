@@ -38,6 +38,7 @@ import {
   getAccountPicUpper,
   getAssignableRolesForAccount,
   getEffectiveAssignResponse,
+  getOrderedRoleIds,
   getPeopleMap,
   isAccountLeaveApprover,
   isSunday,
@@ -1167,7 +1168,9 @@ export function useCalendarAndRecordsActions({
         typeof input.sortOrder === 'number' && Number.isFinite(input.sortOrder)
           ? Math.max(0, Math.min(100000, Math.floor(input.sortOrder)))
           : 0;
-      const visibleTo = normalizeCalendarVisibleTo(input.visibleTo || []);
+      const normalizedVisible = normalizeCalendarVisibleTo(input.visibleTo || []);
+      const visibleTo =
+        normalizedVisible.length > 0 ? normalizedVisible : getOrderedRoleIds(roleConfigs);
       const mediaId = `img_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const path = `calendarMedia/${mediaId}`;
       try {
@@ -1186,7 +1189,7 @@ export function useCalendarAndRecordsActions({
       }
       return mediaId;
     },
-    [currentAccount]
+    [currentAccount, roleConfigs]
   );
 
   const updateCalendarBanner = useCallback(
@@ -1218,7 +1221,9 @@ export function useCalendarAndRecordsActions({
       if (dataUrl.length > 750000) {
         throw new Error('Ukuran gambar masih terlalu besar setelah kompresi. Pilih gambar yang lebih kecil.');
       }
-      const visibleTo = normalizeCalendarVisibleTo(input.visibleTo || []);
+      const normalizedVisible = normalizeCalendarVisibleTo(input.visibleTo || []);
+      const visibleTo =
+        normalizedVisible.length > 0 ? normalizedVisible : getOrderedRoleIds(roleConfigs);
       const payload: Record<string, unknown> = {
         imageDataUrl: dataUrl,
         caption: (input.caption || '').trim().toUpperCase().slice(0, 200),
@@ -1238,7 +1243,7 @@ export function useCalendarAndRecordsActions({
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
-    [currentAccount]
+    [currentAccount, roleConfigs]
   );
 
   const deleteCalendarBanner = useCallback(

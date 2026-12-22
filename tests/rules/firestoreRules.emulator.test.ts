@@ -989,8 +989,9 @@ describe('Firestore Security Rules Emulator Suite (security_spec.md + Operationa
       assert.equal(visibleSnap.size, 1);
 
       await assertSucceeds(getDoc(doc(stockDb, 'calendarMedia', 'img_stock_only')));
-      await assertFails(getDoc(doc(stockDb, 'calendarMedia', 'img_gl_only')));
-      await assertFails(getDocs(collection(stockDb, 'calendarMedia')));
+      await assertSucceeds(getDoc(doc(stockDb, 'calendarMedia', 'img_gl_only')));
+      const allMediaSnap = await assertSucceeds(getDocs(collection(stockDb, 'calendarMedia')));
+      assert.equal(allMediaSnap.size, 2);
       const visibleMediaSnap = await assertSucceeds(
         getDocs(
           query(

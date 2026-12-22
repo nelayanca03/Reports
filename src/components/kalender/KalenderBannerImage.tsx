@@ -42,7 +42,6 @@ interface StagedUploadItem {
   imageDataUrl: string;
   fileName: string;
   caption: string;
-  visibleTo: OperationalRoleId[];
 }
 
 const MAX_DATA_URL_LENGTH = 680_000;
@@ -151,7 +150,6 @@ export function KalenderBannerImage({
   const [editImageUrl, setEditImageUrl] = useState('');
   const [editFileName, setEditFileName] = useState('');
   const [editCaption, setEditCaption] = useState('');
-  const [editVisibleTo, setEditVisibleTo] = useState<OperationalRoleId[]>(allBannerDivisions);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -213,7 +211,6 @@ export function KalenderBannerImage({
             imageDataUrl: compressed,
             fileName: file.name.slice(0, 120),
             caption: '',
-            visibleTo: allBannerDivisions,
           });
         } catch (err) {
           errors.push(err instanceof Error ? err.message : `Gagal memproses ${file.name}.`);
@@ -253,7 +250,7 @@ export function KalenderBannerImage({
           caption: item.caption.trim(),
           fileName: item.fileName || 'kalender-gambar.jpg',
           sortOrder: nextOrder,
-          visibleTo: item.visibleTo.length > 0 ? item.visibleTo : allBannerDivisions,
+          visibleTo: allBannerDivisions,
         });
         nextOrder += 1;
       }
@@ -272,9 +269,6 @@ export function KalenderBannerImage({
     setEditImageUrl(banner.imageDataUrl);
     setEditFileName(banner.fileName);
     setEditCaption(banner.caption);
-    setEditVisibleTo(
-      banner.visibleTo && banner.visibleTo.length > 0 ? banner.visibleTo : allBannerDivisions
-    );
     setError(null);
   };
 
@@ -305,7 +299,7 @@ export function KalenderBannerImage({
         caption: editCaption.trim(),
         fileName: editFileName || editingBanner.fileName || 'kalender-gambar.jpg',
         sortOrder: editingBanner.sortOrder,
-        visibleTo: editVisibleTo.length > 0 ? editVisibleTo : allBannerDivisions,
+        visibleTo: allBannerDivisions,
       });
       setEditingBanner(null);
     } catch (err) {
@@ -353,8 +347,8 @@ export function KalenderBannerImage({
         className="hidden"
       />
 
-      {/* Section header (Admin always sees Add button; regular users see clean header if multiple images) */}
-      {(isAdmin || banners.length > 1) && (
+      {/* Section header (Admin always sees Add button; regular users see clean header whenever images exist) */}
+      {(isAdmin || banners.length > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-100 px-4 py-3 sm:px-5 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <ImagePlus className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
@@ -466,42 +460,6 @@ export function KalenderBannerImage({
                   placeholder="KETERANGAN / JUDUL GAMBAR (OPSIONAL)"
                   className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                 />
-
-                <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    Tampil untuk:
-                  </span>
-                  {bannerDivisions.map((div) => {
-                    const checked = item.visibleTo.includes(div.id);
-                    return (
-                      <label
-                        key={div.id}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => {
-                            setStagedUploads((prev) =>
-                              prev.map((x) => {
-                                if (x.tempId !== item.tempId) return x;
-                                const next = checked
-                                  ? x.visibleTo.filter((r) => r !== div.id)
-                                  : [...x.visibleTo, div.id];
-                                return {
-                                  ...x,
-                                  visibleTo: next.length > 0 ? next : [div.id],
-                                };
-                              })
-                            );
-                          }}
-                          className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
-                        />
-                        <span>{div.label}</span>
-                      </label>
-                    );
-                  })}
-                </div>
               </div>
             ))}
           </div>
@@ -578,36 +536,6 @@ export function KalenderBannerImage({
               placeholder="CONTOH: JADWAL LIBUR & PENGUMUMAN BULAN INI"
               className="min-h-[38px] w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Tampil untuk Divisi:
-            </span>
-            {bannerDivisions.map((div) => {
-              const checked = editVisibleTo.includes(div.id);
-              return (
-                <label
-                  key={div.id}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => {
-                      setEditVisibleTo((prev) => {
-                        const next = checked
-                          ? prev.filter((r) => r !== div.id)
-                          : [...prev, div.id];
-                        return next.length > 0 ? next : [div.id];
-                      });
-                    }}
-                    className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
-                  />
-                  <span>{div.label}</span>
-                </label>
-              );
-            })}
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2">

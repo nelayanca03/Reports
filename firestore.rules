@@ -1397,16 +1397,20 @@ service cloud.firestore {
     }
 
     function canAccountViewCalendarMedia(acc, data) {
-      return acc.active == true && (
-        acc.role == 'admin'
-        || (isOperationalRole(acc.role) && acc.role in data.visibleTo)
+      let role = normalizedRoleFromAcc(acc);
+      return isAccountActive(acc) && (
+        role == 'admin'
+        || isOperationalRole(role)
+        || (data is map && role in data.get('visibleTo', []))
       );
     }
 
     function canViewCalendarMedia(data) {
       let path = accountDocPath();
       return isBootstrappedAdmin() || (
-        exists(path) && canAccountViewCalendarMedia(get(path).data, data)
+        exists(path)
+          ? canAccountViewCalendarMedia(get(path).data, data)
+          : (hasActiveAccountInRegistry() && canAccountViewCalendarMedia(registryAccountData(), data))
       );
     }
 

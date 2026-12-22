@@ -1075,7 +1075,7 @@
     },
     "/calendarMedia/{mediaId}": {
       "schema": { "$ref": "#/entities/CalendarMedia" },
-      "description": "Admin-managed gallery images displayed below the calendar, scoped by visibleTo roles"
+      "description": "Admin-managed gallery images displayed below the calendar, viewable read-only by all active users"
     },
     "/appSettings/{settingId}": {
       "schema": { "$ref": "#/entities/LeaveApprovalFlow" },
