@@ -463,26 +463,31 @@ export function KalenderView({
     }
 
     if (showAssigned) {
+      const expandedAllAssigns = expandCalendarEventsForRange(
+        events.filter((e) => e.eventType === 'assign'),
+        visibleRange.start,
+        visibleRange.end
+      );
+      const groupedAllItems = groupCalendarAssignOccurrences(expandedAllAssigns, roleConfigs);
       if (canManageAssigns) {
-        const expandedAssigns = expandCalendarEventsForRange(
-          visibleAssignEvents,
-          visibleRange.start,
-          visibleRange.end
-        );
-        const groupedItems = groupCalendarAssignOccurrences(expandedAssigns, roleConfigs);
-        for (const item of groupedItems) {
-          pushItem(item);
+        if (adminPicFilter === 'ALL') {
+          for (const item of groupedAllItems) {
+            pushItem(item);
+          }
+        } else {
+          const allowedIds = new Set(visibleAssignEvents.map((ev) => ev.id));
+          for (const item of groupedAllItems) {
+            const members =
+              item.groupedEvents && item.groupedEvents.length > 0
+                ? item.groupedEvents
+                : [item.event];
+            const matched = members.find((ev) => allowedIds.has(ev.id));
+            if (!matched) continue;
+            pushItem(matched.id === item.event.id ? item : { ...item, event: matched });
+          }
         }
       } else {
-        const expandedAllAssigns = expandCalendarEventsForRange(
-          events.filter((e) => e.eventType === 'assign'),
-          visibleRange.start,
-          visibleRange.end
-        );
-        const groupedItems = filterGroupedAssignItemsForAccount(
-          groupCalendarAssignOccurrences(expandedAllAssigns, roleConfigs),
-          account
-        );
+        const groupedItems = filterGroupedAssignItemsForAccount(groupedAllItems, account);
         for (const item of groupedItems) {
           pushItem(item);
         }
@@ -609,55 +614,51 @@ export function KalenderView({
       };
     }
     if (selectedItem.kind === 'assign') {
-      if (selectedItem.groupedEvents && selectedItem.groupedEvents.length > 1) {
-        const latestGroup = selectedItem.groupedEvents
-          .map((ge) => events.find((e) => e.id === ge.id))
-          .filter((e): e is CalendarEvent => Boolean(e));
-        if (latestGroup.length === 0) return null;
+      const targetIds = new Set<string>(
+        selectedItem.groupedEvents && selectedItem.groupedEvents.length > 0
+          ? selectedItem.groupedEvents.map((ge) => ge.id)
+          : [selectedItem.event.id]
+      );
+      const latestAnchor =
+        events.find((e) => e.id === selectedItem.event.id) ||
+        events.find((e) => targetIds.has(e.id));
+      if (!latestAnchor) return null;
+      const isRecAnchor = normalizeCalendarRecurrenceFreq(latestAnchor.repeatFreq) !== 'none';
+      const occDate = isRecAnchor ? selectedItem.occurrenceDate : latestAnchor.date;
+      const dayAssignOccs = expandCalendarEventsForRange(
+        events.filter((e) => e.eventType === 'assign'),
+        occDate,
+        occDate
+      );
+      const groupedForDay = groupCalendarAssignOccurrences(dayAssignOccs, roleConfigs);
+      const matchedGroup = groupedForDay.find(
+        (item) =>
+          targetIds.has(item.event.id) ||
+          Boolean(item.groupedEvents?.some((ev) => targetIds.has(ev.id)))
+      );
+      if (matchedGroup) {
+        const members =
+          matchedGroup.groupedEvents && matchedGroup.groupedEvents.length > 0
+            ? matchedGroup.groupedEvents
+            : [matchedGroup.event];
         const primary = canManageAssigns
-          ? latestGroup[0]
-          : latestGroup.find((e) => canUserViewCalendarEvent(e, account)) || latestGroup[0];
-        const isRec = normalizeCalendarRecurrenceFreq(primary.repeatFreq) !== 'none';
-        const isDivGroup = primary.assignScope === 'division';
-        const orderedRoles = getOrderedRoleIds(roleConfigs);
-        const latestDivisions = isDivGroup
-          ? orderedRoles.filter((d) =>
-              latestGroup.some((e) => (e.assignedDivision || e.assignedRole) === d)
-            )
-          : [];
-        const latestPics = !isDivGroup
-          ? Array.from(
-              new Set(
-                latestGroup
-                  .map((e) =>
-                    ((e.assignedPic || '').trim() || (e.assignedPicUpper || '').trim()).toUpperCase()
-                  )
-                  .filter(Boolean)
-              )
-            )
-          : [];
+          ? members.find((e) => e.id === latestAnchor.id) || matchedGroup.event
+          : members.find((e) => canUserViewCalendarEvent(e, account)) || latestAnchor;
         return {
-          ...selectedItem,
-          occurrenceDate: isRec ? selectedItem.occurrenceDate : primary.date,
-          startTime: primary.startTime,
-          title: primary.title,
-          isRecurring: isRec,
+          ...matchedGroup,
           event: primary,
-          groupedEvents: latestGroup.length > 1 ? latestGroup : undefined,
-          groupedDivisions: latestDivisions.length > 1 ? latestDivisions : undefined,
-          groupedPics: latestPics.length > 1 ? latestPics : undefined,
         };
       }
-      const latest = events.find((e) => e.id === selectedItem.event.id);
-      if (!latest) return null;
-      const isRec = normalizeCalendarRecurrenceFreq(latest.repeatFreq) !== 'none';
       return {
         ...selectedItem,
-        occurrenceDate: isRec ? selectedItem.occurrenceDate : latest.date,
-        startTime: latest.startTime,
-        title: latest.title,
-        isRecurring: isRec,
-        event: latest,
+        occurrenceDate: occDate,
+        startTime: latestAnchor.startTime,
+        title: latestAnchor.title,
+        isRecurring: isRecAnchor,
+        event: latestAnchor,
+        groupedEvents: undefined,
+        groupedDivisions: undefined,
+        groupedPics: undefined,
       };
     }
     if (selectedItem.kind === 'visit') {

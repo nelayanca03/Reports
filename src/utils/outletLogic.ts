@@ -3205,7 +3205,8 @@ export function mergeAssignsIntoVisitMap(
     evt: CalendarEvent,
     occurrenceDate: string,
     status: import('../types/outlet').CalendarAssignStatus,
-    returnTime: string
+    returnTime: string,
+    companions?: string[]
   ) => {
     if (!pic || status === 'cancelled') return;
     const key = `${pic}|${occurrenceDate}`;
@@ -3218,6 +3219,7 @@ export function mergeAssignsIntoVisitMap(
       n: noteText.slice(0, 100),
       assignEventId: evt.id,
       assignStatus: status,
+      ...(companions && companions.length > 0 ? { assignCompanions: companions } : {}),
     };
     const list = assignEntriesByKey.get(key) || [];
     list.push(entry);
@@ -3231,6 +3233,41 @@ export function mergeAssignsIntoVisitMap(
       evt.assignStatus !== 'cancelled' &&
       /^\d{4}-\d{2}-\d{2}$/.test(evt.date)
   );
+
+  const buildVisitAssignSig = (e: CalendarEvent, occDate: string): string =>
+    [
+      occDate,
+      (e.startTime || '').trim(),
+      (e.title || '').trim().toUpperCase(),
+      (e.assignedOutlet || '').trim().toUpperCase(),
+      (e.notes || '').trim().toUpperCase(),
+      e.repeatFreq || 'none',
+      String(e.repeatInterval || 1),
+      e.repeatUntil || '',
+      (e.repeatWeekdays || []).join(','),
+    ].join('|');
+
+  const getVisitAssignCompanions = (evt: CalendarEvent, occDate: string, selfPicUpper: string): string[] => {
+    const sig = buildVisitAssignSig(evt, occDate);
+    const companions: string[] = [];
+    for (const other of assignEventsOnly) {
+      if (other.id === evt.id || other.assignScope === 'division') continue;
+      const otherPic = (
+        (other.assignedPic || '').trim() ||
+        (other.assignedPicUpper || '').trim()
+      ).toUpperCase();
+      if (!otherPic || otherPic === selfPicUpper) continue;
+      const otherOccDate =
+        normalizeCalendarRecurrenceFreq(other.repeatFreq) !== 'none' ? occDate : other.date;
+      if (buildVisitAssignSig(other, otherOccDate) !== sig) continue;
+      const otherEff = getEffectiveAssignResponse(other, otherPic, occDate);
+      if (otherEff.status === 'cancelled') continue;
+      if (!companions.includes(otherPic)) {
+        companions.push(otherPic);
+      }
+    }
+    return companions;
+  };
 
   for (const evt of assignEventsOnly) {
     const isRec = normalizeCalendarRecurrenceFreq(evt.repeatFreq) !== 'none';
@@ -3266,7 +3303,8 @@ export function mergeAssignsIntoVisitMap(
     const pic = canonicalPicByUpper.get(picUpper) || (evt.assignedPic || '').trim();
     for (const occDate of occurrences) {
       const eff = getEffectiveAssignResponse(evt, picUpper, occDate);
-      pushAssignEntry(pic, evt, occDate, eff.status, eff.returnTime);
+      const companions = getVisitAssignCompanions(evt, occDate, picUpper);
+      pushAssignEntry(pic, evt, occDate, eff.status, eff.returnTime, companions);
     }
   }
 

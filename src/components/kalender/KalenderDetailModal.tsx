@@ -33,6 +33,7 @@ import {
   fmtDateWeekdayLong,
   formatCalendarRecurrenceLabel,
   getEffectiveAssignResponse,
+  getPersonList,
   getRoleDisplayLabel,
   validateAssignReturnTimeTiming,
 } from '../../utils/outletLogic';
@@ -309,6 +310,45 @@ export function KalenderDetailModal({
         return rows.sort((a, b) => a.picName.localeCompare(b.picName));
       })()
     : [];
+
+  const divisionCompanionEntries =
+    isDivisionAssign && !isAdmin
+      ? (() => {
+          const rows: Array<{
+            rowKey: string;
+            picName: string;
+            divisionLabel: string;
+            resp: NonNullable<CalendarEvent['picResponses']>[string];
+          }> = [];
+          const seen = new Set<string>();
+          for (const row of divisionResponseEntries) {
+            seen.add(row.rowKey);
+            rows.push(row);
+          }
+          for (const ev of groupedAssignEvents) {
+            const evRole = (ev.assignedDivision || ev.assignedRole) as
+              | OperationalRoleId
+              | undefined;
+            if (!evRole) continue;
+            const divLabel = getRoleDisplayLabel(evRole, roleConfigs);
+            const divPics = getPersonList(roleConfigs?.[evRole]?.outlets || []);
+            for (const pic of divPics) {
+              const picUpper = pic.trim().toUpperCase();
+              if (!picUpper) continue;
+              const dedupeKey = `${evRole}|${picUpper}`;
+              if (seen.has(dedupeKey)) continue;
+              seen.add(dedupeKey);
+              rows.push({
+                rowKey: dedupeKey,
+                picName: picUpper,
+                divisionLabel: divLabel,
+                resp: getEffectiveAssignResponse(ev, picUpper, selectedItem.occurrenceDate),
+              });
+            }
+          }
+          return rows.sort((a, b) => a.picName.localeCompare(b.picName));
+        })()
+      : [];
 
   const multiPicResponseEntries = isMultiPicGroup
     ? groupedAssignEvents.map((ev) => {
@@ -1098,6 +1138,7 @@ export function KalenderDetailModal({
 
             {isAssign &&
               ((isAdmin && isDivisionAssign && divisionResponseEntries.length > 0) ||
+                (!isAdmin && isDivisionAssign && divisionCompanionEntries.length > 1) ||
                 (isMultiPicGroup && multiPicResponseEntries.length > 0)) && (
                 <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
                   <div className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -1107,50 +1148,57 @@ export function KalenderDetailModal({
                             ? divisionResponseEntries.length
                             : multiPicResponseEntries.length
                         })`
-                      : `Pergi Bersama (${multiPicResponseEntries.length} Orang)`}
+                      : `Pergi Bersama (${
+                          isDivisionAssign
+                            ? divisionCompanionEntries.length
+                            : multiPicResponseEntries.length
+                        } Orang)`}
                   </div>
                   <div className="space-y-1.5 text-xs">
-                    {(isDivisionAssign ? divisionResponseEntries : multiPicResponseEntries).map(
-                      ({ rowKey, picName, divisionLabel, resp }) => {
-                        const isSelfRow =
-                          !isAdmin &&
-                          Boolean(viewerPicUpper) &&
-                          picName.trim().toUpperCase() === viewerPicUpper;
-                        return (
-                          <div
-                            key={rowKey}
-                            className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
-                          >
-                            <span className="font-semibold text-slate-800 dark:text-slate-100">
-                              {picName}
-                              {isSelfRow && (
-                                <span className="ml-1 text-[10px] font-semibold text-blue-700 dark:text-blue-400">
-                                  (Anda)
-                                </span>
-                              )}
-                              {divisionLabel && (
-                                <span className="ml-1.5 text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                                  ({divisionLabel})
-                                </span>
-                              )}
-                            </span>
-                            {resp.status === 'completed' ? (
-                              <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                                Selesai · Pulang {resp.returnTime} WIB (+1)
-                              </span>
-                            ) : resp.status === 'cancelled' ? (
-                              <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-400">
-                                Tidak Jadi Pergi (0){resp.cancelReason ? ` · ${resp.cancelReason}` : ''}
-                              </span>
-                            ) : (
-                              <span className="text-[11px] text-amber-700 dark:text-amber-400">
-                                Ditugaskan (Menunggu Pulang)
+                    {(isDivisionAssign
+                      ? isAdmin
+                        ? divisionResponseEntries
+                        : divisionCompanionEntries
+                      : multiPicResponseEntries
+                    ).map(({ rowKey, picName, divisionLabel, resp }) => {
+                      const isSelfRow =
+                        (!isAdmin || isRespondingForSelf) &&
+                        Boolean(viewerPicUpper) &&
+                        picName.trim().toUpperCase() === viewerPicUpper;
+                      return (
+                        <div
+                          key={rowKey}
+                          className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          <span className="font-semibold text-slate-800 dark:text-slate-100">
+                            {picName}
+                            {isSelfRow && (
+                              <span className="ml-1 text-[10px] font-semibold text-blue-700 dark:text-blue-400">
+                                (Anda)
                               </span>
                             )}
-                          </div>
-                        );
-                      }
-                    )}
+                            {divisionLabel && (
+                              <span className="ml-1.5 text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                                ({divisionLabel})
+                              </span>
+                            )}
+                          </span>
+                          {resp.status === 'completed' ? (
+                            <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                              Selesai · Pulang {resp.returnTime} WIB (+1)
+                            </span>
+                          ) : resp.status === 'cancelled' ? (
+                            <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-400">
+                              Tidak Jadi Pergi (0){resp.cancelReason ? ` · ${resp.cancelReason}` : ''}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-amber-700 dark:text-amber-400">
+                              Ditugaskan (Menunggu Pulang)
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

@@ -91,6 +91,8 @@ export interface VisitEntry {
   n: string;
   assignEventId?: string;
   assignStatus?: CalendarAssignStatus;
+  /** Hydrated in-memory from shared multi-PIC assigns (never persisted to Firestore) */
+  assignCompanions?: string[];
 }
 
 export interface VisitItem {

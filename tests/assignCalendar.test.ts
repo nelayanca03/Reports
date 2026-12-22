@@ -1417,6 +1417,24 @@ describe('PIC-specific calendar assigns & Kunjungan synchronization', () => {
     assert.deepEqual(sharedNotif.companionPics, ['PETER', 'RINA']);
     assert.ok(soloNotif);
     assert.equal(soloNotif.companionPics, undefined);
+
+    // Kunjungan automatic assign entries also include assignCompanions (cross-division & same-division)
+    const mergedVisits = mergeAssignsIntoVisitMap(
+      {},
+      [sharedHabel, sharedPeter, sharedRina, cancelledCompanion, habelSoloOther],
+      'stock_accounting',
+      [
+        { person: 'HABEL', code: 'NCBC' },
+        { person: 'PETER', code: 'NCBC' },
+      ]
+    );
+    const habelVisitEntries = mergedVisits['HABEL|2026-12-10']?.entries || [];
+    const habelSharedVisit = habelVisitEntries.find((e) => e.assignEventId === 'shared_habel');
+    const habelSoloVisit = habelVisitEntries.find((e) => e.assignEventId === 'habel_solo');
+    assert.ok(habelSharedVisit);
+    assert.deepEqual(habelSharedVisit.assignCompanions, ['PETER', 'RINA']);
+    assert.ok(habelSoloVisit);
+    assert.equal(habelSoloVisit.assignCompanions, undefined);
   });
 });
 

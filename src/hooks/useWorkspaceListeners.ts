@@ -385,7 +385,6 @@ export function useWorkspaceListeners({
 
     const isAdminViewer = canAccountManageCalendarAssigns(currentAccount);
     const myPicUpper = getAccountPicUpper(currentAccount);
-    const myEmail = (currentAccount.email || auth.currentUser?.email || '').trim().toLowerCase();
 
     const mapCalendarDoc = (docSnap: {
       id: string;
@@ -474,25 +473,18 @@ export function useWorkspaceListeners({
         )
       );
     } else {
-      // Combine single-field queries (zero composite index needed) so PIC assigns,
-      // Division assigns, and same-division teammates' assigns appear immediately on login.
-      type BucketKey = 'pic' | 'email' | 'division' | 'role' | 'visible';
+      // Single-field queries (zero composite index needed):
+      // 'assigns' fetches all assign docs so users can see companions going together
+      // on the same assign (including cross-division & historical assigns); UI filtering
+      // still restricts display strictly to assigns that include the current user.
+      type BucketKey = 'assigns' | 'visible';
       const buckets: Record<BucketKey, Map<string, CalendarEvent>> = {
-        pic: new Map(),
-        email: new Map(),
-        division: new Map(),
-        role: new Map(),
+        assigns: new Map(),
         visible: new Map(),
       };
       const flushMergedEvents = () => {
         const merged = new Map<string, CalendarEvent>();
-        for (const map of [
-          buckets.pic,
-          buckets.email,
-          buckets.division,
-          buckets.role,
-          buckets.visible,
-        ]) {
+        for (const map of [buckets.assigns, buckets.visible]) {
           for (const [id, evt] of map.entries()) {
             merged.set(id, evt);
           }
@@ -526,25 +518,9 @@ export function useWorkspaceListeners({
         );
       };
 
-      if (myPicUpper) {
-        attachBucketQuery(
-          'pic',
-          query(collection(db, 'calendarEvents'), where('assignedPicUpper', '==', myPicUpper))
-        );
-      }
-      if (myEmail) {
-        attachBucketQuery(
-          'email',
-          query(collection(db, 'calendarEvents'), where('assignedEmail', '==', myEmail))
-        );
-      }
       attachBucketQuery(
-        'division',
-        query(collection(db, 'calendarEvents'), where('assignedDivision', '==', currentAccount.role))
-      );
-      attachBucketQuery(
-        'role',
-        query(collection(db, 'calendarEvents'), where('assignedRole', '==', currentAccount.role))
+        'assigns',
+        query(collection(db, 'calendarEvents'), where('eventType', '==', 'assign'))
       );
       attachBucketQuery(
         'visible',

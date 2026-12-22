@@ -906,6 +906,7 @@ service cloud.firestore {
       return isAccountActive(acc) && (
         accRole in ['admin', 'accounting']
         || (isOperationalRole(accRole) && !(accRole in ['stock_accounting', 'gl']))
+        || ('eventType' in data && data.eventType == 'assign')
         || (picUpper != '' && 'assignedPicUpper' in data && data.assignedPicUpper == picUpper)
         || ('assignedEmail' in data && data.assignedEmail != '' && data.assignedEmail == request.auth.token.email.lower())
         || ('assignedDivision' in data && data.assignedDivision == accRole)
@@ -927,6 +928,7 @@ service cloud.firestore {
       return isAccountActive(acc) && (
         accRole in ['admin', 'accounting']
         || (isOperationalRole(accRole) && !(accRole in ['stock_accounting', 'gl']))
+        || data.eventType == 'assign'
         || (picUpper != '' && data.assignedPicUpper == picUpper)
         || data.assignedEmail == request.auth.token.email.lower()
         || (isOperationalRole(accRole) && data.assignedDivision == accRole)

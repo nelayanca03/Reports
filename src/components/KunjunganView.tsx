@@ -1,4 +1,4 @@
-import { ArrowUpRight, CheckCircle2, Lock, Plus, Save, UserCheck, XCircle } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, Lock, Plus, Save, UserCheck, Users, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { formatFriendlyFirestoreError } from '../firebase';
 import {
@@ -794,6 +794,12 @@ export function KunjunganView({
                       </div>
                       {entry.n && (
                         <p className="text-xs text-slate-600 dark:text-slate-400">{entry.n}</p>
+                      )}
+                      {entry.assignCompanions && entry.assignCompanions.length > 0 && (
+                        <p className="inline-flex items-center gap-1 text-xs font-medium text-blue-800 dark:text-blue-300">
+                          <Users className="h-3.5 w-3.5 shrink-0" />
+                          <span>Bersama: {entry.assignCompanions.join(', ')}</span>
+                        </p>
                       )}
                     </div>
 
