@@ -12,6 +12,7 @@ import {
   buildMonthWorkingDays,
   calcRecap,
   calcVisitLeaderboard,
+  canEditOutletDay,
   countAdjustedWorkingDays,
   countWorkingDaysInRange,
   expandDayAdjustmentsForRange,
@@ -425,5 +426,62 @@ describe('Working-day adjustments & KPI denominator averaging', () => {
     });
     assert.equal(glOccs.length, 2);
     assert.ok(glOccs.every((o) => o.adjustment.id === 'adj_shared_cb'));
+  });
+
+  it('blocks non-admin daily input on adjusted holiday/off dates (today and backdate) while allowing normal working days', () => {
+    const novDays = buildMonthWorkingDays('2026-11');
+    const tasks = DEFAULT_ROLE_CONFIGS.stock_accounting.tasks;
+    const emptyState: OutletStoreState = { ent: {}, visit: {}, start: '2026-11-02' };
+    const adjustments: WorkingDayAdjustment[] = [
+      {
+        id: 'adj_peter_off',
+        type: 'off_day',
+        scope: 'person',
+        pic: 'PETER',
+        dateFrom: '2026-11-10',
+        dateTo: '2026-11-10',
+      },
+      {
+        id: 'adj_nat_holiday',
+        type: 'libur_nasional',
+        scope: 'all',
+        dateFrom: '2026-11-12',
+        dateTo: '2026-11-12',
+      },
+    ];
+
+    // PETER is off on 2026-11-10 (today) -> non-admin cannot input; Admin can still override
+    const peterOffToday = getAdjustmentForPersonDay(adjustments, 'PETER', '2026-11-10');
+    assert.ok(peterOffToday);
+    assert.equal(
+      canEditOutletDay(emptyState, tasks, novDays, 'DLS', '2026-11-10', '2026-11-10', false, true, peterOffToday),
+      false
+    );
+    assert.equal(
+      canEditOutletDay(emptyState, tasks, novDays, 'DLS', '2026-11-10', '2026-11-10', true, true, peterOffToday),
+      true
+    );
+
+    // PETER cannot backdate an unfilled past off day either (today = 2026-11-13)
+    assert.equal(
+      canEditOutletDay(emptyState, tasks, novDays, 'DLS', '2026-11-10', '2026-11-13', false, true, peterOffToday),
+      false
+    );
+
+    // HABEL is NOT off on 2026-11-10 -> non-admin CAN input
+    const habelOnNov10 = getAdjustmentForPersonDay(adjustments, 'HABEL', '2026-11-10');
+    assert.equal(habelOnNov10, null);
+    assert.equal(
+      canEditOutletDay(emptyState, tasks, novDays, 'NCBC', '2026-11-10', '2026-11-10', false, true, habelOnNov10),
+      true
+    );
+
+    // All-scope national holiday on 2026-11-12 blocks both PETER and HABEL
+    const habelHoliday = getAdjustmentForPersonDay(adjustments, 'HABEL', '2026-11-12');
+    assert.equal(habelHoliday?.type, 'libur_nasional');
+    assert.equal(
+      canEditOutletDay(emptyState, tasks, novDays, 'NCBC', '2026-11-12', '2026-11-12', false, true, habelHoliday),
+      false
+    );
   });
 });

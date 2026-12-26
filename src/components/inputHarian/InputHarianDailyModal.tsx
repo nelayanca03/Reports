@@ -19,13 +19,16 @@ import {
   OutletStoreState,
   RoleConfig,
   TaskDefinition,
+  WorkingDayAdjustment,
 } from '../../types/outlet';
 import {
+  DAY_ADJUSTMENT_TYPE_LABELS,
   canEditOutletDay,
   fmtDateLong,
   fmtDateWeekdayLong,
   fmtMonth,
   formatPicTitle,
+  getAdjustmentForPersonDay,
   isPeriodOpen,
 } from '../../utils/outletLogic';
 import { InputHarianTaskRow } from './InputHarianTaskRow';
@@ -74,6 +77,7 @@ interface InputHarianDailyModalProps {
   selectedDayPeriodOpen: boolean;
   selectedDayIsSunday: boolean;
   selectedDayIsFuture: boolean;
+  selectedDayAdjustment?: WorkingDayAdjustment | null;
   outletSections: OutletDailySection[];
   onClose: () => void;
   onChangeDay: (day: string) => void;
@@ -116,6 +120,7 @@ export function InputHarianDailyModal({
   selectedDayPeriodOpen,
   selectedDayIsSunday,
   selectedDayIsFuture,
+  selectedDayAdjustment = null,
   outletSections,
   onClose,
   onChangeDay,
@@ -290,23 +295,67 @@ export function InputHarianDailyModal({
             </div>
           )}
 
-          {/* Sunday / Future / All-Filled Past Day Lock Banner */}
+          {/* Admin info banner when PIC has a day adjustment on selectedDay */}
+          {isAdmin && selectedDayAdjustment && !selectedDayIsSunday && !selectedDayIsFuture && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-900 sm:text-sm dark:border-amber-900/70 dark:bg-amber-950/35 dark:text-amber-200"
+            >
+              <div className="flex items-start gap-2.5">
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+                <div>
+                  <span className="font-semibold">
+                    {DAY_ADJUSTMENT_TYPE_LABELS[selectedDayAdjustment.type]} · {activePerson} (
+                    {fmtDateLong(selectedDay)})
+                  </span>
+                  <span className="mx-1.5 opacity-50" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-xs sm:text-sm">
+                    PIC tercatat libur / adjustment
+                    {selectedDayAdjustment.note ? ` (${selectedDayAdjustment.note})` : ''} pada
+                    tanggal ini. Input harian dikunci untuk user non-admin.
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Sunday / Future / Holiday Adjustment / All-Filled Past Day Lock Banner */}
           {isPicOwner && selectedDayPeriodOpen && !anyOutletCanEdit && (
             <div
               role="status"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300"
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+                selectedDayAdjustment && !selectedDayIsSunday && !selectedDayIsFuture
+                  ? 'border-amber-200 bg-amber-50/90 text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200'
+                  : 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300'
+              }`}
             >
               <div className="flex items-start gap-2.5">
-                <Lock className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
+                <Lock
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    selectedDayAdjustment && !selectedDayIsSunday && !selectedDayIsFuture
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                />
                 <div>
-                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  <span
+                    className={`font-semibold ${
+                      selectedDayAdjustment && !selectedDayIsSunday && !selectedDayIsFuture
+                        ? 'text-amber-950 dark:text-amber-100'
+                        : 'text-slate-900 dark:text-slate-100'
+                    }`}
+                  >
                     {selectedDayIsSunday
                       ? `Hari Minggu — Libur Input (${fmtDateLong(selectedDay)})`
                       : selectedDayIsFuture
                         ? `Akses Ditutup (${fmtDateLong(selectedDay)})`
-                        : `Sudah Diinput & Terkunci untuk Edit (${fmtDateLong(selectedDay)})`}
+                        : selectedDayAdjustment
+                          ? `${DAY_ADJUSTMENT_TYPE_LABELS[selectedDayAdjustment.type]} — Libur Input (${fmtDateLong(selectedDay)})`
+                          : `Sudah Diinput & Terkunci untuk Edit (${fmtDateLong(selectedDay)})`}
                   </span>
-                  <span className="mx-1.5 text-slate-400 dark:text-slate-600" aria-hidden="true">
+                  <span className="mx-1.5 opacity-50" aria-hidden="true">
                     ·
                   </span>
                   <span className="text-xs sm:text-sm">
@@ -314,7 +363,9 @@ export function InputHarianDailyModal({
                       ? 'Tidak ada input harian pada hari Minggu dan hari Minggu tidak masuk ke kalkulasi keterlambatan maupun rata-rata.'
                       : selectedDayIsFuture
                         ? 'Tanggal H+1 dari hari ini dan seterusnya tetap dikunci.'
-                        : `Semua outlet ${activePerson} pada tanggal ini sudah terisi. Edit data hanya diperbolehkan pada hari ini (${fmtDateLong(today)}); data hari kemarin dan sebelumnya tidak dapat diedit lagi.`}
+                        : selectedDayAdjustment
+                          ? `${activePerson} tercatat ${DAY_ADJUSTMENT_TYPE_LABELS[selectedDayAdjustment.type]}${selectedDayAdjustment.note ? ` (${selectedDayAdjustment.note})` : ''} pada tanggal ini. Input harian dikunci dan tanggal ini tidak masuk ke perhitungan hari kerja efektif.`
+                          : `Semua outlet ${activePerson} pada tanggal ini sudah terisi. Edit data hanya diperbolehkan pada hari ini (${fmtDateLong(today)}); data hari kemarin dan sebelumnya tidak dapat diedit lagi.`}
                   </span>
                 </div>
               </div>
@@ -428,6 +479,11 @@ export function InputHarianDailyModal({
                   >
                     {days.map((d) => {
                       const dayPeriodOpen = isPeriodOpen(config, d.slice(0, 7), today);
+                      const dayAdj = getAdjustmentForPersonDay(
+                        config.dayAdjustments,
+                        activePerson,
+                        d
+                      );
                       const isAccessible = outletsForPerson.some((o) =>
                         canEditOutletDay(
                           store,
@@ -437,7 +493,8 @@ export function InputHarianDailyModal({
                           d,
                           today,
                           isAdmin,
-                          dayPeriodOpen
+                          dayPeriodOpen,
+                          dayAdj
                         )
                       );
                       return (
@@ -452,6 +509,7 @@ export function InputHarianDailyModal({
                         >
                           {fmtDateLong(d)}
                           {d === today ? ' (Hari Ini)' : ''}
+                          {dayAdj ? ` — ${DAY_ADJUSTMENT_TYPE_LABELS[dayAdj.type]}` : ''}
                         </option>
                       );
                     })}
@@ -730,9 +788,11 @@ export function InputHarianDailyModal({
                           <span>
                             {!selectedDayPeriodOpen
                               ? 'Close Period'
-                              : section.isFilled && selectedDay < today
-                                ? 'Terkunci (Edit Hanya Hari Ini)'
-                                : 'Terkunci'}
+                              : selectedDayAdjustment
+                                ? `${DAY_ADJUSTMENT_TYPE_LABELS[selectedDayAdjustment.type]} (Libur)`
+                                : section.isFilled && selectedDay < today
+                                  ? 'Terkunci (Edit Hanya Hari Ini)'
+                                  : 'Terkunci'}
                           </span>
                         </span>
                       )}

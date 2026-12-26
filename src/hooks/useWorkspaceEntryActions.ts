@@ -22,12 +22,14 @@ import {
   isVisitToSlotLocked,
 } from '../components/kunjungan/kunjunganUtils';
 import {
+  DAY_ADJUSTMENT_TYPE_LABELS,
   canAccountEditPic,
   canEditOutletDay,
   currentMonthKey,
   fmtDateLong,
   fmtMonth,
   fmtWeek,
+  getAdjustmentForPersonDay,
   getEntry,
   getTaskInputType,
   getVisitEntries,
@@ -76,6 +78,12 @@ export function useWorkspaceEntryActions({
       if (!periodOpen) {
         throw new Error('Periode bulan ini sedang ditutup (Close Period) oleh Admin.');
       }
+      const dayAdj = getAdjustmentForPersonDay(activeConfig.dayAdjustments, outletOwner, day);
+      if (!isAdminAccount && dayAdj) {
+        throw new Error(
+          `Input harian tidak dapat dilakukan karena ${outletOwner || 'PIC ini'} tercatat ${DAY_ADJUSTMENT_TYPE_LABELS[dayAdj.type]} pada ${fmtDateLong(day)}.`
+        );
+      }
       if (
         !canEditOutletDay(
           workspaceData,
@@ -85,7 +93,8 @@ export function useWorkspaceEntryActions({
           day,
           today,
           isAdminAccount,
-          periodOpen
+          periodOpen,
+          dayAdj
         )
       ) {
         throw new Error(
@@ -210,6 +219,7 @@ export function useWorkspaceEntryActions({
       activeConfig.label,
       activeConfig.tasks,
       activeConfig.outlets,
+      activeConfig.dayAdjustments,
       canAccessMonthForWrite,
     ]
   );
@@ -236,6 +246,12 @@ export function useWorkspaceEntryActions({
       if (!periodOpen) {
         throw new Error('Periode bulan ini sedang ditutup (Close Period) oleh Admin.');
       }
+      const dayAdj = getAdjustmentForPersonDay(activeConfig.dayAdjustments, outletOwner, day);
+      if (!isAdminAccount && dayAdj) {
+        throw new Error(
+          `Input harian tidak dapat dilakukan karena ${outletOwner || 'PIC ini'} tercatat ${DAY_ADJUSTMENT_TYPE_LABELS[dayAdj.type]} pada ${fmtDateLong(day)}.`
+        );
+      }
       if (
         !canEditOutletDay(
           workspaceData,
@@ -245,7 +261,8 @@ export function useWorkspaceEntryActions({
           day,
           today,
           isAdminAccount,
-          periodOpen
+          periodOpen,
+          dayAdj
         )
       ) {
         throw new Error(
@@ -431,6 +448,7 @@ export function useWorkspaceEntryActions({
       activeConfig.label,
       activeConfig.tasks,
       activeConfig.outlets,
+      activeConfig.dayAdjustments,
       days,
       canAccessMonthForWrite,
     ]
@@ -488,6 +506,12 @@ export function useWorkspaceEntryActions({
             `Akses ditolak: Anda hanya dapat menginput tugas untuk outlet milik PIC Anda sendiri (bukan milik ${outletOwner || 'PIC lain'}).`
           );
         }
+        const dayAdj = getAdjustmentForPersonDay(activeConfig.dayAdjustments, outletOwner, day);
+        if (!isAdminAccount && dayAdj) {
+          throw new Error(
+            `Input harian tidak dapat dilakukan karena ${outletOwner || 'PIC ini'} tercatat ${DAY_ADJUSTMENT_TYPE_LABELS[dayAdj.type]} pada ${fmtDateLong(day)}.`
+          );
+        }
         if (
           !canEditOutletDay(
             workspaceData,
@@ -497,7 +521,8 @@ export function useWorkspaceEntryActions({
             day,
             today,
             isAdminAccount,
-            periodOpen
+            periodOpen,
+            dayAdj
           )
         ) {
           throw new Error(
@@ -687,6 +712,7 @@ export function useWorkspaceEntryActions({
       activeConfig.label,
       activeConfig.tasks,
       activeConfig.outlets,
+      activeConfig.dayAdjustments,
       days,
       canAccessMonthForWrite,
     ]
@@ -710,6 +736,12 @@ export function useWorkspaceEntryActions({
       if (!periodOpen) {
         throw new Error('Periode bulan ini sedang ditutup (Close Period) oleh Admin.');
       }
+      const dayAdj = getAdjustmentForPersonDay(activeConfig.dayAdjustments, outletOwner, day);
+      if (!isAdminAccount && dayAdj) {
+        throw new Error(
+          `Input harian dikunci karena ${outletOwner || 'PIC ini'} tercatat ${DAY_ADJUSTMENT_TYPE_LABELS[dayAdj.type]} pada ${fmtDateLong(day)}.`
+        );
+      }
       if (
         !canEditOutletDay(
           workspaceData,
@@ -719,7 +751,8 @@ export function useWorkspaceEntryActions({
           day,
           today,
           isAdminAccount,
-          periodOpen
+          periodOpen,
+          dayAdj
         )
       ) {
         throw new Error('Tanggal atau outlet ini terkunci dan tidak dapat dikosongkan.');
@@ -753,6 +786,7 @@ export function useWorkspaceEntryActions({
       workspaceData,
       activeConfig.tasks,
       activeConfig.outlets,
+      activeConfig.dayAdjustments,
       days,
       canAccessMonthForWrite,
     ]

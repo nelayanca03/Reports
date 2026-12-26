@@ -1339,13 +1339,15 @@ export function canEditOutletDay(
   day: string,
   today: string = todayIso(),
   isAdmin: boolean = false,
-  periodOpen: boolean = true
+  periodOpen: boolean = true,
+  dayAdjustment: WorkingDayAdjustment | null = null
 ): boolean {
   if (!day || !days.includes(day)) return false;
   if (isSunday(day)) return false;
   if (day > today) return false;
   if (isAdmin) return true;
   if (!periodOpen) return false;
+  if (dayAdjustment) return false;
   if (day === today) return true;
   // Backdate input is allowed during an active (open) period only if the outlet/day
   // has not been inputted yet; already-saved entries from previous days cannot be edited.

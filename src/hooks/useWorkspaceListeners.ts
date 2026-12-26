@@ -305,6 +305,55 @@ export function useWorkspaceListeners({
     void refreshRoleConfigs();
   }, [authStatus, currentAccount, refreshRoleConfigs]);
 
+  // Live-subscribe to own roleConfig for non-admin users (1 doc) so dayAdjustments & period locks take effect immediately
+  useEffect(() => {
+    if (authStatus !== 'ready' || !currentAccount || currentAccount.role === 'admin') return;
+    const targetRole: OperationalRoleId = currentAccount.role;
+    const cfgPath = `roleConfigs/${targetRole}`;
+    const unsub = onSnapshot(
+      doc(db, 'roleConfigs', targetRole),
+      (snap) => {
+        if (!snap.exists()) return;
+        const d = snap.data() as Record<string, unknown>;
+        const unlockedPastMonths = parseUnlockedPastMonths(d.unlockedPastMonths);
+        const closedMonths = parseClosedMonths(d.closedMonths);
+        const parsedOutlets = Array.isArray(d.outlets) ? d.outlets : [];
+        const parsedOutletsByPic = parseOutletsByPic(d.outletsByPic);
+        const parsedMasterOutlets = parseMasterOutlets(d.masterOutlets);
+        const parsedDayAdjustments = parseDayAdjustments(d.dayAdjustments);
+        const builtInFallback = isBuiltInRoleId(targetRole)
+          ? DEFAULT_ROLE_CONFIGS[targetRole]
+          : undefined;
+        const parsed: RoleConfig = {
+          roleId: targetRole,
+          label: String(d.label || builtInFallback?.label || getRoleDisplayLabel(targetRole)),
+          ...(isValidRecordPrefix(d.refPrefix)
+            ? { refPrefix: d.refPrefix.trim().toUpperCase() }
+            : builtInFallback?.refPrefix
+              ? { refPrefix: builtInFallback.refPrefix }
+              : { refPrefix: getRoleRefPrefix(targetRole) }),
+          start: String(d.start || DEFAULT_START),
+          ndays: Number(d.ndays || 25),
+          ...(typeof d.openUntilMonth === 'string' && /^\d{4}-\d{2}$/.test(d.openUntilMonth)
+            ? { openUntilMonth: d.openUntilMonth }
+            : {}),
+          ...(unlockedPastMonths.length > 0 ? { unlockedPastMonths } : {}),
+          ...(closedMonths.length > 0 ? { closedMonths } : {}),
+          tasks: sanitizeTaskDefinitions(d.tasks),
+          outlets: parsedOutlets,
+          ...(parsedMasterOutlets.length > 0 ? { masterOutlets: parsedMasterOutlets } : {}),
+          ...(parsedOutletsByPic ? { outletsByPic: parsedOutletsByPic } : {}),
+          ...(parsedDayAdjustments.length > 0 ? { dayAdjustments: parsedDayAdjustments } : {}),
+        };
+        setRoleConfigs((prev) => ({ ...prev, [targetRole]: parsed }));
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, cfgPath);
+      }
+    );
+    return () => unsub();
+  }, [authStatus, currentAccount, setRoleConfigs]);
+
   // Listen live to active role's activeMonth only; fetch prevMonth once via getDoc (cached per session)
   useEffect(() => {
     if (authStatus !== 'ready' || !currentAccount) return;

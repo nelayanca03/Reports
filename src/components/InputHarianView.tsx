@@ -15,6 +15,7 @@ import {
   SavedRecord,
 } from '../types/outlet';
 import {
+  DAY_ADJUSTMENT_TYPE_LABELS,
   calcTask,
   canAccountEditPic,
   canEditOutletDay,
@@ -25,6 +26,7 @@ import {
   formatPicTitle,
   getAccountPicUpper,
   getActiveTasksForDay,
+  getAdjustmentForPersonDay,
   getPeopleMap,
   getPersonList,
   getTaskInputType,
@@ -177,6 +179,9 @@ export function InputHarianView({
   const selectedDayIsSunday = isSunday(selectedDay);
   const selectedDayIsFuture = selectedDay > today;
   const selectedDayPeriodOpen = isPeriodOpen(config, selectedDay.slice(0, 7), today);
+  const selectedDayAdjustment = hasDailySetup
+    ? getAdjustmentForPersonDay(config.dayAdjustments, activePerson, selectedDay)
+    : null;
   const ownPic = resolveAccountPic(account, config.outlets);
   const isPicOwner = isAdmin || canAccountEditPic(account, config.outlets, activePerson);
 
@@ -230,7 +235,8 @@ export function InputHarianView({
               selectedDay,
               today,
               isAdmin,
-              selectedDayPeriodOpen
+              selectedDayPeriodOpen,
+              selectedDayAdjustment
             )
           : false;
 
@@ -255,6 +261,9 @@ export function InputHarianView({
       ? nearestWorkingDay(days, today)
       : selectedDay;
   const statusDisplayPeriodOpen = isPeriodOpen(config, statusDisplayDay.slice(0, 7), today);
+  const statusDisplayAdjustment = hasDailySetup
+    ? getAdjustmentForPersonDay(config.dayAdjustments, activePerson, statusDisplayDay)
+    : null;
   const todayOutletStatuses = hasDailySetup
     ? outletsForPerson.map((outlet) => ({
         outlet,
@@ -561,12 +570,31 @@ export function InputHarianView({
                     <span>Close Period</span>
                   </span>
                 )}
+                {statusDisplayAdjustment && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-300">
+                    <Lock className="h-3 w-3" />
+                    <span>{DAY_ADJUSTMENT_TYPE_LABELS[statusDisplayAdjustment.type]}</span>
+                  </span>
+                )}
               </div>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                {todayFilledCount}/{todayOutletStatuses.length} outlet sudah diinput
-                {todayUnfilledCount > 0
-                  ? ` · ${todayUnfilledCount} outlet belum diinput`
-                  : ' · Semua outlet sudah diinput'}
+                {statusDisplayAdjustment ? (
+                  <>
+                    {DAY_ADJUSTMENT_TYPE_LABELS[statusDisplayAdjustment.type]}
+                    {statusDisplayAdjustment.note ? ` (${statusDisplayAdjustment.note})` : ''}
+                    {' · '}
+                    {isAdmin
+                      ? 'Input harian dikunci untuk user pada tanggal ini'
+                      : 'Hari libur — input harian tidak tersedia'}
+                  </>
+                ) : (
+                  <>
+                    {todayFilledCount}/{todayOutletStatuses.length} outlet sudah diinput
+                    {todayUnfilledCount > 0
+                      ? ` · ${todayUnfilledCount} outlet belum diinput`
+                      : ' · Semua outlet sudah diinput'}
+                  </>
+                )}
               </p>
             </div>
 
@@ -581,11 +609,23 @@ export function InputHarianView({
                 }
                 setDailyModalOpen(true);
               }}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                statusDisplayAdjustment && !isAdmin
+                  ? 'border border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200/80 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                  : 'bg-blue-700 text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500'
+              }`}
             >
-              <Plus className="h-3.5 w-3.5 shrink-0" />
+              {statusDisplayAdjustment && !isAdmin ? (
+                <Lock className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <Plus className="h-3.5 w-3.5 shrink-0" />
+              )}
               <span>
-                {todayOutletStatuses.length > 1 ? 'Input Semua Outlet' : 'Input Harian'}
+                {statusDisplayAdjustment && !isAdmin
+                  ? 'Lihat Input Harian'
+                  : todayOutletStatuses.length > 1
+                    ? 'Input Semua Outlet'
+                    : 'Input Harian'}
               </span>
             </button>
           </div>
@@ -657,6 +697,11 @@ export function InputHarianView({
           if (!canAccountEditPic(account, targetCfg.outlets, targetPic)) {
             return false;
           }
+          const recordDayAdj = getAdjustmentForPersonDay(
+            targetCfg.dayAdjustments,
+            targetPic,
+            record.date
+          );
           return canEditOutletDay(
             store,
             targetCfg.tasks,
@@ -665,7 +710,8 @@ export function InputHarianView({
             record.date,
             today,
             false,
-            periodOpen
+            periodOpen,
+            recordDayAdj
           );
         }}
         onOpenExportPhoto={
@@ -759,6 +805,7 @@ export function InputHarianView({
             selectedDayPeriodOpen={selectedDayPeriodOpen}
             selectedDayIsSunday={selectedDayIsSunday}
             selectedDayIsFuture={selectedDayIsFuture}
+            selectedDayAdjustment={selectedDayAdjustment}
             outletSections={outletSections}
             onClose={() => {
               setDailyModalOpen(false);
